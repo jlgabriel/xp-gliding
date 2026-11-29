@@ -385,3 +385,38 @@ def test_with_no_layer_in_use_nothing_leans():
     s = state(lat0, lon0, NOON)
     leaning.lean_update(s, [1000.0] * 3, [-1.0] * 3, [0.0] * 3, 1915.0)
     assert leaning.lean.at(500.0) == (0.0, 0.0)
+
+
+def test_a_layer_that_is_not_a_number_is_left_out():
+    nan, inf = float("nan"), float("inf")
+    heights, east, north = wind_layers((nan, 1000.0, 2000.0, 3000.0, 4000.0), (10.0, nan, 20.0, 15.0, inf),
+                                       (270.0, 270.0, 270.0, nan, 270.0), 400.0)
+    assert heights == [1600.0]
+    assert east == [pytest.approx(20.0 * 0.514444)]
+
+
+def test_a_wind_layer_that_is_not_a_number_neither_stops_nor_bends_the_lean():
+    lat0, lon0 = near_a_thermal()
+    clean, faulty = injector(lean_enabled=True), injector(lean_enabled=True)
+    s = state(lat0, lon0, NOON)
+    clean.lean_update(s, *LAYERS, 1915.0)
+    speeds = list(LAYERS[1])
+    speeds[3] = float("nan")
+    faulty.lean_update(s, LAYERS[0][:3] + LAYERS[0][4:], LAYERS[1][:3] + LAYERS[1][4:],
+                       LAYERS[2][:3] + LAYERS[2][4:], 1915.0)
+    expected = faulty.lean.at(s.agl_m)
+    faulty.lean.reset()
+    faulty.lean_update(s, LAYERS[0], speeds, LAYERS[2], 1915.0)
+    assert faulty.lean.at(s.agl_m) == expected
+    assert all(math.isfinite(v) for v in faulty.lean.at(s.agl_m))
+    assert frame(faulty, s, True) is not None
+
+
+def test_a_wind_that_is_not_a_number_does_not_carry_the_sky():
+    drift = AirDrift()
+    drift.advance(5.0, 0.0, -33.0, 0.0)
+    drift.advance(5.0, 0.0, -33.0, 10.0)
+    before = drift.dlon_deg
+    drift.advance(float("nan"), 0.0, -33.0, 20.0)
+    assert math.isfinite(drift.dlon_deg) and drift.dlon_deg == pytest.approx(2.0 * before)
+    assert drift.wind_e_ms == 5.0

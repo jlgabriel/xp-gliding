@@ -34,7 +34,9 @@ or both. It counts only within them, as MSFS's soaring tools count it (B21 Task 
 read in its code): a start line
 crossed too high (or too low) is no start, and a turn point or finish zone is taken once the
 glider is inside it and within its limits, so a glider over a turn point's maximum takes it by
-descending into the allowed band while still inside. Each refusal is kept for the log.
+descending into the allowed band while still inside. A line's height is the one where it was
+crossed, between the two places either side of it, and a line's start or finish time likewise.
+Each refusal is kept for the log.
 
 Zone tests use the distance and bearing from the point on the sphere (`geodesy`); a line uses the
 along- and across-track parts of them, fine within the few kilometres of a line.
@@ -136,13 +138,17 @@ class Zone:
 
     def crossing(self, before, after):
         """`crossed` from the two places' (along, across), as `along_across` gives them."""
+        return self.crossing_share(before, after)[0]
+
+    def crossing_share(self, before, after):
+        """`crossing`, and how far from `before` to `after` the line was crossed (0 to 1)."""
         (a0, c0), (a1, c1) = before, after
         if (a0 > 0.0) == (a1 > 0.0):
-            return 0
+            return 0, 0.0
         f = a0 / (a0 - a1) if a0 != a1 else 0.0
         if abs(c0 + f * (c1 - c0)) > self.r1:
-            return 0
-        return 1 if a1 > 0.0 else -1
+            return 0, f
+        return (1 if a1 > 0.0 else -1), f
 
     def shape(self):
         """What the page draws, in degrees: a circle, a line's two ends, or polygons (the outer
@@ -305,6 +311,11 @@ class Task:
                           separators=(",", ":"), allow_nan=False)
 
 
+def _between(v0, v1, f):
+    """v0 to v1 a share f of the way, or v1 if either is not known."""
+    return v1 if v0 is None or v1 is None else v0 + f * (v1 - v0)
+
+
 def _rounded(v):
     return None if v is None else round(v, 1)
 
@@ -328,7 +339,8 @@ class Progress:
         self.refused = []
         self._msl = None  # the last height given, metres above sea level, or None
         self._geo_in = False  # was the last place in the zone flown to, whatever its height
-        self._lines = {}  # zone index -> (along, across) of the last place, for its line
+        # zone index -> ((along, across), height, time) of the last place, for its line
+        self._lines = {}
         self._in = None  # was the last place in the start's zone
         # Was the last place in the zone of the point flown to: None not known (after a jump or a
         # step by hand: the next place only sets it); False after a point taken, so being inside
@@ -354,14 +366,16 @@ class Progress:
         given (None) meets every limit. A place
         reached from the last faster than a glider flies (`track.JUMP_SPEED_MS`), or with the clock
         gone back, is a jump the adapter did not see (a short move on X-Plane's map): the last place
-        is forgotten first. A place or time that is not a number is skipped, and the last place
-        forgotten with it: compared with it, every line test and zone test is false, which reads
-        as a start's zone left or a line crossed."""
-        if not (math.isfinite(lat) and math.isfinite(lon) and (t is None or math.isfinite(t))):
+        is forgotten first. A place, time or height that is not a number is skipped, and the last
+        place forgotten with it: compared with it, every line test and zone test is false, which
+        reads as a start's zone left or a line crossed; and a height not known is no height within
+        the limits."""
+        if not (math.isfinite(lat) and math.isfinite(lon) and (t is None or math.isfinite(t))
+                and (msl is None or math.isfinite(msl))):
             self._last = None
             self.forget_place()
             return False
-        self._msl = msl if msl is not None and math.isfinite(msl) else None
+        self._msl = msl
         if t is not None:
             self._t = t
             last, self._last = self._last, (t, lat, lon)
@@ -379,29 +393,36 @@ class Progress:
         return changed
 
     def _crossing(self, index, here):
-        """How the line of zone `index` was crossed since the last place: +1 in, -1 out, 0 not."""
+        """How the line of zone `index` was crossed since the last place: +1 in, -1 out, 0 not;
+        and the height and time where it was, between the last place's and this one's (this
+        one's when either is not known)."""
         zone = self.task.zones[index]
-        now = zone.along_across(*here)
+        now = (zone.along_across(*here), self._msl, self._t)
         before = self._lines.get(index)
         self._lines[index] = now
-        return 0 if before is None else zone.crossing(before, now)
+        if before is None:
+            return 0, self._msl, self._t
+        way, f = zone.crossing_share(before[0], now[0])
+        return way, _between(before[1], now[1], f), _between(before[2], now[2], f)
 
     def _watch_start(self, here):
         zone = self.task.zones[0]
+        msl, t = self._msl, self._t
         if zone.line:
-            left = self._crossing(0, here) == -1
+            way, msl, t = self._crossing(0, here)
+            left = way == -1
         else:
             inside = zone.contains(*here)
             was, self._in = self._in, inside
             left = was is True and not inside
         if not left:
             return False
-        height = zone.height(self._msl)
+        height = zone.height(msl)
         if height is not None:
-            self.refused.append((0, height, self._msl))
+            self.refused.append((0, height, msl))
             return False
         self.started = True
-        self.start_t = self._t
+        self.start_t = t
         self.active = 1
         self._drop_target()
         self._in = None
@@ -416,7 +437,7 @@ class Progress:
         is crossed from this place on, so a crossing before the next place is not lost."""
         zone = self.task.zones[index]
         if zone.line:
-            self._lines[index] = zone.along_across(*here)
+            self._lines[index] = (zone.along_across(*here), self._msl, self._t)
         else:
             self._lines.pop(index, None)
 
@@ -424,10 +445,13 @@ class Progress:
         index = self.active
         zone = self.task.zones[index]
         height = zone.height(self._msl)
+        t = self._t
         if zone.line:
-            entered = self._crossing(index, here) == 1
+            way, msl, t = self._crossing(index, here)
+            height = zone.height(msl)
+            entered = way == 1
             if entered and height is not None:
-                self.refused.append((index, height, self._msl))
+                self.refused.append((index, height, msl))
                 entered = False
         else:
             geo_in = zone.contains(*here)
@@ -444,7 +468,7 @@ class Progress:
         self.taken.append((index, "line" if zone.line else "zone"))
         if index == len(self.task.points) - 1:
             self.finished = True
-            self.finish_t = self._t
+            self.finish_t = t
         else:
             self.active = index + 1
             self._line_from(self.active, here)

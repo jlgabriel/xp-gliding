@@ -486,3 +486,13 @@ def test_under_x_planes_clouds_a_share_of_the_clouds_keep_and_always_the_same_on
     assert cl.shaded_scale(th, 1.0) == cl.cloud_scale(th)
     assert cl.shaded_scale(th, 0.5) == pytest.approx(0.5 * cl.cloud_scale(th))
     assert cl.shaded_scale(th, 0.1) == pytest.approx(cl.SHADE_MIN_SCALE * cl.cloud_scale(th))
+
+
+def test_near_a_pole_the_catalog_plans_few_tiles():
+    from xp_gliding.engine.field import TILE_REACH_MAX_LAT_DEG
+    counts = []
+    for lat in (TILE_REACH_MAX_LAT_DEG, 89.99):
+        catalog = cl.CloudCatalog(config(), LocalFrame(lat, 10.0))
+        catalog.update(NOON, lat, 10.0)  # plans only
+        counts.append(catalog.missing)
+    assert counts[1] <= counts[0] < 6000  # not the four million and more of 89.99's narrow tiles

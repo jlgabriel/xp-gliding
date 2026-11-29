@@ -583,3 +583,35 @@ def test_the_second_weather_reading_is_over_the_first_ones_ground():
     # The glider flew over 600 m of rising ground: the weather is the same, so the base is too.
     assert not w.read(1100.0, heights, temps, dews, WEATHER_REREAD_S)
     assert w.base_m == first and w.ground_m == 500.0
+
+
+def test_a_second_weather_reading_over_higher_ground_does_not_lift_the_sky_by_it():
+    # Started over the sea; 90 s later over ground 600 m higher, the air moister: the new base is
+    # over the first reading's ground, and the sky's level stands on that ground, not the new one.
+    from xp_gliding.adapter.core import WEATHER_REREAD_S
+    st = config.Settings({"weather_base_enabled": True})
+    inj_ = Injector(st, aircraft.DEFAULT_GEOMETRY)
+    inj_.heights = heights_over(Ground(0.0), level=None)
+    heights = [0.0, 1000.0, 2000.0, 3000.0]
+    temps = [20.0, 13.5, 7.0, 0.5]
+    s = state(agl=500.0)
+    s.msl_m = 500.0
+    assert inj_.weather.read(0.0, heights, temps, [6.0, 4.0, 2.0, 0.0], 0.0)
+    inj_.slow_update(s)
+    first = inj_.weather.base_m
+    assert inj_.heights.level_m == pytest.approx(first)
+    s.agl_m, s.msl_m = 500.0, 1100.0  # 600 m of ground climbed
+    assert inj_.weather.read(600.0, heights, temps, [12.0, 9.0, 6.0, 3.0], WEATHER_REREAD_S)
+    second = inj_.weather.base_m
+    assert second < first - 100.0
+    inj_.slow_update(s)
+    assert inj_.heights.level_m == pytest.approx(second)  # 0 m MSL + the new base
+
+
+def test_without_the_weather_a_new_sky_stands_on_the_ground_under_the_aircraft():
+    inj_ = injector()
+    inj_.heights = heights_over(Ground(0.0), level=None)
+    s = state(agl=500.0)
+    s.msl_m = 1100.0
+    inj_.slow_update(s)
+    assert inj_.heights.level_m == pytest.approx(600.0 + inj_.heights.span_m)

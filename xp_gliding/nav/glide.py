@@ -5,7 +5,8 @@ the target, and the speed made good towards it.
   WINDOW_S seconds against the height lost in them. Not shown while the glider holds or gains
   height (no loss to divide by), nor above MAX_LD, where it means nothing. It starts over when the
   glider jumps, seen as the track sees it: the clock gone back, or a move faster than a glider
-  flies (`track.JUMP_SPEED_MS`).
+  flies (`track.JUMP_SPEED_MS`); and after a gap in its samples longer than MAX_GAP_S (the
+  computer closed a while, then opened again), so it never looks back further than its window.
 - DH (`height_over`): the glider's height above the target's elevation; unknown when the file gives
   the point no elevation.
 - ReqE (`required_ld`): the distance to the target along the route against DH; unknown with the
@@ -26,6 +27,7 @@ from .track import JUMP_SPEED_MS
 WINDOW_S = 30.0  # E looks this far back (Condor does not say how far its E looks: to verify)
 MAX_LD = 300.0  # above this, E is not a glide ratio worth showing
 MIN_LOSS_M = 1.0  # less height lost than this: E is not shown
+MAX_GAP_S = 5.0  # samples come a second apart: a longer gap is a stretch E did not see
 
 
 class GlideRatio:
@@ -42,8 +44,8 @@ class GlideRatio:
         if not all(math.isfinite(v) for v in (t, lat, lon, msl)):
             return
         samples = self._samples
-        if samples and t <= samples[-1][0]:
-            samples.clear()  # time went back: a new flight
+        if samples and (t <= samples[-1][0] or t - samples[-1][0] > MAX_GAP_S):
+            samples.clear()  # time went back (a new flight) or a stretch not sampled
         flown = 0.0
         if samples:
             last = samples[-1]

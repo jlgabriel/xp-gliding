@@ -296,3 +296,19 @@ def test_thermals_at_two_floors_each_end_at_their_own_height():
     z, ground = 1200.0, 1400.0
     assert field.lift_at(0.0, 0.0, z, 1000.0, WSTAR, zi, ground) < 0.0  # 2100 m in the first
     assert field.lift_at(far.e, far.n, z, 1000.0, WSTAR, zi, ground) > 1.0  # 1100 m in the second
+
+
+@pytest.mark.parametrize("lat", [89.99, -89.99, 85.0])
+def test_near_a_pole_the_tiles_wanted_stay_few(lat):
+    cfg = f.FieldConfig(seed=7, day=9800)
+    field = f.ThermalField(cfg, LocalFrame(lat, 10.0))
+    at_limit = len(field.wanted_keys(12 * 3600.0, f.TILE_REACH_MAX_LAT_DEG, 10.0))
+    keys = field.wanted_keys(12 * 3600.0, lat, 10.0)
+    assert len(keys) <= at_limit < 2000  # not the million and more its narrow tiles would ask
+
+
+def test_the_tiles_wanted_cover_the_range_up_to_the_limit_and_shrink_beyond_it():
+    lat = f.TILE_REACH_MAX_LAT_DEG
+    assert f.tile_reach(10000.0, 0.02, lat - 1.0)[1] < f.tile_reach(10000.0, 0.02, lat)[1]
+    assert f.tile_reach(10000.0, 0.02, lat + 5.0) == f.tile_reach(10000.0, 0.02, lat)
+    assert f.tile_reach(10000.0, 0.02, -lat - 5.0) == f.tile_reach(10000.0, 0.02, -lat)

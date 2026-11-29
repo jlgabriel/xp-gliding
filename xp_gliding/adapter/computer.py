@@ -198,7 +198,6 @@ class Computer:
         self._turn_way = 0
         self._straight_since = None
         self.auto_thermal = False  # THERMAL shown by itself, for the test pilot too
-        self._auto_back = None  # the screen to go back to, None to stay
         self.url = pathlib.Path(PAGE).as_uri()
         self._state = snapshot_json({})
         self._ticks = 0
@@ -720,6 +719,16 @@ class Computer:
             if self._auto_back is not None and st.computer_screen == "thermal":
                 st.computer_screen = self._auto_back
             self._auto_back = None
+
+    @property
+    def _auto_back(self):
+        """The screen THERMAL by itself goes back to, None to stay. Kept in the settings, unsaved,
+        so that what is saved meanwhile is the pilot's screen and not the automatic THERMAL."""
+        return self.settings.pilot_screen
+
+    @_auto_back.setter
+    def _auto_back(self, screen):
+        self.settings.pilot_screen = screen
 
     def _screen_chosen(self):
         """The pilot chose a screen: an automatic THERMAL does not take it back."""

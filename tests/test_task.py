@@ -464,15 +464,15 @@ def test_the_start_is_armed_inside_its_zone():
 def test_task_time_and_speed_from_the_start():
     task = triangle()
     p = Progress(task)
-    p.update(*at(HOME, 180.0, 15.0), t=100.0)
-    p.update(*at(HOME, 0.0, 15.0), t=101.0)  # across the line, at 30 m/s
-    assert p.started and p.start_t == 101.0
+    p.update(*at(HOME, 180.0, 15.0), t=100.5)
+    p.update(*at(HOME, 0.0, 15.0), t=101.5)  # across the line, at 30 m/s: started halfway
+    assert p.started and p.start_t == pytest.approx(101.0)
     nav = p.nav(*at(HOME, 0.0, 120.0), t=105.0)
-    assert nav["task_s"] == 4.0 and nav["task_speed_ms"] is None  # too soon for a speed
+    assert nav["task_s"] == pytest.approx(4.0) and nav["task_speed_ms"] is None  # too soon for a speed
     here = at(HOME, 0.0, 3000.0)
     nav = p.nav(*here, t=201.0)
     left = distance_m(*here, task.points[1].lat, task.points[1].lon) + task.legs_m[1] + task.legs_m[2]
-    assert nav["task_s"] == 100.0
+    assert nav["task_s"] == pytest.approx(100.0)
     assert nav["task_speed_ms"] == pytest.approx((task.total_m - left) / 100.0, abs=0.01)
 
 

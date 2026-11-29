@@ -103,10 +103,13 @@ def wind_layers(altitudes_msl_m, speeds_kt, from_deg, ground_m):
 
     Its direction is where the wind comes from, and the engine wants where it goes. A layer not
     in use has a speed of -1 and an altitude that means nothing, among the ones in use (seen in
-    X-Plane 12.4.3 on 2026-11-05).
+    X-Plane 12.4.3 on 2026-11-05). A layer with a value that is not a number is left out like one
+    not in use: carried into the lean or the drift it would stop the plugin or stay in the sky.
     """
     heights, east, north = [], [], []
-    for alt, speed, direction in sorted(zip(altitudes_msl_m, speeds_kt, from_deg)):
+    layers = [(alt, speed, direction) for alt, speed, direction in zip(altitudes_msl_m, speeds_kt, from_deg)
+              if math.isfinite(alt + speed + direction)]
+    for alt, speed, direction in sorted(layers):
         if speed < 0.0 or (heights and alt - ground_m <= heights[-1]):
             continue  # the engine interpolates in height: the same height twice has no slope
         a = math.radians(direction)
@@ -492,15 +495,21 @@ class Injector:
         self._tail_due = True
 
     def _set_floors(self, s, new_sky, changed):
-        """Give each thermal its floor when it loads. A new sky has a new level, from the ground
-        under the aircraft now, and every thermal gets its floor again."""
+        """Give each thermal its floor when it loads. A new sky has a new level, and every thermal
+        gets its floor again. The level stands over the ground the base was measured over: with
+        the base from the weather, the ground of its first reading (a second reading is worked out
+        over it, and the terrain flown over since must not lift the sky); if not, the ground under
+        the aircraft now."""
         heights = self.heights
         zi = self.zi_m
         base_zzi = self.field.config.sky.cloud_base_zzi
         if new_sky:
+            weather = self.weather
+            from_weather = (self.settings.weather_base_enabled and weather.base_m is not None
+                            and weather.ground_m is not None)
             heights.reset()
             heights.span_m = base_zzi * zi
-            heights.level_m = s.msl_m - s.agl_m + heights.span_m
+            heights.level_m = (weather.ground_m if from_weather else s.msl_m - s.agl_m) + heights.span_m
             cycle = self.field.cycle
             if self.settings.blue_day:  # no thermal has a cloud: each goes by the level
                 heights.blue = lambda th: True

@@ -2,6 +2,15 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **A start or finish line counts the height where you crossed it.** A line with a height limit took the height of the first place read beyond it, up to a few metres from where you crossed it. The start's and the finish's times are the moment of the crossing too.
+- **`E` starts over when you open the Glide Computer again.** After the computer was closed a while, `E` divided the whole time it was closed, up to ten minutes and more, until 30 s had passed.
+- **A THERMAL screen that came by itself is no longer saved as your choice.** Moving or closing the window while circling could make the Glide Computer open on THERMAL next time.
+- **The cloud base from X-Plane's weather no longer climbs with the terrain.** Its second reading, a minute and a half after the first, added the ground climbed in between to the base, moving the clouds and the top of the lift up by as much.
+- **A wind layer that is not a number no longer stops the plugin,** with *Thermals lean with the wind* or *Sky moves with the wind at the clouds* on (both experiments, off by default).
+- **Flying near a pole no longer hangs X-Plane.** Above 80° of latitude the plugin asked for millions of tiles of sky at once.
+
 ## 2.4 — 2026-11-22
 
 - **PLN soaring tasks in both computers.** Put a task's `.pln` flight plan in `Output/xp-gliding/tasks/` beside your CUP files: the Sim Soaring Club's tasks, and those made with the SSC Task Generator, WeSimGlide's Task Builder or B21 Task Planner, load and fly like a CUP task. The plugin reads what these tools write into the waypoints' names: the start and the finish, each point's elevation, its zone's size (a diameter, so the radius is half of it) and its height limits. The start is a line across the first leg, each turn point a cylinder and the finish the half cylinder beyond its point. The departure and destination airfields are the task's takeoff and landing, not task points. The weather that comes with a task (`.wpr`) is not read yet.

@@ -159,7 +159,7 @@ The header shows the screen, `TO:` and the target, and the simulator's local tim
 | --- | --- |
 | `Dis` | Distance to the target, through the points on the way when the target is further along the task |
 | `DH` | Your height above the target's elevation, from the task's file; `--` if the file gives none |
-| `E` | The glide ratio you are getting: the ground covered in the last 30 s over the height lost. `--` while you hold or gain height, and for 15 s after you are moved on X-Plane's map |
+| `E` | The glide ratio you are getting: the ground covered in the last 30 s over the height lost. `--` while you hold or gain height, and for 15 s after you are moved on X-Plane's map or open the computer again |
 | `ReqE` | The glide ratio needed to reach the target with no height to spare: `Dis` over `DH`. It knows nothing of the wind, the glider or the hills on the way |
 | `VMG` | Your ground speed towards the target's direction: negative when you fly away from it |
 | `tTime`, `tSpd` | Time since the start, and the task's average speed: the distance done along the task over that time |

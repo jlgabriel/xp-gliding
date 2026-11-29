@@ -76,3 +76,16 @@ def test_vmg_is_the_ground_speed_along_the_bearing():
     assert vmg(30.0, 270.0, 90.0) == pytest.approx(-30.0)
     assert vmg(30.0, 350.0, 10.0) == pytest.approx(30.0 * 0.9396926)
     assert vmg(30.0, None, 10.0) is None
+
+
+def test_e_starts_over_after_a_gap_in_its_samples():
+    # The computer closed ten minutes, then opened again: E is the glide since, never the gap's.
+    e = glide(30.0, 60)
+    start = destination(HOME[0], HOME[1], 30.0, 25.0 * 600)
+    for i in range(30):
+        lat, lon = destination(start[0], start[1], 30.0, 25.0 * i)
+        e.add(660.0 + i, lat, lon, 1000.0 - 1.25 * i)
+        if i < WINDOW_S / 2:
+            assert e.ld is None  # not enough of the new glide yet
+    assert e.ld == pytest.approx(20.0, rel=1e-3)
+    assert e._samples[-1][0] - e._samples[0][0] < WINDOW_S

@@ -61,8 +61,13 @@ class AirDrift:
         self._last_t = None
 
     def advance(self, wind_e_ms, wind_n_ms, lat_deg, t_s):
-        """Carry the sky to the sky's time t_s, in this wind (m/s, toward east and north)."""
-        self.wind_e_ms, self.wind_n_ms = wind_e_ms, wind_n_ms
+        """Carry the sky to the sky's time t_s, in this wind (m/s, toward east and north).
+
+        A wind that is not a number is not taken: the last one carries on, since a NaN once in
+        the offset would stay in the sky for good."""
+        if math.isfinite(wind_e_ms + wind_n_ms):
+            self.wind_e_ms, self.wind_n_ms = wind_e_ms, wind_n_ms
+        wind_e_ms, wind_n_ms = self.wind_e_ms, self.wind_n_ms
         dt = 0.0 if self._last_t is None else t_s - self._last_t
         self._last_t = t_s
         if 0.0 < dt <= MAX_STEP_S:

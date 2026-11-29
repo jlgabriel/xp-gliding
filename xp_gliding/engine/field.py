@@ -369,6 +369,20 @@ class Thermal:
         return life_envelope((t - self.birth) / (self.death - self.birth))
 
 
+# Toward the poles a tile narrows with cos(lat), and covering the range would take ever more of
+# them (over a million keys at 89.99 degrees). From this latitude on the count stays the one here,
+# about five times the equator's, and the range covered east and west narrows instead.
+TILE_REACH_MAX_LAT_DEG = 80.0
+
+
+def tile_reach(range_m, tile_deg, lat):
+    """How many tiles north and south (di) and east and west (dj) of the glider's cover range_m."""
+    m, n = radii_of_curvature(lat)
+    tile_h = math.radians(tile_deg) * m
+    tile_w = math.radians(tile_deg) * n * math.cos(math.radians(min(abs(lat), TILE_REACH_MAX_LAT_DEG)))
+    return math.ceil(range_m / tile_h), math.ceil(range_m / tile_w)
+
+
 def tile_area_m2(i, j, tile_deg):
     """Area of tile (i, j) of the global grid, from the radii at its centre latitude."""
     lat_c = (i + 0.5) * tile_deg
@@ -501,11 +515,7 @@ class ThermalField:
         c = self.config
         if self.hotspots is not None:
             return self._wanted_hotspots(t, lat, lon)
-        m, n = radii_of_curvature(lat)
-        tile_h = math.radians(c.tile_deg) * m
-        tile_w = math.radians(c.tile_deg) * n * max(math.cos(math.radians(lat)), 1e-6)
-        di = math.ceil(c.range_m / tile_h)
-        dj = math.ceil(c.range_m / tile_w)
+        di, dj = tile_reach(c.range_m, c.tile_deg, lat)
         i0 = math.floor(lat / c.tile_deg)
         j0 = math.floor(lon / c.tile_deg)
         s = math.floor(t / c.slot_s)

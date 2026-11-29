@@ -286,6 +286,45 @@ def test_the_start_is_taken_only_below_its_maximum():
     assert p.started and p.active == 1 and p.taken == [(0, "line")]
 
 
+def cross_start(p, msl_before, msl_after):
+    """Two places 10 m either side of the start line, a second apart, leaving its zone."""
+    z = p.task.zones[0]
+    p.update(*destination(z.lat, z.lon, z.axis, 10.0), 0.0, msl_before)
+    p.update(*destination(z.lat, z.lon, z.axis + 180.0, 10.0), 1.0, msl_after)
+
+
+START_MAX_M = 5000 * 0.3048
+
+
+def test_a_start_line_counts_the_height_where_it_was_crossed():
+    # Descending across: over the maximum before, under it after, but crossed over it
+    task, p = progress_of(triangle())
+    cross_start(p, START_MAX_M + 10.0, START_MAX_M - 5.0)
+    assert not p.started and p.refused == [(0, "high", pytest.approx(START_MAX_M + 2.5))]
+    # Climbing across: under before, over after, but crossed under it
+    task, p = progress_of(triangle())
+    cross_start(p, START_MAX_M - 10.0, START_MAX_M + 5.0)
+    assert p.started and p.refused == []
+    assert p.start_t == pytest.approx(0.5)  # and the start's time is where it was crossed
+
+
+def test_a_start_line_crossed_right_at_its_maximum_counts():
+    task, p = progress_of(triangle())
+    cross_start(p, START_MAX_M - 10.0, START_MAX_M + 10.0)
+    assert p.started
+
+
+def test_a_height_that_is_not_a_number_takes_no_limited_line():
+    task, p = progress_of(triangle())
+    z = task.zones[0]
+    p.update(*destination(z.lat, z.lon, z.axis, 10.0), 0.0, 1400.0)
+    assert not p.update(*destination(z.lat, z.lon, z.axis + 180.0, 10.0), 1.0, float("nan"))
+    assert not p.started
+    # nor a later place beyond it, with its height known again
+    assert not p.update(*destination(z.lat, z.lon, z.axis + 180.0, 30.0), 2.0, 1400.0)
+    assert not p.started
+
+
 def test_a_turn_point_is_taken_inside_it_once_within_its_limits():
     task, p = progress_of(triangle(tp1="WP 1+2500|8000x1000"))  # at most 8000 ft, 2438.4 m
     p.step(1)

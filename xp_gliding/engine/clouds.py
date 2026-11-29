@@ -46,7 +46,7 @@ Pure Python: no `xp`. `CloudPlanner.step` returns what to do, the adapter does i
 import math
 
 from .field import (CARRIER_MIN_FLUX, CARRIER_MIN_LIFE_S, DECAY_FRACTION, HOTSPOT_KEY, FieldConfig,
-                    generate_tile, hotspot_keys)
+                    generate_tile, hotspot_keys, tile_reach)
 from .geo import radii_of_curvature, wrap_lon_deg
 from .hotspots import RADIUS_M as HOTSPOT_RADIUS_M
 from .rng import hash_key
@@ -248,13 +248,10 @@ class CloudCatalog:
         if where == self._where:
             return False
         self._where = where
-        m, n = radii_of_curvature(lat)
-        tile_h = math.radians(tile) * m
-        tile_w = math.radians(tile) * n * max(math.cos(math.radians(lat)), 1e-6)
         if self.hotspots is not None:
             wanted = hotspot_keys(self.hotspots, c, c.range_m, t, lat, lon, self.ground_at)
         else:
-            di, dj = math.ceil(c.range_m / tile_h), math.ceil(c.range_m / tile_w)
+            di, dj = tile_reach(c.range_m, tile, lat)
             wanted = {(i, j, slot) for i in range(i0 - di, i0 + di + 1)
                       for j in range(j0 - dj, j0 + dj + 1) for slot in (s - 1, s)}
         for key in [k for k in self._tiles if k not in wanted]:

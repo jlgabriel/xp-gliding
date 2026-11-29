@@ -187,13 +187,17 @@ def instrument_on(settings, name):
 
 
 class Settings:
-    """Current settings; attributes named as in DEFAULTS."""
+    """Current settings; attributes named as in DEFAULTS.
 
-    __slots__ = tuple(DEFAULTS)
+    `pilot_screen` is not saved: while the Glide Computer shows THERMAL by itself, the screen the
+    pilot had chosen, which is what gets saved in place of THERMAL (None when there is none)."""
+
+    __slots__ = tuple(DEFAULTS) + ("pilot_screen",)
 
     def __init__(self, values=None):
         for key, default in DEFAULTS.items():
             setattr(self, key, list(default) if isinstance(default, list) else default)
+        self.pilot_screen = None
         if values:
             self.update(values)
 
@@ -218,7 +222,10 @@ class Settings:
         return notes
 
     def as_dict(self):
-        return {key: getattr(self, key) for key in DEFAULTS}
+        values = {key: getattr(self, key) for key in DEFAULTS}
+        if self.pilot_screen is not None:
+            values["computer_screen"] = self.pilot_screen
+        return values
 
     def treated_as_glider(self, acf):
         """True if the pilot chose to treat the aircraft file `acf` (its name) as a glider."""
