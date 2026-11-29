@@ -4,6 +4,8 @@ What changes for a pilot in each version. Each release on [GitHub](https://githu
 
 ## Unreleased
 
+- **Three cloud styles for VR: *VR Smooth*, *VR Ragged* and *VR Grain*.** In VR the clouds of the other styles turn as you tilt your head: X-Plane turns each particle to face you, and the light and shapes painted in it turn too. The VR styles are many small, round, white puffs with nothing in them that can turn; a cloud's shape comes from where its puffs are, and its shade from their height. The three differ only in each puff's edge: smooth, uneven, or uneven with a faint grain. Choose one in *Plugins → XP-Gliding → Cloud style*.
+- ***Standard* is the default cloud style again,** the first in the menu, in place of *Billow light*. If you have flown an earlier version, your settings file keeps the style you had.
 - **A start or finish line counts the height where you crossed it.** A line with a height limit took the height of the first place read beyond it, up to a few metres from where you crossed it. The start's and the finish's times are the moment of the crossing too.
 - **`E` starts over when you open the Glide Computer again.** After the computer was closed a while, `E` divided the whole time it was closed, up to ten minutes and more, until 30 s had passed.
 - **A THERMAL screen that came by itself is no longer saved as your choice.** Moving or closing the window while circling could make the Glide Computer open on THERMAL next time.

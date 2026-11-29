@@ -366,8 +366,9 @@ def scaled(name, low, high, slot, fixed=1.0):
     return table(name, [(0.0, 0.0, 0.0), (SCALE_TOP, low * SCALE_TOP, high * SCALE_TOP)], slot=slot)
 
 
-def sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale=1.0):
-    """Particle type `kind` for `layer`. rate_rows: rows of (key, multiple of the steady rate)."""
+def sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale=1.0, rotation=10.0):
+    """Particle type `kind` for `layer`. rate_rows: rows of (key, multiple of the steady rate).
+    rotation: each particle starts turned by up to this many degrees either way."""
     rate = layer.count / TTL_S
     rows = [(key, rate * factor, rate * factor) for key, factor in rate_rows]
     x0, x1, y0, y1, z0, z1 = layer.box
@@ -383,7 +384,7 @@ def sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale=1.0):
     out += constant("DLON", 0.0, 0.0)
     out += constant("DLAT", 0.0, 0.0)
     out += constant("DRAD", 0.0, 0.0)
-    out += constant("INITIAL_ROTATION", -10.0, 10.0)
+    out += constant("INITIAL_ROTATION", -rotation, rotation)
     out += scaled("INITIAL_SIZE", *layer.spread, scale_slot, fixed_scale)
     out += constant("INITIAL_ALPHA", 1.0, 1.0)
     out += constant("TIME_TO_LIVE", TTL_S * (1.0 - TTL_SPREAD), TTL_S * (1.0 + TTL_SPREAD))
@@ -401,14 +402,15 @@ def emitter_names(name, layers=LAYERS):
 
 
 def emitter(name, rate_rows, rate_slot, scale_slot, drefs, layers=LAYERS, first_kind=0,
-            fixed_scale=1.0):
+            fixed_scale=1.0, rotation=10.0):
     """The emitters for `layers`, named as `emitter_names` says."""
     out = []
     kind = first_kind
     for em_name, group in zip(emitter_names(name, layers), groups(layers)):
         out += ["EMITTER", f" NAME {em_name}", " EMIT_MODE STREAM"]
         for layer in group:
-            out += sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale)
+            out += sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale,
+                               rotation)
             kind += 1
         out.append(f"DATAREFS {len(drefs)}")
         out += [f"DREF {d}" for d in drefs]

@@ -33,8 +33,11 @@ FALLBACK_STYLE = "standard"
 # cotton is v12 (0.8's cumulus, soft edges) and cauliflower v9 (crisp, bright lobes), both
 # from 2026-11-11, with the base and wisp layers that Standard dropped since; popcorn is Standard
 # with a texture drawn with ChatGPT; billow and billow-light are heaps of cumulus rendered as
-# volumes in Blender, a few large particles each (tools/cloud_render/).
-BUNDLED_ORDER = (FALLBACK_STYLE, "cotton", "cauliflower", "popcorn", "billow", "billow-light")
+# volumes in Blender, a few large particles each (tools/cloud_render/); vr-smooth, vr-ragged and
+# vr-grain are many small round puffs with nothing in their texture that turns with the head in VR
+# (tools/make_vr_styles.py).
+BUNDLED_ORDER = (FALLBACK_STYLE, "cotton", "cauliflower", "popcorn", "billow", "billow-light",
+                 "vr-smooth", "vr-ragged", "vr-grain")
 OWN_FOLDER = "xp-gliding-cloud-styles"  # beside the xp_gliding package
 MAX_STYLES = 40  # more than a menu can show well; the rest are left out, and the log says so
 MAX_LABEL = 60

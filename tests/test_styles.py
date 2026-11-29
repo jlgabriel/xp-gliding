@@ -17,13 +17,17 @@ def make_style(root, key, info=None, obj=True):
     return folder
 
 
-def test_the_plugin_ships_its_six_styles_in_order():
+def test_the_plugin_ships_its_nine_styles_in_order():
     found, notes = styles.find_styles(BUNDLED, None)
     assert notes == []
-    assert [s.key for s in found] == ["standard", "cotton", "cauliflower", "popcorn", "billow", "billow-light"]
+    assert [s.key for s in found] == ["standard", "cotton", "cauliflower", "popcorn", "billow", "billow-light",
+                                      "vr-smooth", "vr-ragged", "vr-grain"]
     assert [s.label for s in found] == ["Standard", "Cotton (soft edges)", "Cauliflower (crisp, bright lobes)",
                                         "Popcorn (round white puffs)", "Billow (rendered heaps)",
-                                        "Billow light (lighter, softer edges)"]
+                                        "Billow light (lighter, softer edges)",
+                                        "VR Smooth (round puffs, steady in VR)",
+                                        "VR Ragged (uneven edges, steady in VR)",
+                                        "VR Grain (faint texture, steady in VR)"]
     assert all(s.license == "GPL-3.0-or-later" and not s.own for s in found)
     assert found[0].key == styles.FALLBACK_STYLE
     assert found[0].license == "GPL-3.0-or-later" and not found[0].own
@@ -99,12 +103,12 @@ def test_a_style_that_is_gone_is_the_standard_one(tmp_path):
 
 
 def test_the_setting_takes_a_folder_name_and_nothing_else():
-    assert config.Settings().cloud_style == "billow-light"  # the default since 1.1.1
+    assert config.Settings().cloud_style == "standard"  # the first in the menu; Billow light 1.1.1-2.4
     assert config.Settings({"cloud_style": "soft"}).cloud_style == "soft"
     for bad in (3, "", "   ", None, ["soft"], "x" * 300):
         s = config.Settings()
         assert s.update({"cloud_style": bad}) == [f"cloud_style {bad!r} left out"]
-        assert s.cloud_style == "billow-light"
+        assert s.cloud_style == "standard"
 
 
 def pss_blocks(text, start, end):

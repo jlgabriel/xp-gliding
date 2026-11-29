@@ -10,20 +10,23 @@ A cloud style sets how XP-Gliding's cumulus look, the way a livery sets how an a
 
 A style is a folder. Put it in `X-Plane 12/Resources/plugins/PythonPlugins/xp-gliding-cloud-styles/`, beside the plugin's `xp_gliding` folder. The plugin's zip brings that folder, and the plugin makes it if it is missing. Updating the plugin replaces only `xp_gliding` and `PI_xp_gliding.py`, so your styles survive updates. Restart X-Plane, and the style is in the menu.
 
-The plugin comes with six styles, in `xp_gliding/assets/clouds/`:
+The plugin comes with nine styles, in `xp_gliding/assets/clouds/`:
 
-- *Standard*: lobes of several sizes, soft edges, no layer under the base. It is the one drawn when a style cannot be loaded.
+- *Standard*: lobes of several sizes, soft edges, no layer under the base. It is the default, and the one drawn when a style cannot be loaded.
 - *Cotton (soft edges)*: the cumulus of version 0.8, softer and fuller, with a light layer of flat puffs and wisps under the base.
 - *Cauliflower (crisp, bright lobes)*: a whiter cloud of round lobes with firm outlines, with the same layer under the base.
 - *Popcorn (round white puffs)*: *Standard* with another texture, drawn with ChatGPT: rounder, whiter puffs. It shows how far a new texture alone goes.
 - *Billow (rendered heaps)*: another way of drawing a cloud. Each particle is a whole heap of cumulus, rendered in Blender as a lit volume, with sunlit bulges, grey creases, a shaded underside and soft edges that fray into loose tufts, so a cloud is 34 large particles instead of many small puffs. Made by `tools/cloud_render/`.
-- *Billow light (lighter, softer edges)*, the default since 1.1.1: *Billow* with lighter shade and a wider fringe.
+- *Billow light (lighter, softer edges)*: *Billow* with lighter shade and a wider fringe.
+- *VR Smooth (round puffs, steady in VR)*, *VR Ragged (uneven edges, steady in VR)* and *VR Grain (faint texture, steady in VR)*: styles for flying in VR. One cloud, about 380 small puffs, drawn in three ways that differ only in each puff's edge: a smooth circle, an uneven one, and an uneven one with a faint grain inside. Made by `tools/make_vr_styles.py`.
 
-![The same stretch of sky over Santiago, Chile, drawn in each of the six styles: Billow light and Billow, then Standard and Cotton, then Cauliflower and Popcorn](images/cloud-styles.jpg)
+**Why VR needs its own styles.** X-Plane turns each particle to face the viewer, including when the viewer's head tilts. A particle's place stays fixed in the world, but whatever is painted inside its texture turns with it: lit sides, shaded creases, the outline of a heap. On a monitor this is hardly seen; in a VR headset, the clouds of the first six styles visibly turn as the head tilts, the large rendered heaps of *Billow* and *Billow light* most. The VR styles leave nothing in the texture that could show the turn: each puff is pure white and round, with no direction of its own, and starts at a random angle. The cloud's shape comes from where the puffs are, and its shade from their height, grey-white at the base to white at the top, so both stay fixed in the world. Flown in VR with all three (X-Plane 12.4.4, by hand): no cloud turned with the head. They can be flown on a monitor as well.
+
+![The same stretch of sky over Santiago, Chile, drawn in six of the styles: Billow light and Billow, then Standard and Cotton, then Cauliflower and Popcorn](images/cloud-styles.jpg)
 
 The six views were taken in X-Plane 12.4.4 from six identical flights, one per style: the same air start over Tobalaba at 14:00 on 2 November, flying north-west, each view 70 s after the start. The same seed, date, place and time give the same thermals, so the clouds stand in the same places in every view and only the style changes. The particles are scattered afresh each time, so the details of each cloud differ a little.
 
-All six are drawn at about the same size over the same thermals. A style of your own with the same folder name as one of the plugin's is left out.
+All the styles are drawn at about the same size over the same thermals. A style of your own with the same folder name as one of the plugin's is left out.
 
 If a style cannot be loaded, the clouds are drawn with *Standard* and the log, `XPPython3Log.txt`, says why. The menu then ticks *Standard*. Your choice stays saved, for when the style is mended. The log also lists the styles found at start, and any folder left out.
 

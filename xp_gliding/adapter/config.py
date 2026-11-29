@@ -41,9 +41,9 @@ DEFAULTS = {
     # Our tow rope drawn over X-Plane's aerotow in place of its straight line (adapter/tow.py).
     "tow_rope_enabled": True,
     # How the cumulus look: a style's folder name (`styles.py`). One that is not there, removed
-    # since, say, is drawn as the standard style and kept, for when it is back. Billow light by
-    # default since 1.1.1, standard before; a saved choice is kept.
-    "cloud_style": "billow-light",
+    # since, say, is drawn as the standard style and kept, for when it is back. Standard, the first
+    # in the menu, by default; Billow light from 1.1.1 to 2.4. A saved choice is kept.
+    "cloud_style": "standard",
     # A hotspot flight: a file's name in Output/xp-gliding/hotspots/, whose hotspots are the only
     # thermals (engine/hotspots.py); "" for a normal flight. A file not there gives a normal flight.
     "hotspots": "",

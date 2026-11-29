@@ -410,6 +410,25 @@ def test_assets_match_their_generator():
         assert on_disk == data, name
 
 
+def test_the_vr_styles_match_their_generator():
+    tools = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools")
+    sys.path.insert(0, tools)
+    try:
+        import make_vr_styles as vr
+    finally:
+        sys.path.pop(0)
+    for folder, name, step in vr.STEPS:
+        out = os.path.join(vr.OUT_DIR, folder)
+        files = vr.outputs(name, step)
+        assert set(os.listdir(out)) == set(files), folder
+        for file, data in files.items():
+            with open(os.path.join(out, file), "rb") as f:
+                on_disk = f.read()
+            if file.endswith(".png"):  # the same pixels: compression depends on the Pillow version
+                on_disk, data = (Image.open(io.BytesIO(d)).tobytes() for d in (on_disk, data))
+            assert on_disk == data, (folder, file)
+
+
 def test_the_planner_agrees_with_the_assets():
     gen = gen_module()
     p = cl.CloudParams()

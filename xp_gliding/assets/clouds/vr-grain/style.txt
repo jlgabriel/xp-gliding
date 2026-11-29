@@ -1,0 +1,2 @@
+name: VR Grain (faint texture, steady in VR)
+license: GPL-3.0-or-later

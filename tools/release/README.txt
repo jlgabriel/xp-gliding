@@ -110,8 +110,9 @@ THE MENU (Plugins > XP-Gliding)
 - Seed of the sky: another arrangement of thermals.
 - Units: metric (m/s, m and km/h) or aviation (knots, feet and nautical
   miles), for both instruments.
-- Cloud style: how the clouds look, like a livery. Billow light is the
-  default; your own styles go in xp-gliding-cloud-styles.
+- Cloud style: how the clouds look, like a livery. Standard is the
+  default; the three VR styles do not turn as you tilt your head in VR;
+  your own styles go in xp-gliding-cloud-styles.
 - Hotspot flight: thermals only where a file of hotspots from
   thermal.kk7.ch says pilots find them. Put the file in
   X-Plane 12/Output/xp-gliding/hotspots/ and restart X-Plane.

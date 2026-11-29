@@ -1,0 +1,2 @@
+name: VR Smooth (round puffs, steady in VR)
+license: GPL-3.0-or-later
