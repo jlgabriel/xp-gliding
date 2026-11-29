@@ -328,6 +328,21 @@ def test_native_thermals_are_held_at_zero_and_restored():
     assert store["v"] == 1.0 and not guard.engaged
 
 
+def test_a_new_flight_takes_its_own_thermal_rate_even_zero():
+    # Found in X-Plane 12.4.4 (2026-11-29): a flight set to 0 after one set to 400 ft/min kept
+    # 2.032 m/s, since a 0 read was taken for the guard's own write.
+    store = {"v": 2.032}
+    guard = NativeThermalGuard(lambda: store["v"], lambda v: store.update(v=v), period_s=5.0)
+    guard.want(True, 0.0)
+    assert guard.saved == 2.032 and store["v"] == 0.0
+    guard.forget()  # the new flight's weather: X-Plane sets its own rate, here 0
+    store["v"] = 0.0
+    guard.want(True, 1.0)
+    assert guard.engaged and guard.saved == 0.0
+    guard.want(False, 2.0)
+    assert store["v"] == 0.0  # nothing of the last flight written back
+
+
 @pytest.mark.parametrize("field, bad", [("mass_kg", math.nan), ("tas_ms", math.nan), ("alpha_deg", math.nan),
                                         ("beta_deg", math.inf), ("mass_kg", math.inf)])
 def test_a_reading_that_is_not_a_number_gives_no_force_that_frame(field, bad):

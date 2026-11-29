@@ -85,6 +85,17 @@ def make_fake_xp(tmp_path, data):
                  "WindowLayerFlightOverlay"):
         setattr(xp, name, name)
     xp.findDataRef = lambda name: name
+    xp.ControlCameraUntilViewChanges = 1
+    xp.camera = None  # the camera callback while the plugin holds the camera
+
+    def control_camera(how_long, func, refcon=None):
+        xp.camera = func
+
+    def release_camera():
+        xp.camera = None
+
+    xp.controlCamera = control_camera
+    xp.dontControlCamera = release_camera
     xp.getDataf = xp.getDatad = lambda ref: float(data[ref])
     xp.getDatai = lambda ref: int(data[ref])
     xp.setDataf = lambda ref, v: data.__setitem__(ref, v)
@@ -1840,8 +1851,11 @@ def test_the_menu_is_in_the_order_of_the_pilot_guide(plugin):
     labels = [name for name, _ in xp.menus["XP-Gliding"]["items"]]
     assert labels[:-1] == ([label for label, _, _ in MENU_SWITCHES] + ["X-Plane's audio vario",
                                                                      "Treat this aircraft as a glider",
-                                                                     "Put me near a cloud"]
-                           + ["Instrument", "Day"] + [title for title, _, _ in MENU_SUBMENUS] + ["Cloud style", "Hotspot flight"])
+                                                                     "Put me near a cloud",
+                                                                     "Read X-Plane's weather (X-Plane's sky, first step)",
+                                                                     "Look at the clouds from above"]
+                           + ["Instrument", "Day"] + [title for title, _, _ in MENU_SUBMENUS] + ["Cloud style", "Hotspot flight"]
+                           + ["X-Plane's weather: not read yet", " "])  # X-Plane's sky: its last reading
     assert labels[-1] == status_line(xp)  # the status line closes it
 
 
@@ -2933,3 +2947,67 @@ def test_the_tow_rope_draws_over_an_aerotow_and_gives_the_line_back(plugin):
     assert not any("rope" in xp.objects[inst[0]] for inst in xp.instances.values())
     assert data["sim/graphics/misc/kill_tow_lines"] == 0
     assert not pi.tow_failed
+
+
+def read_sky(xp):
+    handler, refcon = xp.handlers["xp_gliding/xpsky/read"]
+    handler("xp_gliding/xpsky/read", xp.CommandBegin, refcon)
+
+
+def sky_lines(xp):
+    items = [name for name, _ in xp.menus["XP-Gliding"]["items"]]
+    return items[-3:-1]  # above the status line, the last
+
+
+def test_reading_xplanes_weather_says_it_back_and_checks_it(plugin):
+    """X-Plane's sky, first step: the pilot's weather read on command, said in the menu's two last
+    lines and published, with the thermal rate the guard saved before holding it at 0."""
+    pi, xp, data = plugin
+    spoken = []
+    xp.speakString = spoken.append
+    data["sim/weather/region/temperature_altitude_msl_m"] = [k * 1000.0 for k in range(13)]
+    data["sim/weather/aircraft/temperatures_aloft_deg_c"] = [20.0 - 6.5 * k for k in range(13)]
+    data["sim/weather/aircraft/dewpoint_deg_c"] = [5.0 - 2.0 * k for k in range(13)]
+    data["sim/weather/aircraft/cloud_type"] = [2.0, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [0.4, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_base_msl_m"] = [2500.0, 4876.8, 7315.2]
+    data["sim/weather/aircraft/cloud_tops_msl_m"] = [3500.0, 6096.0, 8534.4]
+    frame(pi, data)  # active: the guard saves 0.62 m/s and holds X-Plane's rate at 0
+    assert data["sim/weather/region/thermal_rate_ms"] == 0.0
+    assert sky_lines(xp)[0] == "X-Plane's weather: not read yet"
+    read_sky(xp)
+    assert dataref(xp, "xpsky/reads") == 1
+    assert dataref(xp, "xpsky/base_agl_m") == pytest.approx(2500.0 - 1116.0)
+    assert dataref(xp, "xpsky/cover") == pytest.approx(0.4)
+    assert dataref(xp, "xpsky/thermal_rate_ms") == pytest.approx(0.62)
+    assert dataref(xp, "xpsky/issues") == 0
+    text, check = sky_lines(xp)
+    assert text.startswith("Cumulus 40%, base 8202 ft MSL (1384 m above the ground)")
+    assert "wind 15 kt from 270 at the base" in text and "thermal rate 122 ft/min" in text
+    assert check == "Fits X-Plane's sky as it starts" and spoken[-1] == "XP-Gliding: weather read, it fits"
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [0.8, 0.0, 0.0]
+    data["sim/weather/region/rain_percent"] = 0.3
+    read_sky(xp)
+    assert dataref(xp, "xpsky/issues") == 2
+    assert sky_lines(xp)[1].startswith("To change: rain: set none; cumulus cover 80%")
+    assert "2 things to change" in spoken[-1]
+
+
+def test_the_view_from_above_follows_the_glider_over_the_clouds_and_comes_back(plugin):
+    pi, xp, data = plugin
+    handler, refcon = xp.handlers["xp_gliding/view/from_above"]
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [0.3, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_base_msl_m"] = [2500.0, 4876.8, 7315.2]
+    data["sim/weather/aircraft/cloud_tops_msl_m"] = [3500.0, 6096.0, 8534.4]
+    handler("xp_gliding/view/from_above", xp.CommandBegin, refcon)
+    assert xp.camera is not None and "Look at the clouds from above" in checked(xp, "XP-Gliding")
+    position = [0.0] * 7
+    assert xp.camera(position, 0, None) == 1
+    assert position[1] == pytest.approx(3500.0 + 20000.0 - 1000.0)  # the fake puts local y at MSL - 1000
+    assert position[3:] == [-90.0, 90.0, 0.0, 1.0]  # straight down, the nose up
+    assert xp.camera(position, 1, None) == 0  # the pilot chose another view
+    pi.refresh_menu()
+    assert "Look at the clouds from above" not in checked(xp, "XP-Gliding")
+    handler("xp_gliding/view/from_above", xp.CommandBegin, refcon)  # on again, then off
+    handler("xp_gliding/view/from_above", xp.CommandBegin, refcon)
+    assert xp.camera is None and not pi.sky_view.on

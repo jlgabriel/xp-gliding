@@ -66,6 +66,10 @@ class XPlaneIO:
         self._air_dew = xp.findDataRef("sim/weather/aircraft/dewpoint_deg_c")
         self._cloud_type = xp.findDataRef("sim/weather/aircraft/cloud_type")
         self._cloud_cover = xp.findDataRef("sim/weather/aircraft/cloud_coverage_percent")
+        self._cloud_base = xp.findDataRef("sim/weather/aircraft/cloud_base_msl_m")
+        self._cloud_tops = xp.findDataRef("sim/weather/aircraft/cloud_tops_msl_m")
+        self._msl = xp.findDataRef("sim/flightmodel/position/elevation")
+        self._agl = xp.findDataRef("sim/flightmodel/position/y_agl")
         self._rain = xp.findDataRef("sim/weather/region/rain_percent")
         # X-Plane's own audio vario, on total energy, so it hears our lift (flown 2026-11-07): the
         # AUDIO switch on the ASK 21's panel. Gliders without one get it from the menu.
@@ -121,6 +125,18 @@ class XPlaneIO:
         xp.getDatavf(self._cloud_cover, covers, 0, CLOUD_LAYERS)
         return kinds, covers, xp.getDataf(self._rain)
 
+    def cloud_layers(self):
+        """X-Plane's three cloud layers at the aircraft: (types 0-3, coverages 0-1, bases m MSL,
+        tops m MSL), for X-Plane's sky (`engine/xpsky.py`). Only when asked for."""
+        layers = [], [], [], []
+        for ref, values in zip((self._cloud_type, self._cloud_cover, self._cloud_base, self._cloud_tops), layers):
+            xp.getDatavf(ref, values, 0, CLOUD_LAYERS)
+        return layers
+
+    def ground_m(self):
+        """The ground under the aircraft, m MSL, whether or not the plugin is active."""
+        return xp.getDatad(self._msl) - xp.getDataf(self._agl)
+
     def te_audio(self):
         """X-Plane's audio vario: True on, False off, None where X-Plane has no such dataref."""
         return None if self._te_audio is None else bool(xp.getDatai(self._te_audio))
@@ -146,6 +162,51 @@ class XPlaneIO:
         """Put the user's aircraft in level flight here (XPLMPlaceUserAtLocation, X-Plane 12)."""
         xp.placeUserAtLocation(lat, lon, msl_m, heading_deg, speed_ms)
 
+
+class SkyView:
+    """The view from high above the glider, looking straight down at X-Plane's clouds, the nose up.
+
+    A view for the pilot, nothing more (Juan Luis, 2026-11-29: "un boton de vista de mirar las
+    nubes desde el cielo"); the same camera is how X-Plane's sky may find its clouds later.
+    X-Plane draws its clouds whole, with their shadows, from 40 km above them (measured
+    2026-11-29). The camera stays `ABOVE_TOPS_M` over the highest cloud top at the aircraft, or
+    over the aircraft without clouds, and follows the glider each frame. It is held until the
+    pilot changes view in X-Plane, or turns it off; nothing pauses the sim.
+    """
+
+    ABOVE_TOPS_M = 20000.0
+
+    def __init__(self, io):
+        self.io = io
+        self._lat = xp.findDataRef("sim/flightmodel/position/latitude")
+        self._lon = xp.findDataRef("sim/flightmodel/position/longitude")
+        self._psi = xp.findDataRef("sim/flightmodel/position/psi")
+        self.alt_m = None  # the camera's height MSL while it is held
+
+    @property
+    def on(self):
+        return self.alt_m is not None
+
+    def show(self):
+        _, covers, _, tops = self.io.cloud_layers()
+        top = max((t for c, t in zip(covers, tops) if c >= 0.02), default=None)
+        base = top if top is not None else xp.getDatad(self.io._msl)
+        self.alt_m = base + self.ABOVE_TOPS_M
+        xp.controlCamera(xp.ControlCameraUntilViewChanges, self._camera, None)
+
+    def hide(self):
+        if self.on:
+            self.alt_m = None
+            xp.dontControlCamera()
+
+    def _camera(self, position, losing, refcon):
+        if losing or position is None or self.alt_m is None:
+            self.alt_m = None  # the pilot chose another view
+            return 0
+        x, y, z = xp.worldToLocal(xp.getDatad(self._lat), xp.getDatad(self._lon), self.alt_m)
+        position[0], position[1], position[2] = x, y, z
+        position[3], position[4], position[5], position[6] = -90.0, xp.getDataf(self._psi), 0.0, 1.0
+        return 1
 
 class TowIO:
     """The SDK calls behind our tow rope (`tow.py`). Per frame: `in_replay`, `paused` and

@@ -208,6 +208,14 @@ class NativeThermalGuard:
             self.write(self.saved)
             self.engaged = False
 
+    def forget(self):
+        """A new flight: X-Plane has set the new weather's own rate, maybe 0, so the value saved
+        from the last flight is no longer the pilot's. Nothing is written; the next `want` reads
+        the rate afresh. Without this a flight set to 0 kept the last one's rate, read back by
+        X-Plane's sky and written back on release (found 2026-11-29)."""
+        self.engaged = False
+        self.saved = 0.0
+
 
 class WeatherBase:
     """The cloud base from X-Plane's weather, read when a sky begins and once more later.
