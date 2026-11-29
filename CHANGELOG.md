@@ -2,9 +2,9 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.5.1 — 2026-11-29
 
-- **Clouds grow from their core and shrink back to it.** A forming cloud started as a few single puffs scattered through its whole size, and a dying one left its last puffs loose where its edges had been: small round puffs around the clouds and between the far ones. A forming cloud now starts at about a third of its size around its centre and grows to full size over three minutes. As its thermal weakens it shrinks back toward its centre with the lift, so its outer puffs go first and the last ones left are near the centre. This works with every cloud style, your own included.
+- **Clouds grow from their core and shrink back to it.** A forming cloud started as a few single puffs scattered through its whole size, and a dying one left its last puffs loose where its edges had been: small round puffs around the clouds. A forming cloud now starts at about a third of its size around its centre and grows to full size over three minutes. As its thermal weakens it shrinks back toward its centre with the lift, so its outer puffs go first and the last ones left are near the centre. This works with every cloud style, your own included.
 
 ## 2.5 — 2026-11-29
 
