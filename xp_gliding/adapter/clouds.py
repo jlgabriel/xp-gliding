@@ -34,7 +34,7 @@ import math
 import time
 
 from ..engine.cloud_order import FAR, RING_SIZES, RingPool, ring_of
-from ..engine.clouds import (CLOUD_HALF_WIDTH_M, CREATE, DESTROY, RATE, CloudCatalog, CloudPlanner,
+from ..engine.clouds import (CLOUD_HALF_WIDTH_M, CREATE, DESTROY, RATE, RESIZE, CloudCatalog, CloudPlanner,
                              carries_cloud, cloud_base_m, cloud_scale, cloud_seconds_left, feeding_window,
                              ground_points, shade_keeps, shaded_scale)
 
@@ -65,17 +65,19 @@ def cloud_heading(thermal):
 class CloudStatus:
     """Published as datarefs."""
 
-    __slots__ = ("count", "created", "destroyed", "rate_changes", "moved", "tiles_missing",
+    __slots__ = ("count", "created", "destroyed", "rate_changes", "resized", "moved", "tiles_missing",
                  "update_us", "update_us_max", "plan_us", "nearest_m", "rate_dummy", "scale_dummy",
-                 "level_m", "raised", "base_max_m", "nearest_base_m", "nearest_scale", "handed_over",
+                 "level_m", "raised", "base_max_m", "nearest_base_m", "nearest_scale", "nearest_size", "handed_over",
                  "refilled", "cooling", "pool_idle", "pool_misses", "order_us")
 
     def __init__(self):
         self.count = self.created = self.destroyed = self.rate_changes = self.moved = 0
+        self.resized = 0  # new sizes for a cloud growing from its core or shrinking back to it
         self.tiles_missing = 0
         self.update_us = self.update_us_max = self.plan_us = 0.0
         self.nearest_m = -1.0  # the nearest drawn cloud, for tools
         self.nearest_base_m = self.nearest_scale = -1.0  # its height (m MSL) and size
+        self.nearest_size = -1.0  # and the share of that size its age gives it (`life_size`)
         # The object's emitter reads these names, which are per instance. They exist so the
         # object finds them when it loads; their own value is never used.
         self.rate_dummy = self.scale_dummy = 0.0
@@ -326,19 +328,24 @@ class CumulusClouds:
         st.update_us_max = max(st.update_us_max, st.update_us)
 
     def _note_nearest(self, e, n):
-        """For tools: the nearest drawn cloud, how far, how high and how big. Once per plan."""
+        """For tools: the nearest drawn cloud, how far, how high, how big and how grown. Once per
+        plan."""
         st = self.status
         th = min(self.instances, key=lambda c: math.hypot(c.e - e, c.n - n), default=None)
         if th is None:
-            st.nearest_m = st.nearest_base_m = st.nearest_scale = -1.0
+            st.nearest_m = st.nearest_base_m = st.nearest_scale = st.nearest_size = -1.0
         else:
             st.nearest_m = math.hypot(th.e - e, th.n - n)
             st.nearest_base_m = self.instances[th][1]
             st.nearest_scale = shaded_scale(th, self.share)
+            st.nearest_size = self.planner.size_of(th)
 
     def _set(self, instance, th, base_m, rate, drift):
+        """Place a cloud's instance, with its rate and its scale: its size under X-Plane's clouds,
+        times the share its age gives it (`engine.clouds.life_size`)."""
         x, y, z = self.sky.world_to_local(*drift.to_ground(th.lat, th.lon), base_m)
-        self.sky.set_position(instance, x, y, z, (rate, shaded_scale(th, self.share)), heading=cloud_heading(th))
+        scale = shaded_scale(th, self.share) * self.planner.size_of(th)
+        self.sky.set_position(instance, x, y, z, (rate, scale), heading=cloud_heading(th))
 
     def _move_some(self, drift):
         """Move a slice of the clouds with the wind. In calm air the offset stays, and nothing moves."""
@@ -456,6 +463,10 @@ class CumulusClouds:
                 self.instances[th] = (instance, base_m, rate)
                 self._set(instance, th, base_m, rate, drift)
                 st.rate_changes += 1
+            elif action == RESIZE:
+                instance, base_m, rate = self.instances[th]
+                self._set(instance, th, base_m, rate, drift)
+                st.resized += 1
             elif action == DESTROY:
                 instance, _, _ = self.instances.pop(th)
                 del self.rings[th]
@@ -483,6 +494,7 @@ class CumulusClouds:
         self.planner.clear()
         self.status.count = 0
         self.status.nearest_m = self.status.nearest_base_m = self.status.nearest_scale = -1.0
+        self.status.nearest_size = -1.0
         self._next_plan = self._next_order = 0.0
 
     def shutdown(self):

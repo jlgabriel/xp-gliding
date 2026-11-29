@@ -1071,14 +1071,18 @@ def test_clouds_carry_their_rate_and_scale_at_the_base_of_the_clouds(plugin):
     # y in the fake's world_to_local is the height minus 1000; the base is above the ground
     # under the glider: 1916 - 800, plus the top of the lift.
     # Each thermal's own level: a little lower for one born before mid-afternoon (daily cycle).
-    from xp_gliding.engine.clouds import SCALE_RANGE
-    used = {inst: 1916.0 - 800.0 + th.zi(2000.0) / 1.1 for th, (inst, _, _) in pi.clouds.instances.items()}
+    from xp_gliding.engine.clouds import SCALE_RANGE, cloud_scale
+    used = {inst: th for th, (inst, _, _) in pi.clouds.instances.items()}
     assert used
     for ref, (_, position, values, drefs) in xp.instances.items():
         assert drefs == wanted
         if ref in used:
-            assert position[1] == pytest.approx(used[ref] - 1000.0)
-            assert values[0] > 0.0 and SCALE_RANGE[0] <= values[1] <= SCALE_RANGE[1]
+            th = used[ref]
+            assert position[1] == pytest.approx(1916.0 - 800.0 + th.zi(2000.0) / 1.1 - 1000.0)
+            # Its size, times the share its age gives it: growing from its core, or shrinking back.
+            size = pi.clouds.planner.size_of(th)
+            assert values[0] > 0.0 and SCALE_RANGE[0] <= cloud_scale(th) <= SCALE_RANGE[1]
+            assert values[1] == pytest.approx(cloud_scale(th) * size)
         else:  # made in advance for a ring, not used yet
             assert values[0] == 0.0
 
@@ -1224,6 +1228,27 @@ def settled_sky(pi, data):
     shown = pi.clouds.planner.shown
     steady = [rate == shown[th].level for th, (_, _, rate) in pi.clouds.instances.items()]
     assert sum(steady) > 0.9 * len(steady)  # but the clouds of new thermals
+
+
+def test_clouds_grow_from_their_core_and_shrink_back_to_it(plugin):
+    """As they age, the clouds are told new sizes, the share their age gives them, and only them:
+    the steps are a cloud's own."""
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    from xp_gliding.engine.clouds import cloud_scale
+    planner = pi.clouds.planner
+    for _ in range(4):
+        data["sim/time/zulu_time_sec"] += 30.0
+        clouds_tick(pi, data)
+    assert dataref(xp, "clouds/resized") > 0
+    sizes = []
+    for th, (inst, _, _) in pi.clouds.instances.items():
+        item = planner.shown[th]
+        if item.stopped_at is None:  # fading clouds are fed no more: their size no longer matters
+            assert xp.instances[inst][2][1] == pytest.approx(cloud_scale(th) * item.size)
+            sizes.append(item.size)
+    assert min(sizes) < 1.0 and max(sizes) == 1.0
+    assert 0.0 < dataref(xp, "clouds/nearest_size") <= 1.0
 
 
 def order_tick(pi, data):

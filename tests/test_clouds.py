@@ -32,9 +32,10 @@ def make_thermal(birth=0.0, life=1000.0, wgain=1.5, rgain=1.5, e=0.0, n=0.0):
     return th
 
 
-def run(planner, thermals, e, n, t):
-    """A step, with what happened to each thermal as a simple list."""
-    return [(a, th, r) for a, th, r in planner.step(thermals, e, n, t)]
+def run(planner, thermals, e, n, t, sizes=False):
+    """A step, with what happened to each thermal as a simple list. The new sizes (`RESIZE`) only
+    with `sizes`: the rates' tests are about the rates."""
+    return [(a, th, r) for a, th, r in planner.step(thermals, e, n, t) if sizes or a != cl.RESIZE]
 
 
 # --- which thermals ------------------------------------------------------------------
@@ -379,6 +380,100 @@ def test_the_plan_does_not_depend_on_how_the_catalog_was_loaded():
     while other.update(NOON, *KHOB):
         pass
     assert plan(full_catalog(params)) == plan(other)
+
+
+# --- growing from the core ------------------------------------------------------------
+
+def test_a_cloud_grows_from_its_core_and_shrinks_back_to_it_with_its_thermal():
+    p = cl.CloudParams()
+    th = make_thermal(birth=0.0, life=1000.0)  # fed from 100 s, thins from 700 s, dies at 1000 s
+    assert cl.life_size(th, 100.0, p) == pytest.approx(p.grow_from)
+    assert cl.life_size(th, 100.0 + p.grow_s / 2, p) == pytest.approx((1.0 + p.grow_from) / 2)
+    assert cl.life_size(th, 100.0 + p.grow_s, p) == 1.0  # exactly: a grown cloud is drawn whole
+    assert cl.life_size(th, 700.0, p) == 1.0
+    assert cl.life_size(th, 850.0, p) == pytest.approx((1.0 + p.shrink_to) / 2)  # as the lift halves
+    assert cl.life_size(th, 1000.0, p) == pytest.approx(p.shrink_to)
+    times = [100.0 + k for k in range(901)]
+    sizes = [cl.life_size(th, t, p) for t in times]
+    rising = sizes[:int(p.grow_s) + 1]
+    falling = sizes[600:]
+    assert rising == sorted(rising) and falling == sorted(falling, reverse=True)
+
+
+def test_the_size_follows_the_field_strength_as_the_thermal_decays():
+    from xp_gliding.engine.field import life_envelope
+    p = cl.CloudParams()
+    th = make_thermal(birth=0.0, life=1500.0)
+    for t in (1100.0, 1200.0, 1300.0, 1400.0, 1499.0):
+        lift, _ = life_envelope(t / 1500.0)
+        assert cl.life_size(th, t, p) == pytest.approx(1.0 - (1.0 - p.shrink_to) * (1.0 - lift))
+
+
+def test_a_new_cloud_is_drawn_at_the_size_its_age_gives_it():
+    p = cl.CloudParams()
+    for t in (100.0, 160.0, 500.0, 900.0):
+        th = make_thermal(birth=0.0, life=1000.0)
+        planner = cl.CloudPlanner(p)
+        run(planner, [th], 0.0, 0.0, t)
+        assert planner.size_of(th) == cl.life_size(th, t, p)
+    assert cl.CloudPlanner(p).size_of(make_thermal()) == 1.0  # not drawn
+
+
+def test_a_cloud_is_resized_in_a_few_steps_and_only_while_it_is_fed():
+    p = cl.CloudParams()
+    th = make_thermal(birth=0.0, life=1000.0)
+    planner = cl.CloudPlanner(p)
+    told = [planner.size_of(th)] if run(planner, [th], 0.0, 0.0, 100.0) else []
+    growing = shrinking = after = 0
+    for k in range(1, 300):
+        t = 100.0 + 5.0 * k  # the plan's period
+        for action, _, rate in run(planner, [th], 0.0, 0.0, t, sizes=True):
+            if action == cl.RESIZE:
+                assert rate == planner.shown[th].rate  # the rate goes with it, unchanged
+                assert abs(planner.size_of(th) - told[-1]) >= p.size_step - 1e-9 or planner.size_of(th) == 1.0
+                growing += t < 700.0
+                shrinking += 700.0 <= t < 1000.0
+                after += t >= 1000.0
+            if th in planner.shown:
+                told.append(planner.size_of(th))
+    assert told[0] == pytest.approx(p.grow_from) and 1.0 in told
+    assert 3 <= growing <= 1 + (1.0 - p.grow_from) / p.size_step
+    assert 3 <= shrinking <= (1.0 - p.shrink_to) / p.size_step
+    assert after == 0
+    assert min(told[told.index(1.0):]) < p.shrink_to + p.size_step  # it shrinks near its core
+
+
+def alive_sizes(th, planner, times, dt=1.0):
+    """The mean size, against its full one, that the particles alive at each of `times` were
+    emitted at: where they are, from the cloud's centre, and how big they are."""
+    p = planner.params
+    rate, size, born, out = 0.0, 1.0, [], {}
+    t = min(times) - 2 * p.ttl_s
+    while t <= max(times):
+        for action, _, r in run(planner, [th], 0.0, 0.0, t, sizes=True):
+            if action != cl.DESTROY:
+                rate = r
+        size = planner.size_of(th) if th in planner.shown else size
+        born.append((t, rate * dt / p.mean_ttl_s, size))
+        if t in times:
+            shortest, longest = 0.8 * p.mean_ttl_s, 1.2 * p.mean_ttl_s
+            weights = [(n * min(max((longest - (t - when)) / (longest - shortest), 0.0), 1.0), s)
+                       for when, n, s in born]
+            total = sum(w for w, _ in weights)
+            out[t] = (total, sum(w * s for w, s in weights) / total if total else None)
+        t += dt
+    return out
+
+
+def test_a_forming_cloud_is_a_small_one_at_its_core_and_a_dead_one_shrinks_to_it():
+    p = cl.CloudParams()
+    th = make_thermal(birth=0.0, life=1500.0)  # fed from 150 s, thins from 1050 s, dies at 1500 s
+    seen = alive_sizes(th, cl.CloudPlanner(p), [180.0, 210.0, 600.0, 1500.0, 1590.0, 1650.0])
+    assert seen[180.0][1] < 0.45 and seen[210.0][1] < 0.5  # its first puffs: near the centre, small
+    assert seen[600.0][1] == pytest.approx(1.0)  # grown
+    assert seen[1500.0][1] < 0.6  # dying: its outer puffs, the oldest, have gone
+    assert seen[1590.0][1] < seen[1500.0][1] and seen[1650.0][1] < 0.45  # the last ones: at its core
+    assert seen[1650.0][0] > 0.0
 
 
 def test_scale_follows_the_thermal_within_limits():

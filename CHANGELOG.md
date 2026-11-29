@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **Clouds grow from their core and shrink back to it.** A forming cloud started as a few single puffs scattered through its whole size, and a dying one left its last puffs loose where its edges had been: small round puffs around the clouds and between the far ones. A forming cloud now starts at about a third of its size around its centre and grows to full size over three minutes. As its thermal weakens it shrinks back toward its centre with the lift, so its outer puffs go first and the last ones left are near the centre. This works with every cloud style, your own included.
+
 ## 2.5 — 2026-11-29
 
 - **Three cloud styles for VR: *VR Smooth*, *VR Ragged* and *VR Grain*.** In VR the clouds of the other styles turn as you tilt your head: X-Plane turns each particle to face you, and the light and shapes painted in it turn too. The VR styles are many small, round, white puffs with nothing in them that can turn; a cloud's shape comes from where its puffs are, and its shade from their height. The three differ only in each puff's edge: smooth, uneven, or uneven with a faint grain. Choose one in *Plugins → XP-Gliding → Cloud style*.

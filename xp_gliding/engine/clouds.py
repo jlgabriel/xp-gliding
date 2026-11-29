@@ -30,6 +30,13 @@ which removes its particles at once (flown 2026-11-04). So:
 - Far clouds use fewer particles. At 15 km a third of them looks the same (flown), and
   the rest arrive as the glider approaches, also with a short fast emission.
 - Going out of range is a fade too, so no cloud vanishes in sight of the glider.
+- It grows from its core and shrinks back to it (`life_size`). A particle keeps the place and
+  size it was emitted with, and the emitter's scale sets both, so a forming cloud is fed at a
+  small scale that grows to full over one particle life: its first puffs are a small cloud at
+  its centre, not a scatter through its whole volume. As its thermal weakens the scale shrinks
+  with it, so the puffs at the edges, the oldest, go first, and the last ones left are near the
+  centre. The scale only reaches the particles emitted from then on, so the steps
+  (`size_step`) never show.
 
 How high (`ground_points`, `cloud_base_m`). Real bases are level, and a particle stays where it
 was emitted, so a cloud keeps one height for life: the higher of a level for the area and the
@@ -46,13 +53,13 @@ Pure Python: no `xp`. `CloudPlanner.step` returns what to do, the adapter does i
 import math
 
 from .field import (CARRIER_MIN_FLUX, CARRIER_MIN_LIFE_S, DECAY_FRACTION, HOTSPOT_KEY, FieldConfig,
-                    generate_tile, hotspot_keys, tile_reach)
+                    generate_tile, hotspot_keys, smoothstep, tile_reach)
 from .geo import radii_of_curvature, wrap_lon_deg
 from .hotspots import RADIUS_M as HOTSPOT_RADIUS_M
 from .rng import hash_key
 
 TOP_ZZI = 1.0 / 1.1  # the lift ends at this z/zi (Allen Eq. 11), the same as the markers' top
-CREATE, RATE, DESTROY = 0, 1, 2  # actions of CloudPlanner.step
+CREATE, RATE, DESTROY, RESIZE = 0, 1, 2, 3  # actions of CloudPlanner.step
 # Cloud size against wgain x rgain: this value gets the object's size. It keeps the median size
 # that a size from rgain alone had (1.07), so the sky is as cloudy.
 SCALE_WR = 1.7
@@ -72,13 +79,15 @@ class CloudParams:
     __slots__ = ("min_flux", "min_life_s", "form_tau", "thin_tau", "thin_level", "fade_tau",
                  "range_m", "keep_range_m",
                  "near_m", "near_keep_m", "far_rate", "ttl_s", "mean_ttl_s", "prewarm",
-                 "rest_fraction", "refill_factor", "min_fast_s", "tiles_per_update", "max_new")
+                 "rest_fraction", "refill_factor", "min_fast_s", "tiles_per_update", "max_new",
+                 "grow_from", "grow_s", "shrink_to", "size_step")
 
     def __init__(self, min_flux=CARRIER_MIN_FLUX, min_life_s=CARRIER_MIN_LIFE_S, form_tau=0.1,
                  thin_tau=1.0 - DECAY_FRACTION, thin_level=0.5, fade_tau=1.0,
                  range_m=20000.0, keep_range_m=21000.0, near_m=8000.0, near_keep_m=9000.0,
                  far_rate=0.3, ttl_s=216.0, mean_ttl_s=180.0, prewarm=20.0, rest_fraction=0.4,
-                 refill_factor=5.0, min_fast_s=2.0, tiles_per_update=2, max_new=8):
+                 refill_factor=5.0, min_fast_s=2.0, tiles_per_update=2, max_new=8, grow_from=0.35,
+                 grow_s=180.0, shrink_to=0.35, size_step=0.1):
         self.min_flux = min_flux
         self.min_life_s = min_life_s
         self.form_tau = form_tau  # life fraction where the cloud starts to form
@@ -98,6 +107,12 @@ class CloudParams:
         self.min_fast_s = min_fast_s  # shorter than this it is not worth a fast emission
         self.tiles_per_update = tiles_per_update  # ~200 us each, flown
         self.max_new = max_new  # new clouds per step: each costs two SDK calls in that frame
+        # Growing from the core and shrinking back to it (`life_size`), against the cloud's size.
+        # First guesses (2026-11-29): a forming cloud a third of its size, and a dying one too.
+        self.grow_from = grow_from  # the scale it starts forming at
+        self.grow_s = grow_s  # and grows to full over: one particle life, as long as it fills
+        self.shrink_to = shrink_to  # the scale it is fed at when its thermal dies
+        self.size_step = size_step  # the emitter's scale changes in steps this large: 2 SDK calls each
 
 
 def carries_cloud(thermal, params):
@@ -149,6 +164,20 @@ def feeding_window(thermal, params):
 def thinning_from(thermal, params):
     """When the cloud starts to thin, as its thermal starts to decay."""
     return thermal.birth + params.thin_tau * (thermal.death - thermal.birth)
+
+
+def life_size(thermal, t, params):
+    """The share of its size a cloud's new particles are emitted at, for its age: from
+    `grow_from` as it starts forming to 1 one `grow_s` later, and back down to `shrink_to` as its
+    thermal decays, following the field's strength (`field.strength`) to its death."""
+    start, stop = feeding_window(thermal, params)
+    # Written so that a full cloud is exactly 1.
+    size = 1.0 - (1.0 - params.grow_from) * (1.0 - smoothstep((t - start) / params.grow_s))
+    thin = thinning_from(thermal, params)
+    if t > thin and stop > thin:
+        decay = smoothstep((stop - t) / (stop - thin))
+        size = min(size, 1.0 - (1.0 - params.shrink_to) * (1.0 - decay))
+    return size
 
 
 def cloud_seconds_left(thermal, t, params):
@@ -314,7 +343,7 @@ class CloudCatalog:
 
 class _Shown:
     __slots__ = ("thermal", "rate", "level", "near", "fast_rate", "fast_until", "rest_until",
-                 "stopped_at", "level_at_stop")
+                 "stopped_at", "level_at_stop", "size")
 
     def __init__(self, thermal):
         self.thermal = thermal
@@ -326,6 +355,7 @@ class _Shown:
         self.rest_until = 0.0  # and then nothing until this time
         self.stopped_at = None  # when it was told to stop feeding
         self.level_at_stop = 0.0
+        self.size = 1.0  # the share of its size the emitter was last told (`life_size`)
 
 
 class CloudPlanner:
@@ -354,6 +384,7 @@ class CloudPlanner:
         twice that number (found in review).
         """
         item = _Shown(thermal)
+        item.size = life_size(thermal, t, self.params)
         item.level = self._steady(item, r, t)
         self._fill(item, t)
         return item
@@ -382,6 +413,22 @@ class CloudPlanner:
             self._note_change(item, t)
         return item.rate
 
+    def size_of(self, thermal):
+        """The share of its size a drawn cloud is emitting at (`life_size`), 1 for one not drawn."""
+        item = self.shown.get(thermal)
+        return 1.0 if item is None else item.size
+
+    def _resize(self, item, t):
+        """Has the cloud's size for its age moved a step from what the emitter was told? A grown
+        cloud always gets to its full size."""
+        if item.size == 1.0 and t < thinning_from(item.thermal, self.params):
+            return False  # grown, and not yet shrinking: most clouds, most of the time
+        size = life_size(item.thermal, t, self.params)
+        if size == item.size or (size < 1.0 and abs(size - item.size) < self.params.size_step):
+            return False
+        item.size = size
+        return True
+
     @staticmethod
     def _rate_now(item, t):
         if t < item.fast_until:
@@ -394,7 +441,8 @@ class CloudPlanner:
         """Actions for now: a list of (action, thermal, rate). thermals: the catalog's.
 
         action is CREATE (a new cloud emitting at rate), RATE (a new rate for a drawn
-        cloud) or DESTROY. Same inputs and same state, same answer. Call this soon after
+        cloud), RESIZE (a new size for a drawn cloud, `size_of`, with its rate unchanged) or
+        DESTROY. CREATE and RATE take the size too. Same inputs and same state, same answer. Call this soon after
         `next_change`, or a fast emission runs on for as long as it is late. The creations
         come last, nearest first, and should be done in that order; a new cloud farther than
         loaded_m (`CloudCatalog.loaded_within_m`) waits, since a nearer one may still turn up.
@@ -467,6 +515,7 @@ class CloudPlanner:
                 return
             left = max(1.0 - (t - item.stopped_at) / p.mean_ttl_s, 0.0)
             have = item.level_at_stop * left
+            self._resize(item, t)
             item.stopped_at = None
             item.level = 0.0
             self._raise_level(item, self._steady(item, r, t), have, t)
@@ -482,9 +531,12 @@ class CloudPlanner:
         else:
             item.level = steady
         rate = self._rate_now(item, t)
+        resized = self._resize(item, t)
         if rate != item.rate:
             item.rate = rate
             actions.append((RATE, th, rate))
+        elif resized:
+            actions.append((RESIZE, th, rate))
 
     def _raise_level(self, item, steady, have, t):
         """Coming nearer, or fed again: what is missing arrives fast, if it is worth it."""
