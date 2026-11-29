@@ -190,7 +190,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Hotspot flight, with Instrument open and Soaring HUD ticked, and the status line at the bottom](images/menu.png)
+![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Kind of flight, with Instrument open and Soaring HUD ticked, and the status line at the bottom](images/menu.png)
 
 | Item | What it does | Command |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next
 | Seed of the sky | Another arrangement of thermals | |
 | Units | For both instruments: metric (m/s, m and km/h, the default) or aviation (knots, feet and nautical miles). The wind is in knots with both | |
 | Cloud style | How the cumulus look, as a livery for the sky: *Standard* (the default), *Cotton*, *Cauliflower*, *Popcorn*, *Billow*, *Billow light*, and for VR *VR Smooth*, *VR Ragged* and *VR Grain*, whose clouds do not turn as you tilt your head, and any style you install. Only the look changes, never where the clouds are or what they say about their thermals. See [Cloud styles](cloud-styles.md). The command, not in the menu, steps to the next style, for a key to compare them | `xp_gliding/clouds/style/next` |
-| Hotspot flight | *None: a normal flight* (the default), or a file of hotspots: then the only thermals are the ones its hotspots start (see *A hotspot flight* below). The files found when X-Plane starts are listed | |
+| Kind of flight | *Normal flight* (the default), *X-Plane's sky* at one of three difficulties (under study: X-Plane draws the clouds and the thermals are laid out in its weather; not ready to fly yet), or a file of hotspots: then the only thermals are the ones its hotspots start (see *A hotspot flight* below). The files found when X-Plane starts are listed | |
 
 Markers appear for up to 20 thermals within 3 km with at least 1.5 m/s at the core. The colour shows the lift at the core at your height: pale below 2 m/s, yellow from 2, orange from 3, and red from 4.
 
@@ -232,7 +232,7 @@ A normal flight has thermals everywhere, drawn by the plugin. A hotspot flight h
 1. Open [thermal.kk7.ch](https://thermal.kk7.ch/), a map of thermal hotspots worked out from paragliding and hang-gliding tracks, and move it to the area you want to fly.
 2. Under *Download currently visible hotspots*, choose *Comma Separated List (csv)*. The file has the hotspots in view.
 3. Put the file in `Output/xp-gliding/hotspots/` inside your X-Plane folder (the plugin makes the folder the first time it starts), and restart X-Plane.
-4. Choose the file in *Plugins → XP-Gliding → Hotspot flight*.
+4. Choose the file in *Plugins → XP-Gliding → Kind of flight*.
 
 Each hotspot works in cycles, one thermal at a time, and its probability is the share of the time it has one: a hotspot of 100% almost always (a short pause now and then), one of 60% a little more than half the time. Each starts within 250 m of its hotspot, then drifts with the wind, and each carries a cloud, so you find them as in a normal flight. The daily cycle, the wind, the clouds, the HUD and *Put me near a cloud* work as in a normal flight; *Good and bad areas* does not apply. Where the file has no hotspots there are no thermals: kk7 has data where those pilots fly, and none for many places. The menu's last line says *Hotspot flight* while you fly one.
 
@@ -250,8 +250,8 @@ First look at the last line of *Plugins → XP-Gliding*.
 | *No thermals: Thermals is unticked* | Tick *Thermals* |
 | *No thermals: the sun is under 10 degrees* | Fly by day, or move X-Plane's clock. The first thermals come about an hour after sunrise, and the first clouds late in the morning, solar time |
 | *No thermals within reach* | Over a wide stretch of water, or far out at sea, there are none. Fly towards land |
-| *Hotspot flight: no hotspot working within reach* | In a hotspot flight there are thermals only at the file's hotspots. Fly towards them, use *Put me near a cloud*, or choose *None: a normal flight* in *Hotspot flight* |
-| *Normal flight: hotspot file … not found* | The file chosen in *Hotspot flight* is no longer in `Output/xp-gliding/hotspots/`: put it back and restart X-Plane, or choose another |
+| *Hotspot flight: no hotspot working within reach* | In a hotspot flight there are thermals only at the file's hotspots. Fly towards them, use *Put me near a cloud*, or choose *Normal flight* in *Kind of flight* |
+| *Normal flight: hotspot file … not found* | The file chosen in *Kind of flight* is no longer in `Output/xp-gliding/hotspots/`: put it back and restart X-Plane, or choose another |
 | *Stopped by an error, see XPPython3Log.txt* | Start a new flight, or untick and tick *Enabled*, and [report it](#reporting-a-problem) |
 | *Active: … thermals within reach* | The plugin is working. If no clouds show, tick *Cumulus clouds*; if the climb feels weak, check that the airbrakes are closed |
 

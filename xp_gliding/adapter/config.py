@@ -47,6 +47,10 @@ DEFAULTS = {
     # A hotspot flight: a file's name in Output/xp-gliding/hotspots/, whose hotspots are the only
     # thermals (engine/hotspots.py); "" for a normal flight. A file not there gives a normal flight.
     "hotspots": "",
+    # X-Plane's sky (engine/xpsky.py), the third kind of flight, under study: X-Plane draws the clouds
+    # and the thermals are laid out in its weather. 0: not chosen; 1, 2, 3: low, medium and high
+    # difficulty. It comes before a hotspot flight when config.json has both.
+    "xpsky_level": 0,
     "blue_day": False,  # a blue day: the thermals that would carry a cloud climb as usual, with none
     "hud_enabled": True,  # soaring HUD: vario, netto, average, height to the top, centring aid
     # The instruments' units, the HUD's and the Flight Computer's: a name in UNIT_NAMES. Metric: m/s,
@@ -93,6 +97,7 @@ LIMITS = {
     "range_m": (2000.0, 30000.0),
     "recentre_m": (5000.0, 50000.0),
     "seed": (-2**31, 2**31 - 1),  # an int dataref
+    "xpsky_level": (0, 3),
 }
 
 # The settings that take one of a few names. Another name is left out.

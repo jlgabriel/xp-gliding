@@ -328,19 +328,95 @@ def test_native_thermals_are_held_at_zero_and_restored():
     assert store["v"] == 1.0 and not guard.engaged
 
 
-def test_a_new_flight_takes_its_own_thermal_rate_even_zero():
+def guarded(rate, weather="custom A"):
+    """A guard over a fake X-Plane rate and a fake weather fingerprint, engaged at t=0."""
+    store = {"v": rate, "weather": weather}
+    guard = NativeThermalGuard(lambda: store["v"], lambda v: store.update(v=v), period_s=5.0,
+                               weather_key=lambda: store["weather"])
+    guard.want(True, 0.0)
+    assert guard.saved == pytest.approx(rate) and store["v"] == 0.0
+    return guard, store
+
+
+def test_a_new_flight_with_a_new_weather_takes_its_rate_even_zero():
     # Found in X-Plane 12.4.4 (2026-11-29): a flight set to 0 after one set to 400 ft/min kept
     # 2.032 m/s, since a 0 read was taken for the guard's own write.
-    store = {"v": 2.032}
-    guard = NativeThermalGuard(lambda: store["v"], lambda v: store.update(v=v), period_s=5.0)
-    guard.want(True, 0.0)
-    assert guard.saved == 2.032 and store["v"] == 0.0
-    guard.forget()  # the new flight's weather: X-Plane sets its own rate, here 0
-    store["v"] = 0.0
+    guard, store = guarded(2.032)
+    guard.renew()
+    store["weather"] = "custom B"  # X-Plane put the new flight's weather, rate 0
     guard.want(True, 1.0)
+    assert guard.saved == 2.032  # settled at the next look, not at once
+    guard.want(True, 5.0)
     assert guard.engaged and guard.saved == 0.0
-    guard.want(False, 2.0)
+    guard.want(False, 6.0)
     assert store["v"] == 0.0  # nothing of the last flight written back
+
+
+@pytest.mark.parametrize("why", ["another airport, same weather", "a new aircraft, same weather",
+                                 "the plugin put the glider near a cloud"])
+def test_a_new_flight_with_the_same_weather_keeps_the_rate(why):
+    # Audit 2026-11-29: forgetting on every new-flight message lost 2.032 m/s to the guard's own 0.
+    guard, store = guarded(2.032)
+    guard.renew()
+    guard.want(True, 5.0)
+    assert guard.saved == 2.032 and store["v"] == 0.0
+    guard.want(False, 6.0)
+    assert store["v"] == 2.032
+
+
+def test_a_new_flight_settles_on_release_too():
+    guard, store = guarded(2.032)
+    guard.renew()
+    store["weather"] = "custom B"
+    guard.want(False, 1.0)  # a powered aircraft loaded: given back before the next look
+    assert store["v"] == 0.0 and not guard.engaged
+    guard, store = guarded(2.032)
+    guard.renew()
+    guard.want(False, 1.0)
+    assert store["v"] == 2.032
+
+
+def test_a_new_flight_with_its_own_positive_rate_takes_it():
+    guard, store = guarded(2.032)
+    guard.renew()
+    store["v"], store["weather"] = 0.52, "real"
+    guard.want(True, 5.0)
+    assert guard.saved == 0.52 and store["v"] == 0.0
+
+
+def test_a_rate_set_a_moment_ago_is_neither_reported_stale_nor_overwritten():
+    # Audit 2026-11-29: 0.8 set with 2.032 saved and the next look 5 s away read 2.032 and
+    # wrote it back over 0.8 on release.
+    guard, store = guarded(2.032)
+    store["v"] = 0.8
+    assert guard.rate() == 0.8 and store["v"] == 0.0  # the read command looks
+    store["v"] = 1.2
+    guard.want(False, 1.0)  # and the release
+    assert store["v"] == 1.2 and not guard.engaged
+    store["v"] = 0.7
+    assert guard.rate() == 0.7  # not engaged: X-Plane's own
+
+
+def test_a_zero_the_guard_wrote_keeps_the_rate_and_real_weather_drift_is_followed():
+    guard, store = guarded(0.62, weather="real 1")
+    store["weather"] = "real 2"  # real weather changes slowly between looks, no new flight
+    guard.want(True, 5.0)
+    assert guard.saved == 0.62 and guard.rate() == 0.62
+    guard.renew()  # a new flight soon after, same weather as at the last look
+    guard.want(True, 10.0)
+    assert guard.saved == 0.62
+
+
+@pytest.mark.parametrize("bad", [math.nan, -1.0, math.inf])
+def test_a_rate_that_is_not_a_rate_is_not_saved(bad):
+    guard, store = guarded(2.032)
+    store["v"] = bad
+    guard.want(True, 5.0)
+    assert guard.saved == 2.032
+    store2 = {"v": bad}
+    other = NativeThermalGuard(lambda: store2["v"], lambda v: store2.update(v=v))
+    other.want(True, 0.0)
+    assert other.saved == 0.0 and other.rate() == 0.0
 
 
 @pytest.mark.parametrize("field, bad", [("mass_kg", math.nan), ("tas_ms", math.nan), ("alpha_deg", math.nan),

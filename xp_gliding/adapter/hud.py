@@ -155,6 +155,7 @@ class Hud:
         self.resets = 0  # jumps and new flights seen (reset_instruments, or the vario's own jump test)
         self._vario_jumps = 0  # the vario's jumps already counted in resets
         self.zi_m = settings.zi_m  # the zi in use, from the plugin's slow path: maybe the weather's
+        self.sky_name = settings.sky  # and the sky in use: X-Plane's sky sets its own
         ref = xp.findDataRef
         self._time = ref("sim/time/total_running_time_sec")
         self._paused = ref("sim/time/paused")
@@ -336,7 +337,7 @@ class Hud:
         if self.top_msl_m is not None:
             top_m = self.top_msl_m - msl_m
         else:
-            top_m = height_to_top(self.zi_m, getf(self._agl), sky_named(self.settings.sky).cloud_base_zzi)
+            top_m = height_to_top(self.zi_m, getf(self._agl), sky_named(self.sky_name).cloud_base_zzi)
         self.top_m = top_m
         self._top_text = "TOP " + units.height_text(top_m)
         wind_x, wind_z = getf(self._wind_x), getf(self._wind_z)

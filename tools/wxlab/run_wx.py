@@ -185,7 +185,7 @@ def analyze(path):
                 cov = [s["cloud_layers"][k]["coverage"] for s in at if len(s["cloud_layers"]) > k]
                 base = [s["cloud_layers"][k]["alt_base"] for s in at if len(s["cloud_layers"]) > k]
                 kind = [s["cloud_layers"][k]["cloud_type"] for s in at if len(s["cloud_layers"]) > k]
-                top = [s["cloud_layers"][k]["alt_type"] for s in at if len(s["cloud_layers"]) > k]
+                top = [s["cloud_layers"][k].get("alt_top") for s in at if len(s["cloud_layers"]) > k]
                 if any(c for c in cov if isinstance(c, (int, float))):
                     print(f"     cloud {k}: type {spread(kind)}; cover {spread(cov)}; base {spread(base)}; "
                           f"top {spread(top)}")

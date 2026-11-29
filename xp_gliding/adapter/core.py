@@ -52,6 +52,9 @@ strength of the thermals over tens of kilometres, from the seed and the date.
 A hotspot flight (`Injector.hotspots`, from the setting `hotspots`) has thermals only from a file's
 hotspots (`engine/hotspots.py`) in place of the random field, and no areas; they are born over the
 ground and placed in the air with the drift (`AirDrift.to_air_at`).
+X-Plane's sky (`Injector.plan`, an `engine.xpsky.SkyPlan`, from the setting `xpsky_level`) sets the
+sky, the strength, the areas and the edges in place of the settings, and its base is X-Plane's
+cumulus layer's (`WeatherBase.read_layer`), or on a blue day the weather's as above.
 Each thermal is also as deep as the day was at its birth
 (`FieldConfig.depth_cycle`): zi above is the afternoon's, and `Injector.zi_now_m` the moment's. None is born over
 water (`Injector.accept_thermal`). A thermal keeps its place in the air,
@@ -74,7 +77,7 @@ import math
 import time
 
 from ..engine import injection as inj
-from ..engine.day import weather_base_m
+from ..engine.day import BASE_MAX_M, BASE_MIN_M, weather_base_m
 from ..engine.areas import factors as area_factors
 from ..engine.shade import Shade, sky_cover, strength_share
 from ..engine.edge import EdgeTurbulence, bumps
@@ -170,51 +173,97 @@ class Nearest:
         self.loaded = 0
 
 
+def _positive(value):
+    return isinstance(value, (int, float)) and math.isfinite(value) and value > 0.0
+
+
 class NativeThermalGuard:
     """Keeps XP12's native thermal setting at 0 while our thermals are active.
 
-    Our thermals replace the native ones, and the native setting only adds a
-    uniform sink, so it must be 0 under our thermals. Real weather and a new flight can rewrite
-    it, so it is re-checked every `period_s`, not every frame; a nonzero value
-    found then is taken as the new one to restore. When our thermals stop, the
-    saved value is written back.
+    Our thermals replace the native ones, and the native setting only adds a uniform sink, so it
+    must be 0 under our thermals. The value found is saved first: it is the pilot's thermal rate
+    (X-Plane's sky reads it, `rate`), and it is written back when our thermals stop.
+
+    Who wrote X-Plane's rate is never known from the dataref alone: a 0 may be the guard's own,
+    or X-Plane's or the pilot's. So:
+
+    - A positive value read while engaged was written by someone else (real weather, a new
+      flight, the pilot in the weather window): it is the new one to save, and 0 is written again.
+      Checked every `period_s`, not every frame, and also whenever the rate is asked for or given
+      back, so that a value set a moment ago is never reported stale or overwritten.
+    - A 0 read while engaged is the guard's own, and the saved value stays, except after a new
+      flight (`renew`) when the weather is no longer the one the value was saved under
+      (`weather_key`, a fingerprint of the pilot's settings): then X-Plane put a new weather
+      whose rate is 0, and 0 is saved. A new flight with the same weather (another airport, the
+      plugin putting the glider near a cloud) keeps the value. Without this a flight set to 0
+      after one set to 400 ft/min kept 2.032 m/s (found 2026-11-29); and before it was fixed
+      for that, a new airport with the same weather lost the 2.032 m/s (audit, 2026-11-29).
+    - Left: the pilot setting 0 by hand in flight, over a rate the guard holds at 0, without
+      changing anything else, cannot be told from the guard's own 0, and keeps the old rate.
     """
 
-    def __init__(self, read, write, period_s=5.0):
+    def __init__(self, read, write, period_s=5.0, weather_key=None):
         self.read = read
         self.write = write
         self.period_s = period_s
+        self.weather_key = weather_key or (lambda: None)
         self.engaged = False
         self.saved = 0.0
         self._next = 0.0
+        self._key = None  # the weather's fingerprint the saved value belongs to
+        self._renewing = False  # a new flight since the last check
 
     def want(self, active, now):
         if active and not self.engaged:
-            self.saved = self.read()
+            value = self.read()
+            self._take(value if _positive(value) else 0.0)
             self.write(0.0)
             self.engaged = True
+            self._renewing = False
             self._next = now + self.period_s
         elif not active and self.engaged:
             self.release()
         elif active and now >= self._next:
             self._next = now + self.period_s
+            self._check()
+
+    def rate(self):
+        """The pilot's thermal rate now, m/s: the saved one while engaged, after a fresh look."""
+        if not self.engaged:
             value = self.read()
-            if value != 0.0:
-                self.saved = value
-                self.write(0.0)
+            return value if _positive(value) else 0.0
+        self._check()
+        return self.saved
 
     def release(self):
         if self.engaged:
+            self._check(hold=False)
             self.write(self.saved)
             self.engaged = False
 
-    def forget(self):
-        """A new flight: X-Plane has set the new weather's own rate, maybe 0, so the value saved
-        from the last flight is no longer the pilot's. Nothing is written; the next `want` reads
-        the rate afresh. Without this a flight set to 0 kept the last one's rate, read back by
-        X-Plane's sky and written back on release (found 2026-11-29)."""
-        self.engaged = False
-        self.saved = 0.0
+    def renew(self):
+        """A new flight: X-Plane may have put a new weather with its own rate, maybe 0. Settled
+        at the next check, which leaves X-Plane the moment it needs to write it."""
+        if self.engaged:
+            self._renewing = True
+
+    def _take(self, value):
+        self.saved = value
+        self._key = self.weather_key()
+
+    def _check(self, hold=True):
+        value = self.read()
+        if _positive(value):
+            self._take(value)
+            if hold:
+                self.write(0.0)
+        elif self._renewing:
+            key = self.weather_key()
+            if key != self._key:
+                self._take(0.0)
+        else:
+            self._key = self.weather_key()  # follows real weather's slow changes between flights
+        self._renewing = False
 
 
 class WeatherBase:
@@ -262,6 +311,17 @@ class WeatherBase:
             self.ground_m = ground_m
         return changed
 
+    def read_layer(self, ground_m, base_msl_m, now):
+        """A reading of a cloud layer's base (m MSL; None: no layer to read) over the ground under
+        the aircraft, kept, as `read`, within the heights the engine flies and over the ground of
+        the first reading. X-Plane's sky reads its cumulus layer so."""
+        ground_m = ground_m if self.ground_m is None else self.ground_m
+        base = None if base_msl_m is None else min(max(base_msl_m - ground_m, BASE_MIN_M), BASE_MAX_M)
+        changed = self.take(base, now)
+        if self.with_data == 1 and self.ground_m is None:
+            self.ground_m = ground_m
+        return changed
+
     @property
     def published_m(self):
         """The base for a dataref: -1 for none yet."""
@@ -295,6 +355,11 @@ class Injector:
         # A hotspot flight's hotspots (`engine/hotspots.HotspotSet`), set by the plugin from the
         # setting `hotspots`; None: a normal flight, the random field.
         self.hotspots = None
+        # X-Plane's sky (`engine/xpsky.SkyPlan`), set by the plugin from the weather when that kind
+        # of flight is chosen: it sets the sky, the depth, the strength, the areas and the edges in
+        # place of the settings, which stay as the pilot left them for the other kinds. None: not
+        # that kind of flight.
+        self.plan = None
         self._last_place = None  # (t, lat, lon) at the last slow update
         self.floors_us = self.floors_us_max = 0.0  # the last time thermals got their floors
         self.water_checked = self.water_rejected = 0  # thermals asked about, and left out
@@ -331,13 +396,35 @@ class Injector:
         if 0 <= index < len(SKY_NAMES):
             self.settings.sky = SKY_NAMES[index]
 
+    # --- what X-Plane's sky sets in place of the settings -------------------------
+
+    @property
+    def sky_name(self):
+        return self.settings.sky if self.plan is None else self.plan.sky
+
+    @property
+    def base_from_weather(self):
+        return self.plan is not None or self.settings.weather_base_enabled
+
+    @property
+    def areas_on(self):
+        return self.settings.areas_enabled if self.plan is None else self.plan.areas
+
+    @property
+    def edges_on(self):
+        return self.settings.edge_enabled if self.plan is None else self.plan.edges
+
+    @property
+    def blue(self):
+        """No thermal has a cloud of ours: a blue day, or X-Plane's sky, whose clouds are X-Plane's."""
+        return self.plan is not None or self.settings.blue_day
+
     @property
     def zi_m(self):
         """The day's depth in use: from the weather's cloud base if that is on and read, if not the setting."""
-        st = self.settings
-        if st.weather_base_enabled and self.weather.base_m is not None:
-            return self.weather.base_m / sky_named(st.sky).cloud_base_zzi
-        return st.zi_m
+        if self.base_from_weather and self.weather.base_m is not None:
+            return self.weather.base_m / sky_named(self.sky_name).cloud_base_zzi
+        return self.settings.zi_m
 
     @property
     def zi_now_m(self):
@@ -348,7 +435,8 @@ class Injector:
     def wstar_ms(self):
         """The w* of the moment: the menu's, the day's peak, times the daily cycle's share and
         what X-Plane's clouds and rain leave of it."""
-        return self.settings.wstar_ms * self.day_share * self.shade.share
+        peak = self.settings.wstar_ms if self.plan is None else self.plan.wstar_for(self.zi_m)
+        return peak * self.day_share * self.shade.share
 
     def reset_field(self):
         """Forget the loaded thermals (they are regenerated identically on demand)."""
@@ -398,7 +486,7 @@ class Injector:
             self.sky_wind = None
             return
         if level_m is None:
-            level_m = msl_m - s.agl_m + sky_named(self.settings.sky).cloud_base_zzi * self.zi_now_m
+            level_m = msl_m - s.agl_m + sky_named(self.sky_name).cloud_base_zzi * self.zi_now_m
         self.sky_wind = layer_wind(level_m, heights, east, north)
 
     def lean_update(self, s, altitudes_msl_m, speeds_kt, from_deg, msl_m):
@@ -409,7 +497,7 @@ class Injector:
             return
         heights, east, north = wind_layers(altitudes_msl_m, speeds_kt, from_deg, msl_m - s.agl_m)
         if heights:
-            self.lean.set_wind(heights, east, north, sky_named(st.sky).cloud_base_zzi * self.zi_now_m,
+            self.lean.set_wind(heights, east, north, sky_named(self.sky_name).cloud_base_zzi * self.zi_now_m,
                                self.wstar_ms, s.sky_t_s)
 
     def sky_position(self, s):
@@ -447,15 +535,15 @@ class Injector:
         st = self.settings
         lat, lon = self.drift.to_air(s.lat, s.lon)
         hotspots = self.hotspots
-        areas = st.areas_enabled and hotspots is None  # the areas shape the random field only
-        key = (st.seed, s.day, st.range_m, st.sky, self.zi_m, st.sun_enabled, st.blue_day,
+        areas = self.areas_on and hotspots is None  # the areas shape the random field only
+        key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
                areas, id(hotspots))
         new_sky = self.jumped = self._jumped(s)
         if self.field is None or key != self._field_key:
             new_sky = True
             self.frame = LocalFrame(lat, lon)
             config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
-                                 sky=sky_named(st.sky), sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
+                                 sky=sky_named(self.sky_name), sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
                                  depth_cycle=st.sun_enabled, areas=areas)
             self.field = ThermalField(config, self.frame, self.accept_thermal if self.is_wet else None,
                                       hotspots=hotspots, air_at=self.drift.to_air_at,
@@ -465,8 +553,8 @@ class Injector:
             self.frame = LocalFrame(lat, lon)
             self.field.set_frame(self.frame)
         changed = self.field.update(s.sky_t_s, lat, lon)
-        self.field.ring = EDGE_RING if st.edge_enabled else 0.0
-        self.field.sink_gain = EDGE_SINK_GAIN if st.edge_enabled else 1.0
+        self.field.ring = EDGE_RING if self.edges_on else 0.0
+        self.field.sink_gain = EDGE_SINK_GAIN if self.edges_on else 1.0
         if new_sky:
             self.kick.reset()  # a new sky's lift is not air the glider flew into
             self.turbulence.reset()
@@ -513,13 +601,12 @@ class Injector:
         base_zzi = self.field.config.sky.cloud_base_zzi
         if new_sky:
             weather = self.weather
-            from_weather = (self.settings.weather_base_enabled and weather.base_m is not None
-                            and weather.ground_m is not None)
+            from_weather = self.base_from_weather and weather.base_m is not None and weather.ground_m is not None
             heights.reset()
             heights.span_m = base_zzi * zi
             heights.level_m = (weather.ground_m if from_weather else s.msl_m - s.agl_m) + heights.span_m
             cycle = self.field.cycle
-            if self.settings.blue_day:  # no thermal has a cloud: each goes by the level
+            if self.blue:  # no thermal has a cloud of ours: each goes by the level
                 heights.blue = lambda th: True
             else:
                 heights.blue = (None if cycle is None
@@ -604,7 +691,7 @@ class Injector:
         span = self.geometry.span_m
         dw_dy = self.debug_dwdy if self.debug_dwdy != 0.0 else inj.span_gradient(wl, wr, span)
         # The sharper edges: the kick, and the edge's bumps, which also roll the wing.
-        kick, bumps_dwdy = self._kick(s, w, wl, wc, wr) if st.edge_enabled else self._no_kick()
+        kick, bumps_dwdy = self._kick(s, w, wl, wc, wr) if self.edges_on else self._no_kick()
         dw_dy += bumps_dwdy
         helix = inj.helix_gradient(w, s.r_rad, s.tas_ms) if st.helix_enabled else 0.0
         dw_dy += helix

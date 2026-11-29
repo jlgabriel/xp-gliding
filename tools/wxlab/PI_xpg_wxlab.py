@@ -42,7 +42,9 @@ SCALARS = ("detail_found", "temperature_alt", "dewpoint_alt", "pressure_alt", "p
            "wave_speed", "visibility", "precip_rate", "thermal_climb", "pressure_sl", "troposphere_alt",
            "troposphere_temp", "age", "radius_nm", "max_altitude_msl_ft", "snow_coverage_pct")
 WIND = ("alt_msl", "speed", "direction", "gust_speed", "shear", "turbulence")
-CLOUD = ("cloud_type", "coverage", "alt_type", "alt_base")
+# The SDK names the top `alt_top`; XPPython3 4.8.0's xp_typing.py says `alt_type`, which no object has
+# (every dump before 2026-11-29 has it null).
+CLOUD = ("cloud_type", "coverage", "alt_top", "alt_base")
 
 
 def plain(info):

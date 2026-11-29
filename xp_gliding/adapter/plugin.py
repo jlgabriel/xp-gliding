@@ -83,7 +83,8 @@ from .core import AircraftState, Injection, Injector, NativeThermalGuard
 from ..engine.airstart import SPEED_MS, clouds_from, pick_cloud, place_near, start_height_m
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
-from ..engine.xpsky import Day, Weather
+from ..engine.day import BASE_MAX_M, BASE_MIN_M
+from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather
 from .clouds import CumulusClouds
 from .hud import Hud
 from .markers import TrainingMarkers
@@ -101,9 +102,11 @@ MAX_RESTARTS = 3  # errors in the flight loop after which it is not started agai
 PLACED_GRACE_S = 15.0  # after putting the glider near a cloud, a new flight's message keeps the sky
 ENABLED_LABEL = "Enabled"
 CLOUD_STYLE_TITLE = "Cloud style"
-HOTSPOTS_TITLE = "Hotspot flight"
+HOTSPOTS_TITLE = "Kind of flight"
 INSTRUMENT_TITLE = "Instrument"
-NORMAL_FLIGHT_LABEL = "None: a normal flight"
+NORMAL_FLIGHT_LABEL = "Normal flight"
+# X-Plane's sky, the third kind of flight (engine/xpsky.py): one item per level, 1-3.
+XPSKY_LABELS = tuple(f"X-Plane's sky, {level} difficulty (under study)" for level in XPSKY_LEVELS)
 READ_SKY_LABEL = "Read X-Plane's weather (X-Plane's sky, first step)"
 SKY_VIEW_LABEL = "Look at the clouds from above"
 SKY_LINES = ("X-Plane's weather: not read yet", " ")  # the two lines above the status line
@@ -267,6 +270,9 @@ DATAREFS = (
     ("xpsky/cover", "xpsky", "cover", "f", 0),  # the cumulus layer's cover, 0-1
     ("xpsky/thermal_rate_ms", "xpsky", "thermal_rate_ms", "f", 0),  # the pilot's; 0: not set
     ("xpsky/issues", "xpsky", "issues", "i", 0),  # things to change for the first conditions
+    ("view/from_above_on", "sky_view", "on", "i", 0),  # 1 while the view from above holds the camera
+    # X-Plane's sky, the third kind of flight: 0 not chosen, 1-3 low, medium, high (a setting).
+    ("xpsky_level", "settings", "xpsky_level", "i", 1),
     ("span_m", "injector", "geometry.span_m", "f", 0),
     ("area_m2", "injector", "geometry.area_m2", "f", 0),
     ("markers/light", "markers", "status.light", "f", 1),
@@ -297,7 +303,7 @@ class Status:
 
 class SkyReading:
     """The last reading of the pilot's weather for X-Plane's sky, for the menu and datarefs."""
-    __slots__ = ("reads", "base_agl_m", "cover", "thermal_rate_ms", "issues", "text", "check")
+    __slots__ = ("reads", "base_agl_m", "cover", "thermal_rate_ms", "issues", "text", "check", "plan")
 
     def __init__(self):
         self.reads = 0
@@ -307,6 +313,12 @@ class SkyReading:
         self.issues = 0
         self.text = ""
         self.check = ""
+        self.plan = ""  # how X-Plane's sky lays its thermals out, while that kind of flight is chosen
+
+
+def base_limits_note():
+    """Why a cloud base outside the heights the engine flies is not where its thermals end."""
+    return f"{BASE_MIN_M:.0f}-{BASE_MAX_M:.0f} m above the ground only"
 
 
 def _resolve(refcon):
@@ -369,10 +381,10 @@ class PythonInterface:
         print(f"{TAG} {__version__} starting; settings {how}")
 
         self.io = XPlaneIO()
-        self.sky_view = SkyView(self.io)
+        self.sky_view = SkyView(self.io, time.monotonic)
         self.injector = Injector(self.settings, DEFAULT_GEOMETRY)
-        self.guard = NativeThermalGuard(self.io.read_native_thermals,
-                                        self.io.write_native_thermals)
+        self.guard = NativeThermalGuard(self.io.read_native_thermals, self.io.write_native_thermals,
+                                        weather_key=self.io.weather_key)
         self.state = AircraftState()
         self.out = Injection()
         self.status = Status()
@@ -410,6 +422,7 @@ class PythonInterface:
         self.failed = False  # the flight loop stopped on an error
         self.failures = 0  # errors in the flight loop since the plugin was enabled
         self.placed_at = None  # when the glider was last put near a cloud (time.monotonic)
+        self.placing = False  # and X-Plane's new-flight message for that move is still to come
         self.next_slow = 0.0
         self.next_markers = 0.0
         self.next_clouds = 0.0
@@ -513,6 +526,7 @@ class PythonInterface:
         # pass plain numbers or functions kept alive elsewhere.
         self.choices = []
         self.zi_item = None  # greyed out while the weather sets zi
+        self.day_items = []  # the submenus X-Plane's sky sets for itself, greyed out while it flies
         item = xp.appendMenuItem(self.menu, INSTRUMENT_TITLE, None)
         submenu = xp.createMenu(INSTRUMENT_TITLE, self.menu, item, self.on_choice, None)
         for label, name in INSTRUMENTS:
@@ -527,6 +541,8 @@ class PythonInterface:
             item = xp.appendMenuItem(self.menu, title, None)
             if attr == "zi_m":
                 self.zi_item = item
+            if attr in ("day", "sky", "wstar_ms", "zi_m"):
+                self.day_items.append(item)
             submenu = xp.createMenu(title, self.menu, item, self.on_choice, None)
             for label, value in options:
                 xp.appendMenuItem(submenu, label, len(self.choices))
@@ -541,10 +557,14 @@ class PythonInterface:
             self.submenus.append((submenu, "cloud_style", tuple(style.key for style in self.styles)))
         item = xp.appendMenuItem(self.menu, HOTSPOTS_TITLE, None)
         submenu = xp.createMenu(HOTSPOTS_TITLE, self.menu, item, self.on_choice, None)
-        for label, value in [(NORMAL_FLIGHT_LABEL, "")] + [(name, name) for name in self.hotspot_files]:
+        # The kind of flight: (xpsky_level, hotspots) together, since one excludes the other.
+        kinds = ([(NORMAL_FLIGHT_LABEL, (0, ""))]
+                 + [(label, (k + 1, "")) for k, label in enumerate(XPSKY_LABELS)]
+                 + [(name, (0, name)) for name in self.hotspot_files])
+        for label, value in kinds:
             xp.appendMenuItem(submenu, label, len(self.choices))
-            self.choices.append(("hotspots", value))
-        self.submenus.append((submenu, "hotspots", ("",) + tuple(self.hotspot_files)))
+            self.choices.append(("flight", value))
+        self.submenus.append((submenu, "flight", tuple(value for _, value in kinds)))
         xp.appendMenuSeparator(self.menu)
         self.sky_items = tuple(xp.appendMenuItem(self.menu, text, None) for text in SKY_LINES)
         for item in self.sky_items:
@@ -575,6 +595,8 @@ class PythonInterface:
         xp.unregisterCommandHandler(self.audio_cmd, self.on_audio_toggle, 1, None)
         xp.unregisterCommandHandler(self.glider_cmd, self.on_glider_toggle, 1, None)
         xp.unregisterCommandHandler(self.near_cloud_cmd, self.on_near_cloud, 1, None)
+        xp.unregisterCommandHandler(self.read_sky_cmd, self.on_read_sky, 1, None)
+        xp.unregisterCommandHandler(self.sky_view_cmd, self.on_sky_view, 1, None)
         xp.unregisterCommandHandler(self.next_style_cmd, self.on_next_style, 1, None)
         for submenu, _, _ in self.submenus:
             xp.destroyMenu(submenu)
@@ -612,6 +634,7 @@ class PythonInterface:
 
     def XPluginReceiveMessage(self, inFromWho, inMessage, inParam):
         new_flight = inMessage == xp.MSG_AIRPORT_LOADED or (inMessage == xp.MSG_PLANE_LOADED and inParam == 0)
+        self.view_message(inMessage, inParam)
         if new_flight and not self.tow_failed:
             # A new flight, or the same one restarted near where a tow ended: no rope carried over.
             try:
@@ -628,13 +651,30 @@ class PythonInterface:
         elif inMessage == xp.MSG_AIRPORT_LOADED:
             # A new flight with the same aircraft sends this and not MSG_PLANE_LOADED (seen in
             # X-Plane 12.4.3, 2026-11-09): its weather may be another day's. Putting the glider
-            # near a cloud sends it too, and keeps the sky.
-            if not self.just_placed(time.monotonic()):
+            # near a cloud sends it too, and keeps the sky: only the one message that move brings,
+            # so that a real new flight soon after is still one.
+            placed = self.placing and self.just_placed(time.monotonic())
+            self.placing = False
+            if placed:
+                self.sky_view.refresh()
+            else:
                 self.injector.weather.reset(time.monotonic())
-                self.guard.forget()  # the new weather's own thermal rate
                 self.new_wind()
+            self.guard.renew()  # maybe a new weather and its own thermal rate
             self.hud.reset_instruments()
             self.next_slow = 0.0
+
+    def view_message(self, message, param):
+        """The view from above is given back when what it shows is gone: a new flight (not the
+        plugin's own move near a cloud), a new or unloaded aircraft of the pilot's, or VR."""
+        if not self.sky_view.on:
+            return
+        user = param == 0
+        if ((message in (xp.MSG_PLANE_LOADED, xp.MSG_PLANE_UNLOADED) and user)
+                or message == xp.MSG_ENTERED_VR
+                or (message == xp.MSG_AIRPORT_LOADED and not (self.placing and self.just_placed(time.monotonic())))):
+            self.sky_view.hide()
+            self.refresh_menu()
 
     def make_tasks_folder(self):
         """The Flight Computer's CUP files go in Output/xp-gliding/tasks/, made at start if missing.
@@ -664,11 +704,16 @@ class PythonInterface:
         return files
 
     def use_hotspots(self):
-        """The hotspot flight chosen in the settings, or a normal flight: from the next slow update,
-        a new sky."""
+        """The kind of flight chosen in the settings: X-Plane's sky, a hotspot flight or a normal
+        flight. From the next slow update, a new sky. X-Plane's sky reads the weather first."""
         name = self.settings.hotspots
         self.injector.hotspots, self.hotspot_note = None, ""
+        self.injector.plan = None
+        self.injector.weather.reset(time.monotonic())  # X-Plane's sky reads it; the others may
         self.clouds.clear()  # another sky
+        if self.settings.xpsky_level:
+            print(f"{TAG} X-Plane's sky, {XPSKY_LEVELS[self.settings.xpsky_level - 1]} difficulty")
+            return
         if not name:
             print(f"{TAG} normal flight")
             return
@@ -740,7 +785,7 @@ class PythonInterface:
         self.injector.reset_field()  # which ground each thermal was born over depends on that
         self.new_wind()
         self.injector.weather.reset(time.monotonic())  # a new flight, maybe a new day
-        self.guard.forget()  # and its weather's own thermal rate
+        self.guard.renew()  # and its weather's own thermal rate
         # At the main menu the "aircraft" is X-Plane's own folder: stay inert until
         # a real aircraft is loaded (a plane-loaded message follows).
         self.acf_path = path
@@ -805,6 +850,8 @@ class PythonInterface:
             self.restart("Enabled ticked again")
         if attr == "weather_base_enabled":
             self.injector.weather.reset(time.monotonic())
+        if attr == "xpsky_level":
+            self.use_hotspots()
         self.next_slow = 0.0  # a new sky, seed, strength or depth: in the slow path at once
         self.refresh_menu()
 
@@ -879,19 +926,32 @@ class PythonInterface:
         if phase == xp.CommandBegin:
             try:
                 if self.sky_view.on:
-                    self.sky_view.hide()
+                    self.sky_view.hide(back_to_cockpit=True)
                 else:
-                    self.sky_view.show()
-                    print(f"{TAG} view from above: {self.sky_view.alt_m:.0f} m MSL")
+                    why = self.sky_view.show(bool(self.acf))
+                    if why:
+                        print(f"{TAG} view from above: {why}")
+                        xp.speakString(f"XP-Gliding: view from above, {why}")
+                    else:
+                        print(f"{TAG} view from above: {self.sky_view.alt_m:.0f} m MSL")
                 self.refresh_menu()
             except Exception:
                 print(f"{TAG} error in the view from above, ignored:\n" + traceback.format_exc())
         return 1
 
     def read_sky(self):
+        """The command: the pilot's weather read and said back, with a short spoken line."""
+        day = self.read_day()
+        issues = day.issues()
+        said = "it fits" if not issues else f"{len(issues)} thing{'s' if len(issues) > 1 else ''} to change, see the menu"
+        xp.speakString(f"XP-Gliding: weather read, {said}")
+
+    def read_day(self):
+        """The pilot's weather read now (`engine/xpsky.Day`), published, logged and written in the
+        menu's two lines above the status line: what was read, and what fits or is to change."""
         # The pilot's thermal rate: X-Plane's own setting, which the guard holds at 0 under our
-        # thermals after saving it.
-        rate = self.guard.saved if self.guard.engaged else self.io.read_native_thermals()
+        # thermals after saving it; a value set a moment ago, before the guard's next look, too.
+        rate = self.guard.rate()
         weather = Weather(self.io.ground_m(), self.io.cloud_layers(), self.io.air_layers(),
                           self.io.wind_layers(), self.io.sky_layers()[2], rate)
         day = Day(weather)
@@ -907,10 +967,16 @@ class PythonInterface:
                    else "To change: " + "; ".join(issues))
         print(f"{TAG} X-Plane's weather: {r.text}")
         print(f"{TAG} X-Plane's weather: {r.check}")
-        for item, text in zip(self.sky_items, (r.text, r.check)):
+        self.show_sky_lines()
+        return day
+
+    def show_sky_lines(self):
+        r = self.xpsky
+        lines = (r.text, r.check)
+        if self.injector.plan is not None and r.plan:
+            lines = (r.text, r.plan if not r.issues else f"{r.plan}. {r.check}")
+        for item, text in zip(self.sky_items, lines):
             xp.setMenuItemName(self.menu, item, text)
-        said = "it fits" if not issues else f"{len(issues)} thing{'s' if len(issues) > 1 else ''} to change, see the menu"
-        xp.speakString(f"XP-Gliding: weather read, {said}")
 
     def just_placed(self, now):
         """Was the glider put near a cloud a moment ago? Then the sky, and the weather it was made
@@ -941,6 +1007,8 @@ class PythonInterface:
         st = self.settings
         if not (st.enabled and self.eligible and st.thermals_enabled and not self.failed):
             return "no thermals now, see the menu's last line"
+        if st.xpsky_level:
+            return "in X-Plane's sky the clouds are X-Plane's, and their places are not known yet"
         if st.blue_day:
             return "a blue day has no clouds; choose another day"
         if not st.clouds_enabled:
@@ -964,6 +1032,7 @@ class PythonInterface:
         msl_m = start_height_m(ground_m, base_m)
         # Before the call: X-Plane sends its new flight's message from inside it (2026-11-11).
         self.placed_at = time.monotonic()
+        self.placing = True
         self.injector.moved_to(lat, lon, t)
         self.io.place_user(lat, lon, msl_m, heading, SPEED_MS)
         self.hud.reset_instruments()
@@ -996,13 +1065,16 @@ class PythonInterface:
                     # The day's zi is overridden: say so, or a day feels like another (2026-11-12).
                     print(f"{TAG} day: {DAY_WEATHER_NOTE}")
                     xp.speakString(f"XP-Gliding: {DAY_WEATHER_NOTE}")
-            else:
+            elif attr != "flight":
                 self.settings.update({attr: value})
                 print(f"{TAG} {attr} = {getattr(self.settings, attr)}")
+            if attr == "flight":
+                level, name = value
+                self.settings.update({"xpsky_level": level, "hotspots": name})
+                print(f"{TAG} kind of flight: xpsky_level = {level}, hotspots = {name!r}")
+                self.use_hotspots()
             if attr == "cloud_style":
                 self.use_cloud_style()
-            if attr == "hotspots":
-                self.use_hotspots()
             if self.settings.zi_m != zi and not self.settings.weather_base_enabled:
                 self.clouds.clear()
             self.next_slow = 0.0
@@ -1045,6 +1117,8 @@ class PythonInterface:
         if self.hotspot_note:
             return self.hotspot_note
         what = "Hotspot flight" if hotspot else "Active"
+        if injector.plan is not None:
+            what = f"X-Plane's sky, {injector.plan.level}"
         if round(zi_now) < round(zi):
             return f"{what}: {alive} thermals within reach, zi {zi_now:.0f} m, {zi:.0f} m by mid-afternoon"
         return f"{what}: {alive} thermals within reach, zi {zi:.0f} m"
@@ -1064,6 +1138,9 @@ class PythonInterface:
             return day_index(self.settings)
         if attr == "instrument":
             return instrument_of(self.settings)
+        if attr == "flight":
+            st = self.settings
+            return (st.xpsky_level, "") if st.xpsky_level else (0, st.hotspots)
         if attr == "cloud_style":  # the style drawn, which is the standard one if the chosen one failed
             return next((s.key for s in self.styles if s.object_path == self.clouds.object_path), None)
         return getattr(self.settings, attr)
@@ -1075,7 +1152,8 @@ class PythonInterface:
         st = self.settings
         state = (tuple(getattr(st, attr) for _, _, attr, _ in self.commands),
                  tuple(self.chosen(attr) for _, attr, _ in self.submenus),
-                 self.acf, self.native_glider, st.treated_as_glider(self.acf), self.sky_view.on, self.io.te_audio())
+                 self.acf, self.native_glider, st.treated_as_glider(self.acf), self.sky_view.on,
+                 st.weather_base_enabled, self.io.te_audio())
         if state == self._menu_state:
             return
         self._menu_state = state
@@ -1094,12 +1172,40 @@ class PythonInterface:
         glider = self.native_glider or self.settings.treated_as_glider(self.acf)
         xp.checkMenuItem(self.menu, self.glider_item, xp.Menu_Checked if glider else xp.Menu_Unchecked)
         xp.enableMenuItem(self.menu, self.glider_item, int(bool(self.acf) and not self.native_glider))
-        if self.zi_item is not None:
-            xp.enableMenuItem(self.menu, self.zi_item, int(not self.settings.weather_base_enabled))
+        xpsky = bool(self.settings.xpsky_level)
+        for item in self.day_items:
+            weather_zi = item == self.zi_item and self.settings.weather_base_enabled
+            xp.enableMenuItem(self.menu, item, int(not xpsky and not weather_zi))
+
+    def read_xpsky(self, s, now):
+        """X-Plane's sky: the day from the pilot's weather, and the sky laid out in it at the level
+        chosen. The base, the cumulus layer's or on a blue day Espy's, goes through the same
+        readings as the weather's base of the other mode (`core.WeatherBase`): a second reading
+        later, for real weather that arrives late, and a new sky only for a base that moved."""
+        injector = self.injector
+        weather = injector.weather
+        day = self.read_day()
+        plan = SkyPlan(day, XPSKY_LEVELS[self.settings.xpsky_level - 1])
+        ground_m = s.msl_m - s.agl_m
+        if plan.base_msl_m is not None:
+            weather.read_layer(ground_m, plan.base_msl_m, now)
+        else:
+            weather.read(ground_m, *self.io.air_layers(), now)
+        injector.plan = plan
+        r = self.xpsky
+        base = weather.base_m
+        r.plan = plan.describe(base, injector.zi_m)
+        if base is not None and not day.blue and abs(base - day.base_agl_m) > 1.0:
+            r.plan += f" (X-Plane's base {day.base_agl_m:.0f} m: the thermals fly {base_limits_note()})"
+        print(f"{TAG} X-Plane's sky: {r.plan} (reading {weather.reads})")
+        self.show_sky_lines()
 
     def read_weather(self, s, now):
         """The cloud base from X-Plane's weather, over the ground under the aircraft. A new base
         gives a new sky in the slow update that follows."""
+        if self.settings.xpsky_level:
+            self.read_xpsky(s, now)
+            return
         weather = self.injector.weather
         if weather.read(s.msl_m - s.agl_m, *self.io.air_layers(), now):
             print(f"{TAG} cloud base from X-Plane's weather: {weather.base_m:.0f} m above the ground, "
@@ -1171,7 +1277,8 @@ class PythonInterface:
         markers = active and st.thermals_enabled and st.markers_enabled
         if not markers and self.markers.shown:
             self.markers.clear()
-        clouds = active and st.thermals_enabled and st.clouds_enabled and not st.blue_day
+        # X-Plane's sky draws none of ours: the clouds are X-Plane's.
+        clouds = active and st.thermals_enabled and st.clouds_enabled and not st.blue_day and not st.xpsky_level
         if not clouds and self.clouds.holding:
             self.clouds.clear()
         if not active or self.io.frozen():
@@ -1198,7 +1305,7 @@ class PythonInterface:
             self.next_slow = now + SLOW_PERIOD_S
             self.next_markers = now + 0.5 * SLOW_PERIOD_S
             self.next_clouds = now + CLOUDS_PERIOD_S
-            if st.weather_base_enabled and self.injector.weather.due(now):
+            if (st.weather_base_enabled or st.xpsky_level) and self.injector.weather.due(now):
                 self.read_weather(s, now)
             self.injector.slow_update(s, self.io.sky_layers())
             if self.injector.jumped and not self.just_placed(now):
@@ -1211,6 +1318,7 @@ class PythonInterface:
                     self.clouds.clear()
                 self.sky_zi_m = zi
             self.hud.zi_m = self.injector.zi_now_m
+            self.hud.sky_name = self.injector.sky_name
             self.hud.set_top(self.clouds.status.nearest_base_m,
                              self.clouds.heights.level_at(self.injector.depth_share))
             self.refresh_menu()

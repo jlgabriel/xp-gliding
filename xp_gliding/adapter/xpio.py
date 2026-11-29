@@ -11,6 +11,7 @@ one and adds its own force once per frame from its before-flight-model loop,
 which keeps any other plugin's force written earlier in the same frame.
 """
 
+import math
 import os
 
 import xp
@@ -54,6 +55,7 @@ class XPlaneIO:
         self._fnrml = xp.findDataRef("sim/flightmodel/forces/fnrml_plug_acf")
         self._roll = xp.findDataRef("sim/flightmodel/forces/L_plug_acf")
         self._native = xp.findDataRef("sim/weather/region/thermal_rate_ms")
+        self._immediately = xp.findDataRef("sim/weather/region/update_immediately")
         self._engines = xp.findDataRef("sim/aircraft/engine/acf_num_engines")
         # The "Glider" category ticked in Plane Maker: how a motor glider says it is one.
         self._is_glider = xp.findDataRef("sim/aircraft2/metadata/is_glider")
@@ -71,6 +73,15 @@ class XPlaneIO:
         self._msl = xp.findDataRef("sim/flightmodel/position/elevation")
         self._agl = xp.findDataRef("sim/flightmodel/position/y_agl")
         self._rain = xp.findDataRef("sim/weather/region/rain_percent")
+        # The pilot's weather settings, for `weather_key`: (dataref, array length, 0 for a float).
+        region = "sim/weather/region/"
+        self._region = tuple((xp.findDataRef(region + name), count) for name, count in (
+            ("cloud_type", CLOUD_LAYERS), ("cloud_coverage_percent", CLOUD_LAYERS),
+            ("cloud_base_msl_m", CLOUD_LAYERS), ("cloud_tops_msl_m", CLOUD_LAYERS),
+            ("wind_altitude_msl_m", WIND_LAYERS), ("wind_speed_msc", WIND_LAYERS),
+            ("wind_direction_degt", WIND_LAYERS), ("sealevel_temperature_c", 0),
+            ("sealevel_pressure_pas", 0), ("rain_percent", 0), ("variability_pct", 0)))
+        self._source = xp.findDataRef("sim/weather/region/weather_source")
         # X-Plane's own audio vario, on total energy, so it hears our lift (flown 2026-11-07): the
         # AUDIO switch on the ASK 21's panel. Gliders without one get it from the menu.
         self._te_audio = xp.findDataRef("sim/cockpit2/switches/total_energy_audio")
@@ -95,8 +106,39 @@ class XPlaneIO:
     def read_native_thermals(self):
         return xp.getDataf(self._native)
 
+    def weather_key(self):
+        """A fingerprint of the pilot's weather settings (the region's, not the values at the
+        aircraft, which change with the place): what tells `NativeThermalGuard` whether a new
+        flight brought a new weather. Every few seconds at most, never per frame."""
+        values = []
+        for ref, count in self._region:
+            if count:
+                values.extend(round(v, 2) for v in self._vector(ref, count))
+            elif ref is not None:
+                values.append(round(xp.getDataf(ref), 2))
+        source = -1 if self._source is None else xp.getDatai(self._source)
+        return source, tuple(values)
+
+    @staticmethod
+    def _vector(ref, count):
+        values = []
+        if ref is not None:
+            xp.getDatavf(ref, values, 0, count)
+        return values
+
     def write_native_thermals(self, value):
+        """X-Plane 12.4.4 keeps a write to its region weather until its next weather update, up to
+        a minute later, and reads back the old value meanwhile; then the rate at the aircraft
+        eases to the new one over another minute (measured 2026-11-29). With `update_immediately`
+        set it takes the value at once, at the region and the aircraft. So the flag is set for
+        this one write and put back as it was: nothing else of the pilot's weather changes."""
+        if self._immediately is None:
+            xp.setDataf(self._native, value)
+            return
+        was = xp.getDatai(self._immediately)
+        xp.setDatai(self._immediately, 1)
         xp.setDataf(self._native, value)
+        xp.setDatai(self._immediately, was)
 
     def local_position(self):
         """Aircraft (x, y, z) in X-Plane's local coordinates. Only the slow path needs it."""
@@ -170,43 +212,87 @@ class SkyView:
     nubes desde el cielo"); the same camera is how X-Plane's sky may find its clouds later.
     X-Plane draws its clouds whole, with their shadows, from 40 km above them (measured
     2026-11-29). The camera stays `ABOVE_TOPS_M` over the highest cloud top at the aircraft, or
-    over the aircraft without clouds, and follows the glider each frame. It is held until the
-    pilot changes view in X-Plane, or turns it off; nothing pauses the sim.
+    over the aircraft without clouds, looked up again every `REFRESH_S`, and follows the glider
+    each frame. Nothing pauses the sim.
+
+    When it is held: only with an aircraft loaded, out of replay and out of VR. It is given back
+    when the pilot turns it off or chooses another view, and by the plugin (`hide`) on a new
+    flight or aircraft, an aircraft unloaded, entering VR, or the plugin disabled; in replay the
+    camera callback gives it back itself. X-Plane is first put in its free camera, an outside
+    view, as Laminar asks of a plugin that takes the camera (sound and 2D panels), and back in
+    the 3D cockpit when the pilot turns the view off.
+
+    Per frame while held: three reads, `worldToLocal`, and two reads for replay and VR.
     """
 
     ABOVE_TOPS_M = 20000.0
+    REFRESH_S = 10.0
 
-    def __init__(self, io):
+    def __init__(self, io, clock):
         self.io = io
+        self.clock = clock
         self._lat = xp.findDataRef("sim/flightmodel/position/latitude")
         self._lon = xp.findDataRef("sim/flightmodel/position/longitude")
         self._psi = xp.findDataRef("sim/flightmodel/position/psi")
+        self._replay = xp.findDataRef("sim/time/is_in_replay")
+        self._vr = xp.findDataRef("sim/graphics/VR/enabled")
+        self._outside = xp.findCommand("sim/view/free_camera")
+        self._cockpit = xp.findCommand("sim/view/3d_cockpit_cmnd_look")
         self.alt_m = None  # the camera's height MSL while it is held
+        self._next = 0.0
 
     @property
     def on(self):
         return self.alt_m is not None
 
-    def show(self):
-        _, covers, _, tops = self.io.cloud_layers()
-        top = max((t for c, t in zip(covers, tops) if c >= 0.02), default=None)
-        base = top if top is not None else xp.getDatad(self.io._msl)
-        self.alt_m = base + self.ABOVE_TOPS_M
-        xp.controlCamera(xp.ControlCameraUntilViewChanges, self._camera, None)
+    def in_vr(self):
+        return self._vr is not None and bool(xp.getDatai(self._vr))
 
-    def hide(self):
+    def show(self, aircraft_loaded):
+        """Take the camera. None if taken, else why not, for the pilot."""
+        if not aircraft_loaded:
+            return "no aircraft loaded"
+        if self.in_vr():
+            return "not in VR"
+        if xp.getDatai(self._replay):
+            return "not in replay"
+        self.alt_m = self._height()
+        self._next = self.clock() + self.REFRESH_S
+        if self._outside is not None:
+            xp.commandOnce(self._outside)
+        xp.controlCamera(xp.ControlCameraUntilViewChanges, self._camera, None)
+        return None
+
+    def refresh(self):
+        """Look the height up again at the next frame: the glider was moved."""
+        self._next = 0.0
+
+    def hide(self, back_to_cockpit=False):
         if self.on:
             self.alt_m = None
             xp.dontControlCamera()
+            if back_to_cockpit and self._cockpit is not None:
+                xp.commandOnce(self._cockpit)
+
+    def _height(self):
+        _, covers, _, tops = self.io.cloud_layers()
+        top = max((t for c, t in zip(covers, tops) if math.isfinite(c + t) and c >= 0.02), default=None)
+        return (top if top is not None else xp.getDatad(self.io._msl)) + self.ABOVE_TOPS_M
 
     def _camera(self, position, losing, refcon):
-        if losing or position is None or self.alt_m is None:
-            self.alt_m = None  # the pilot chose another view
+        if (losing or position is None or self.alt_m is None or xp.getDatai(self._replay)
+                or (self._vr is not None and xp.getDatai(self._vr))):
+            self.alt_m = None  # the pilot chose another view, or replay or VR began
             return 0
+        now = self.clock()
+        if now >= self._next:
+            self._next = now + self.REFRESH_S
+            self.alt_m = self._height()
         x, y, z = xp.worldToLocal(xp.getDatad(self._lat), xp.getDatad(self._lon), self.alt_m)
         position[0], position[1], position[2] = x, y, z
         position[3], position[4], position[5], position[6] = -90.0, xp.getDataf(self._psi), 0.0, 1.0
         return 1
+
 
 class TowIO:
     """The SDK calls behind our tow rope (`tow.py`). Per frame: `in_replay`, `paused` and

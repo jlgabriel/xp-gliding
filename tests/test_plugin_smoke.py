@@ -64,11 +64,28 @@ DATA = {
     # X-Plane's cloud layers and rain: a clear sky, unless a test sets them (engine/shade.py).
     "sim/weather/aircraft/cloud_type": [0.0] * 3,
     "sim/weather/aircraft/cloud_coverage_percent": [0.0] * 3,
+    "sim/weather/aircraft/cloud_base_msl_m": [4876.8, 4876.8, 4876.8],
+    "sim/weather/aircraft/cloud_tops_msl_m": [6096.0, 6096.0, 6096.0],
     "sim/weather/region/rain_percent": 0.0,
     "sim/cockpit2/switches/total_energy_audio": 0,
+    "sim/graphics/VR/enabled": 0,
+    # The pilot's weather settings, the region's: what tells the guard a new weather came.
+    "sim/weather/region/weather_source": 2,
+    "sim/weather/region/update_immediately": 0,
+    "sim/weather/region/cloud_type": [0.0] * 3,
+    "sim/weather/region/cloud_coverage_percent": [0.0] * 3,
+    "sim/weather/region/cloud_base_msl_m": [4876.8, 4876.8, 4876.8],
+    "sim/weather/region/cloud_tops_msl_m": [6096.0, 6096.0, 6096.0],
+    "sim/weather/region/wind_altitude_msl_m": [300.0 + 500.0 * k for k in range(13)],
+    "sim/weather/region/wind_speed_msc": [7.7] * 13,
+    "sim/weather/region/wind_direction_degt": [270.0] * 13,
+    "sim/weather/region/sealevel_temperature_c": 15.0,
+    "sim/weather/region/sealevel_pressure_pas": 101325.0,
+    "sim/weather/region/variability_pct": 0.0,
 }
 
 
+XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty (under study)" for level in ("low", "medium", "high")]
 OWN_STYLES = "xp-gliding-cloud-styles"  # in the fake X-Plane's folder, for the pilot's cloud styles
 ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.computer",
                    "xp_gliding.adapter.styles",
@@ -81,6 +98,7 @@ def make_fake_xp(tmp_path, data):
     xp.handlers = {}
     for name in ("Type_Int", "Type_Float", "FlightLoop_Phase_BeforeFlightModel", "CommandBegin",
                  "Menu_Checked", "Menu_Unchecked", "MSG_PLANE_LOADED", "MSG_AIRPORT_LOADED",
+                 "MSG_PLANE_UNLOADED", "MSG_ENTERED_VR",
                  "FlightLoop_Phase_AfterFlightModel", "WindowDecorationNone",
                  "WindowLayerFlightOverlay"):
         setattr(xp, name, name)
@@ -95,6 +113,9 @@ def make_fake_xp(tmp_path, data):
         xp.camera = None
 
     xp.controlCamera = control_camera
+    xp.findCommand = lambda name: name
+    xp.commands_run = []  # commands the plugin ran (commandOnce)
+    xp.commandOnce = xp.commands_run.append
     xp.dontControlCamera = release_camera
     xp.getDataf = xp.getDatad = lambda ref: float(data[ref])
     xp.getDatai = lambda ref: int(data[ref])
@@ -250,6 +271,7 @@ def run_plugin(tmp_path, monkeypatch):
     pi.XPluginDisable()
     pi.XPluginStop()
     assert not xp.instances and not xp.objects  # nothing left behind
+    assert not xp.handlers  # every command handler registered at start unregistered at stop
     for mod in ADAPTER_MODULES:
         sys.modules.pop(mod, None)
 
@@ -310,6 +332,7 @@ def test_native_thermals_held_at_zero_while_active_and_restored(plugin):
     frame(pi, data)
     assert data["sim/weather/region/thermal_rate_ms"] == 0.0
     assert dataref(xp, "native_saved_ms") == pytest.approx(0.62)
+    assert data["sim/weather/region/update_immediately"] == 0  # set only for the write, then put back
     dataref(xp, "thermals_enabled", 0)
     frame(pi, data)
     assert data["sim/weather/region/thermal_rate_ms"] == pytest.approx(0.62)
@@ -1854,7 +1877,7 @@ def test_the_menu_is_in_the_order_of_the_pilot_guide(plugin):
                                                                      "Put me near a cloud",
                                                                      "Read X-Plane's weather (X-Plane's sky, first step)",
                                                                      "Look at the clouds from above"]
-                           + ["Instrument", "Day"] + [title for title, _, _ in MENU_SUBMENUS] + ["Cloud style", "Hotspot flight"]
+                           + ["Instrument", "Day"] + [title for title, _, _ in MENU_SUBMENUS] + ["Cloud style", "Kind of flight"]
                            + ["X-Plane's weather: not read yet", " "])  # X-Plane's sky: its last reading
     assert labels[-1] == status_line(xp)  # the status line closes it
 
@@ -2856,8 +2879,8 @@ def with_hotspots(tmp_path, monkeypatch):
 def test_a_normal_flight_by_default_and_the_menu_lists_the_hotspot_files(with_hotspots):
     pi, xp, data = with_hotspots
     slow_frame(pi, data)
-    assert [name for name, _ in xp.menus["Hotspot flight"]["items"]] == ["None: a normal flight", "hobbs.csv"]
-    assert checked(xp, "Hotspot flight") == ["None: a normal flight"]
+    assert [name for name, _ in xp.menus["Kind of flight"]["items"]] == ["Normal flight"] + XPSKY_ITEMS + ["hobbs.csv"]
+    assert checked(xp, "Kind of flight") == ["Normal flight"]
     assert pi.settings.hotspots == "" and pi.injector.field.hotspots is None
     assert status_line(xp).startswith("Active:")
 
@@ -2865,11 +2888,11 @@ def test_a_normal_flight_by_default_and_the_menu_lists_the_hotspot_files(with_ho
 def test_a_hotspot_flight_has_only_the_files_thermals_and_is_saved(with_hotspots):
     pi, xp, data = with_hotspots
     pi.settings.areas_enabled = True  # which a hotspot flight leaves out
-    choose(xp, "Hotspot flight", "hobbs.csv")
+    choose(xp, "Kind of flight", "hobbs.csv")
     slow_frame(pi, data)
     field = pi.injector.field
     assert pi.settings.hotspots == "hobbs.csv" and saved(pi)["hotspots"] == "hobbs.csv"
-    assert checked(xp, "Hotspot flight") == ["hobbs.csv"]
+    assert checked(xp, "Kind of flight") == ["hobbs.csv"]
     assert field.hotspots is not None and len(field.hotspots) == 3 and field.hotspots.skipped == 2
     assert field.config.areas is None
     thermals = list(field.thermals())
@@ -2888,7 +2911,7 @@ def test_a_hotspot_flight_has_only_the_files_thermals_and_is_saved(with_hotspots
     for th in catalog:
         e, n = LocalFrame(th.lat, th.lon).to_enu(*min(spots, key=lambda s: abs(s[0] - th.lat) + abs(s[1] - th.lon)))
         assert math.hypot(e, n) < 260.0
-    choose(xp, "Hotspot flight", "None: a normal flight")
+    choose(xp, "Kind of flight", "Normal flight")
     slow_frame(pi, data)
     assert pi.injector.field.hotspots is None and pi.injector.field.loaded_count() > 100
     assert saved(pi)["hotspots"] == ""
@@ -2897,7 +2920,7 @@ def test_a_hotspot_flight_has_only_the_files_thermals_and_is_saved(with_hotspots
 def test_a_hotspot_file_that_is_gone_gives_a_normal_flight_and_says_so(with_hotspots):
     pi, xp, data = with_hotspots
     os.remove(os.path.join(pi.hotspots_folder, "hobbs.csv"))
-    choose(xp, "Hotspot flight", "hobbs.csv")
+    choose(xp, "Kind of flight", "hobbs.csv")
     slow_frame(pi, data)
     assert pi.injector.field.hotspots is None and pi.injector.field.loaded_count() > 100
     assert status_line(xp) == "Normal flight: hotspot file hobbs.csv not found"
@@ -2989,7 +3012,7 @@ def test_reading_xplanes_weather_says_it_back_and_checks_it(plugin):
     data["sim/weather/region/rain_percent"] = 0.3
     read_sky(xp)
     assert dataref(xp, "xpsky/issues") == 2
-    assert sky_lines(xp)[1].startswith("To change: rain: set none; cumulus cover 80%")
+    assert sky_lines(xp)[1].startswith("To change: rain 30%: set none (thermals stop above 5%); cumulus cover 80%")
     assert "2 things to change" in spoken[-1]
 
 
@@ -3011,3 +3034,200 @@ def test_the_view_from_above_follows_the_glider_over_the_clouds_and_comes_back(p
     handler("xp_gliding/view/from_above", xp.CommandBegin, refcon)  # on again, then off
     handler("xp_gliding/view/from_above", xp.CommandBegin, refcon)
     assert xp.camera is None and not pi.sky_view.on
+
+
+def air(data):
+    """X-Plane's 13 air layers, which reading the weather needs."""
+    data["sim/weather/region/temperature_altitude_msl_m"] = [k * 1000.0 for k in range(13)]
+    data["sim/weather/aircraft/temperatures_aloft_deg_c"] = [20.0 - 6.5 * k for k in range(13)]
+    data["sim/weather/aircraft/dewpoint_deg_c"] = [5.0 - 2.0 * k for k in range(13)]
+
+
+def test_a_new_flight_keeps_the_pilots_rate_unless_the_weather_changed(plugin):
+    """Audit of 2026-11-29: a new airport with the same weather lost the rate to the guard's 0;
+    a new weather with a rate of 0 must still bring 0."""
+    pi, xp, data = plugin
+    air(data)
+    frame(pi, data)
+    assert data["sim/weather/region/thermal_rate_ms"] == 0.0
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)  # another airport, same weather
+    frame(pi, data)
+    read_sky(xp)
+    assert dataref(xp, "xpsky/thermal_rate_ms") == pytest.approx(0.62)
+    data["sim/weather/region/cloud_coverage_percent"] = [0.4, 0.0, 0.0]  # a new weather, rate 0
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    read_sky(xp)
+    assert dataref(xp, "xpsky/thermal_rate_ms") == 0.0
+    dataref(xp, "thermals_enabled", 0)
+    frame(pi, data)
+    assert data["sim/weather/region/thermal_rate_ms"] == 0.0  # 0.62 not written back
+
+
+def test_a_rate_set_a_moment_ago_is_read_and_not_overwritten(plugin):
+    pi, xp, data = plugin
+    air(data)
+    frame(pi, data)
+    data["sim/weather/region/thermal_rate_ms"] = 0.8  # set in the weather window just now
+    read_sky(xp)
+    assert dataref(xp, "xpsky/thermal_rate_ms") == pytest.approx(0.8)
+    assert data["sim/weather/region/thermal_rate_ms"] == 0.0
+    data["sim/weather/region/thermal_rate_ms"] = 1.1
+    dataref(xp, "thermals_enabled", 0)
+    frame(pi, data)
+    assert data["sim/weather/region/thermal_rate_ms"] == pytest.approx(1.1)
+
+
+def test_only_the_message_of_the_plugins_own_move_keeps_the_sky(plugin):
+    pi, xp, data = plugin
+    winds = []
+    pi.new_wind = lambda: winds.append(1)
+    pi.placed_at, pi.placing = plugin_time(), True  # as put_near_cloud leaves it
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert winds == []  # the move's own message: the sky stays
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert winds == [1]  # a real new flight a moment later is one
+
+
+def plugin_time():
+    import time
+    return time.monotonic()
+
+
+def view(xp):
+    handler, refcon = xp.handlers["xp_gliding/view/from_above"]
+    handler("xp_gliding/view/from_above", xp.CommandBegin, refcon)
+
+
+def test_the_view_from_above_needs_an_aircraft_and_stays_out_of_vr_and_replay(plugin):
+    pi, xp, data = plugin
+    spoken = []
+    xp.speakString = spoken.append
+    pi.acf = ""  # the main menu: no aircraft
+    view(xp)
+    assert xp.camera is None and "no aircraft loaded" in spoken[-1]
+    pi.acf = "ASK21.acf"
+    data["sim/graphics/VR/enabled"] = 1
+    view(xp)
+    assert xp.camera is None and "not in VR" in spoken[-1]
+    data["sim/graphics/VR/enabled"] = 0
+    data["sim/time/is_in_replay"] = 1
+    view(xp)
+    assert xp.camera is None and "not in replay" in spoken[-1]
+    data["sim/time/is_in_replay"] = 0
+    view(xp)
+    assert xp.camera is not None and xp.commands_run == ["sim/view/free_camera"]
+    position = [0.0] * 7
+    data["sim/time/is_in_replay"] = 1
+    assert xp.camera(position, 0, None) == 0 and not pi.sky_view.on  # replay began
+    data["sim/time/is_in_replay"] = 0
+    view(xp)
+    data["sim/graphics/VR/enabled"] = 1
+    assert xp.camera(position, 0, None) == 0 and not pi.sky_view.on  # VR began
+
+
+@pytest.mark.parametrize("message", ["MSG_AIRPORT_LOADED", "MSG_PLANE_LOADED", "MSG_PLANE_UNLOADED",
+                                     "MSG_ENTERED_VR"])
+def test_the_view_from_above_is_given_back_when_its_flight_is_gone(plugin, message):
+    pi, xp, data = plugin
+    view(xp)
+    assert pi.sky_view.on
+    pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
+    assert not pi.sky_view.on and xp.camera is None
+
+
+def test_the_view_from_above_follows_the_plugins_own_move_and_new_tops(plugin):
+    pi, xp, data = plugin
+    view(xp)
+    pi.placed_at, pi.placing = plugin_time(), True
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert pi.sky_view.on  # the glider moved near a cloud: the view stays
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [0.3, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_base_msl_m"] = [2500.0, 4876.8, 7315.2]
+    data["sim/weather/aircraft/cloud_tops_msl_m"] = [3500.0, 6096.0, 8534.4]
+    position = [0.0] * 7
+    assert xp.camera(position, 0, None) == 1
+    assert pi.sky_view.alt_m == pytest.approx(3500.0 + 20000.0)  # its height looked up again
+    view(xp)  # off by the pilot: back in the cockpit
+    assert xp.camera is None and xp.commands_run[-1] == "sim/view/3d_cockpit_cmnd_look"
+
+
+# --- X-Plane's sky, stage 2: the third kind of flight ---------------------------------------------
+
+def cumulus_weather(data, base_msl=2500.0, cover=0.4):
+    air(data)
+    data["sim/weather/aircraft/cloud_type"] = [2.0, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [cover, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_base_msl_m"] = [base_msl, 4876.8, 7315.2]
+    data["sim/weather/aircraft/cloud_tops_msl_m"] = [base_msl + 1000.0, 6096.0, 8534.4]
+
+
+def test_xplanes_sky_reads_the_weather_and_lays_the_sky_out_in_it(plugin):
+    pi, xp, data = plugin
+    cumulus_weather(data)
+    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    assert pi.settings.xpsky_level == 2 and saved(pi)["xpsky_level"] == 2
+    assert checked(xp, "Kind of flight") == ["X-Plane's sky, medium difficulty (under study)"]
+    slow_frame(pi, data)
+    inj = pi.injector
+    assert inj.plan is not None and inj.plan.level == "medium"
+    assert inj.weather.base_m == pytest.approx(2500.0 - 1116.0)  # X-Plane's cumulus base, not Espy's
+    assert inj.field.config.sky is sky_named("medium_carriers")
+    assert inj.field.config.zi_m == pytest.approx((2500.0 - 1116.0) / 0.75)
+    assert inj.field.config.areas is not None  # medium: good and bad areas
+    assert pi.settings.sky == "wide_carriers" and not pi.settings.areas_enabled  # the pilot's, kept
+    # The pilot's rate (0.62 m/s, the guard's) gives the strength: clamped to the flyable least.
+    assert inj.plan.wstar_for(inj.zi_m) == pytest.approx(1.5)
+    assert status_line(xp).startswith("X-Plane's sky, medium")
+    assert sky_lines(xp)[1].startswith("X-Plane's sky, medium: thermals up to the base, 1384 m above the ground")
+    # None of our clouds.
+    for _ in range(20):
+        clouds_tick(pi, data)
+    assert not any("cumulus" in xp.objects.get(inst[0], "") for inst in xp.instances.values())
+    assert not pi.clouds.holding and pi.clouds.catalog is None
+    disabled = xp.menus["XP-Gliding"]["disabled"]
+    labels = [name for name, _ in xp.menus["XP-Gliding"]["items"]]
+    for title in ("Day", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)"):
+        assert labels.index(title) in disabled  # X-Plane's sky sets them
+    choose(xp, "Kind of flight", "Normal flight")
+    slow_frame(pi, data)
+    assert pi.injector.plan is None and pi.injector.field.config.sky is sky_named("wide_carriers")
+    assert labels.index("Sky") not in xp.menus["XP-Gliding"]["disabled"]
+
+
+def test_xplanes_sky_on_a_blue_day_takes_espys_base_and_without_a_rate_the_level(plugin):
+    pi, xp, data = plugin
+    air(data)
+    data["sim/weather/region/thermal_rate_ms"] = 0.0
+    dataref(xp, "xpsky_level", 1)  # low, as the test pilot sets it
+    slow_frame(pi, data)
+    inj = pi.injector
+    assert inj.plan.level == "low" and inj.plan.base_msl_m is None
+    assert inj.weather.base_m is not None and inj.field.config.sky is sky_named("wide_carriers")
+    assert inj.plan.wstar_for(inj.zi_m) > 3.0  # low, chosen with no rate
+
+
+def test_a_cumulus_base_lower_than_the_engine_flies_is_said(plugin):
+    pi, xp, data = plugin
+    cumulus_weather(data, base_msl=1116.0 + 600.0)
+    dataref(xp, "xpsky_level", 2)
+    slow_frame(pi, data)
+    assert pi.injector.weather.base_m == pytest.approx(1000.0)
+    assert "X-Plane's base 600 m: the thermals fly 1000-3500 m above the ground only" in pi.xpsky.plan
+
+
+def test_xplanes_sky_does_not_put_the_glider_near_a_cloud_of_ours(plugin):
+    pi, xp, data = plugin
+    cumulus_weather(data)
+    dataref(xp, "xpsky_level", 3)
+    slow_frame(pi, data)
+    assert "X-Plane's" in pi.put_near_cloud()
+
+
+def test_config_with_both_kinds_flies_xplanes_sky(with_hotspots):
+    pi, xp, data = with_hotspots
+    cumulus_weather(data)
+    pi.settings.update({"hotspots": "hobbs.csv", "xpsky_level": 1})
+    pi.use_hotspots()
+    slow_frame(pi, data)
+    assert pi.injector.hotspots is None and pi.injector.plan is not None
+    assert checked(xp, "Kind of flight") == ["X-Plane's sky, low difficulty (under study)"]

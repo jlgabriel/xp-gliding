@@ -3,9 +3,12 @@
 The layers here are as X-Plane 12.4.4 gave them in experiment E1 (2026-11-29): a custom cumulus
 layer at Hobbs, ground 1112 m, with unused layers at 0 cover and unused winds at -1 kt.
 """
+import math
+import struct
+
 import pytest
 
-from xp_gliding.engine.xpsky import FPM, Day, Weather, kind_name, wind_at
+from xp_gliding.engine.xpsky import FPM, LEVELS, WSTAR_RANGE, Day, SkyPlan, Weather, kind_name, wind_at
 
 GROUND = 1112.0
 HEIGHTS = [0.0, 540.1, 988.5, 1948.3, 3010.8, 4206.5, 5572.0, 7182.3, 9160.2, 10362.9, 11887.2, 13594.1, 16179.4]
@@ -71,7 +74,7 @@ def test_base_outside_the_range_is_said():
 def test_more_layers_rain_and_storms_are_said():
     day = Day(weather((1.0, 0.8, 4000.0, 4500.0), CUMULUS, (3.0, 0.3, 1800.0, 9000.0), rain=0.2))
     issues = day.issues()
-    assert "rain: set none" in issues
+    assert "rain 20%: set none (thermals stop above 5%)" in issues
     assert "cumulonimbus: leave storms out for now" in issues
     assert "1 more cloud layer (stratus): keep only the cumulus" in issues
     assert day.cumulus.base_m == 2500.0  # the cumulonimbus is not the cumulus layer
@@ -92,10 +95,129 @@ def test_kind_names_follow_xplanes_blend():
 
 
 def test_wind_between_layers_turns_the_short_way():
-    winds = ([1000.0, 2000.0], [10.0, 20.0], [350.0, 10.0])
-    speed, direction = wind_at(1500.0, winds)
-    assert speed == pytest.approx(15.0)
-    assert direction == pytest.approx(0.0, abs=1e-9) or direction == pytest.approx(360.0)
-    assert wind_at(500.0, winds) == (10.0, 350.0)
-    assert wind_at(9000.0, winds) == (20.0, 10.0)
-    assert wind_at(1500.0, ([0.0], [-1.0], [0.0])) is None
+    w = Weather(GROUND, clouds(), (HEIGHTS, TEMPS, DEWS), ([1000.0, 2000.0], [10.0, 20.0], [350.0, 10.0]))
+    speed, direction = wind_at(1500.0, w.wind_layers)
+    assert speed == pytest.approx(14.8, abs=0.05)  # as vectors: a little less than 15
+    assert direction == pytest.approx(3.4, abs=0.1)  # through north, nearer the stronger
+    assert wind_at(500.0, w.wind_layers) == (10.0, 350.0)
+    assert wind_at(9000.0, w.wind_layers) == (20.0, 10.0)
+    assert wind_at(1500.0, Weather(GROUND, clouds(), (HEIGHTS, TEMPS, DEWS), CALM_UNUSED).wind_layers) is None
+
+
+CALM_UNUSED = ([0.0] * 13, [-1.0] * 13, [0.0] * 13)
+
+
+def test_opposite_winds_are_calm_halfway_not_a_crosswind():
+    layers = Weather(GROUND, clouds(), (HEIGHTS, TEMPS, DEWS), ([1000.0, 2000.0], [15.0, 15.0], [90.0, 270.0])).wind_layers
+    assert wind_at(1500.0, layers)[0] == pytest.approx(0.0, abs=1e-9)
+
+
+# Audit of 2026-11-29: incomplete or impossible data is said, never read as blue, calm or fitting.
+
+def test_a_short_or_empty_tops_array_is_said_not_dropped():
+    types, covers, bases, tops = clouds(CUMULUS)
+    day = Day(Weather(GROUND, (types, covers, bases, []), (HEIGHTS, TEMPS, DEWS), CALM))
+    assert day.issues()[0].startswith("could not read cloud layers")
+    day = Day(Weather(GROUND, (types, covers, bases, tops[:1]), (HEIGHTS, TEMPS, DEWS), CALM))
+    assert not day.blue and day.cumulus.top_m == 3500.0
+    assert "cloud layers (values missing)" in day.issues()[0]
+
+
+def test_a_top_below_the_base_or_a_sentinel_is_no_layer():
+    day = Day(weather((2.0, 0.4, 2000.0, -100.0)))
+    assert day.blue and "cloud layer 1 top" in day.issues()[0]
+    assert "tops -328 ft" not in day.describe()
+
+
+@pytest.mark.parametrize("bad_type", [-100.0, math.nan, 4.0])
+def test_a_type_outside_xplanes_scale_is_unknown_not_cirrus(bad_type):
+    assert kind_name(bad_type) == "unknown"
+    day = Day(weather((bad_type, 0.4, 2500.0, 3500.0)))  # NaN used to raise in the storm check
+    assert day.blue and not day.storm
+    assert "cloud layer 1 type" in day.issues()[0]
+
+
+def test_float32_covers_on_the_limits_are_inside():
+    f32 = lambda x: struct.unpack("f", struct.pack("f", x))[0]  # noqa: E731
+    assert f32(0.02) < 0.02 and f32(0.6) > 0.6
+    assert Day(weather((2.0, f32(0.6), 2500.0, 3500.0))).issues() == []
+    assert Day(weather((2.0, f32(0.1), 2500.0, 3500.0))).issues() == []
+    thin = Day(weather((2.0, f32(0.02), 2500.0, 3500.0)))
+    assert not thin.blue and thin.cumulus.cover == f32(0.02)
+
+
+def test_a_trace_of_cumulus_is_too_little_cover_not_none():
+    day = Day(weather((2.0, 0.01, 2500.0, 3500.0)))
+    assert day.blue
+    assert day.issues() == ["cumulus cover 1%: set at least 10%"]
+    assert "a trace of cumulus (1%)" in day.describe()
+
+
+def test_missing_winds_are_not_calm():
+    day = Day(Weather(GROUND, clouds(CUMULUS), (HEIGHTS, TEMPS, DEWS), ([], [], [])))
+    assert "wind not read" in day.describe() and "calm" not in day.describe()
+    assert "wind layers" in day.issues()[0]
+
+
+def test_a_wind_direction_outside_the_compass_is_left_out_and_said():
+    winds = ([1500.0, 3000.0], [15.0, 15.0], [-100.0, 250.0])
+    day = Day(Weather(GROUND, clouds(CUMULUS), (HEIGHTS, TEMPS, DEWS), winds))
+    assert day.weather.wind_layers == [(3000.0, 15.0, 250.0)]
+    assert "1 wind layer" in day.issues()[0]
+
+
+def test_light_rain_under_the_threshold_fits_and_is_said():
+    day = Day(weather(CUMULUS, rain=0.03))
+    assert day.issues() == [] and "light rain 3%" in day.describe()
+    assert Day(weather(CUMULUS, rain=0.2)).issues() == ["rain 20%: set none (thermals stop above 5%)"]
+
+
+def test_espy_unavailable_with_a_valid_cumulus_layer():
+    no_air = ([0.0] * 13, [-100.0] * 13, [-100.0] * 13)
+    day = Day(Weather(GROUND, clouds(CUMULUS), no_air, CALM))
+    assert day.espy_agl_m is None and not day.blue and day.issues() == []
+
+
+def test_a_base_below_sea_level_is_a_base():
+    day = Day(Weather(-400.0, clouds((2.0, 0.3, 600.0, 1800.0)), (HEIGHTS, TEMPS, DEWS), CALM))
+    assert day.base_agl_m == pytest.approx(1000.0) and day.issues() == []
+
+
+# --- Stage 2: the sky laid out in the weather ----------------------------------------------------
+
+def test_a_pilots_rate_is_the_core_of_a_mature_thermal_halfway_up():
+    plan = SkyPlan(Day(weather(CUMULUS, rate=400.0 * FPM)), "medium")
+    zi = 1388.0 / 0.75
+    wstar = plan.wstar_for(zi)
+    assert wstar * plan.core_per_wstar(zi) == pytest.approx(400.0 * FPM)
+    assert 2.0 < wstar < 2.4
+
+
+def test_a_rate_too_weak_or_too_strong_is_kept_flyable():
+    assert SkyPlan(Day(weather(CUMULUS, rate=0.5)), "low").wstar_for(2000.0) == WSTAR_RANGE[0]
+    assert SkyPlan(Day(weather(CUMULUS, rate=9.0)), "low").wstar_for(2000.0) == WSTAR_RANGE[1]
+
+
+def test_with_no_rate_the_level_chooses_and_a_deeper_day_is_stronger():
+    day = Day(weather(CUMULUS))
+    low, medium, high = (SkyPlan(day, level) for level in LEVELS)
+    assert low.wstar_for(2000.0) > medium.wstar_for(2000.0) > high.wstar_for(2000.0)
+    assert medium.wstar_for(2000.0) == pytest.approx(3.0)
+    assert medium.wstar_for(4000.0) > medium.wstar_for(2000.0) > medium.wstar_for(1400.0)
+
+
+def test_the_levels_lay_the_sky_out_wider_to_narrower_and_rougher():
+    day = Day(weather(CUMULUS))
+    low, medium, high = (SkyPlan(day, level) for level in LEVELS)
+    assert (low.sky, medium.sky, high.sky) == ("wide_carriers", "medium_carriers", "medium_carriers")
+    assert (low.areas, low.edges) == (False, False)
+    assert (high.areas, high.edges) == (True, True)
+    assert SkyPlan(day, "nonsense").level == "medium"
+
+
+def test_the_plan_takes_the_cumulus_base_or_none_on_a_blue_day():
+    assert SkyPlan(Day(weather(CUMULUS)), "low").base_msl_m == 2500.0
+    assert SkyPlan(Day(weather()), "low").base_msl_m is None
+    text = SkyPlan(Day(weather(CUMULUS, rate=400.0 * FPM)), "medium").describe(1388.0, 1388.0 / 0.75)
+    assert text.startswith("X-Plane's sky, medium: thermals up to the base, 1388 m above the ground; cores near 2.0 m/s")
+    assert "the pilot's rate" in text and text.isascii()
