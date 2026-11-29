@@ -311,7 +311,11 @@ class Computer:
         if self.settings.computer_layout == "glide" and self.settings.computer_auto_thermal:
             self._auto_screen(xp.getDataf(self._time))
         elif self.auto_thermal:
+            # The Flight Computer, or THERMAL by itself turned off, while circling: the pilot's
+            # screen comes back now, or the automatic THERMAL would stay and be saved as theirs.
             self.auto_thermal = False
+            if self._auto_back is not None and self.settings.computer_screen == "thermal":
+                self.settings.computer_screen = self._auto_back
             self._auto_back = None
         if self._actions:
             self._do_actions()

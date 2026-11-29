@@ -2,13 +2,13 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.5 — 2026-11-29
 
 - **Three cloud styles for VR: *VR Smooth*, *VR Ragged* and *VR Grain*.** In VR the clouds of the other styles turn as you tilt your head: X-Plane turns each particle to face you, and the light and shapes painted in it turn too. The VR styles are many small, round, white puffs with nothing in them that can turn; a cloud's shape comes from where its puffs are, and its shade from their height. The three differ only in each puff's edge: smooth, uneven, or uneven with a faint grain. Choose one in *Plugins → XP-Gliding → Cloud style*.
 - ***Standard* is the default cloud style again,** the first in the menu, in place of *Billow light*. If you have flown an earlier version, your settings file keeps the style you had.
 - **A start or finish line counts the height where you crossed it.** A line with a height limit took the height of the first place read beyond it, up to a few metres from where you crossed it. The start's and the finish's times are the moment of the crossing too.
 - **`E` starts over when you open the Glide Computer again.** After the computer was closed a while, `E` divided the whole time it was closed, up to ten minutes and more, until 30 s had passed.
-- **A THERMAL screen that came by itself is no longer saved as your choice.** Moving or closing the window while circling could make the Glide Computer open on THERMAL next time.
+- **A THERMAL screen that came by itself is no longer saved as your choice.** Moving or closing the window while circling, or switching to the Flight Computer, could make the Glide Computer open on THERMAL next time.
 - **The cloud base from X-Plane's weather no longer climbs with the terrain.** Its second reading, a minute and a half after the first, added the ground climbed in between to the base, moving the clouds and the top of the lift up by as much.
 - **A wind layer that is not a number no longer stops the plugin,** with *Thermals lean with the wind* or *Sky moves with the wind at the clouds* on (both experiments, off by default).
 - **Flying near a pole no longer hangs X-Plane.** Above 80° of latitude the plugin asked for millions of tiles of sky at once.

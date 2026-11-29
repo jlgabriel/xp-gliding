@@ -4,7 +4,7 @@ A cloud style sets how XP-Gliding's cumulus look, the way a livery sets how an a
 
 *Plugins → XP-Gliding → Cloud style* lists the styles found when X-Plane starts. The one ticked is the one drawn. Choosing another replaces the clouds at once, and new ones fill in over a few seconds. The choice is saved. The command `xp_gliding/clouds/style/next` steps to the next style; bound to a key in X-Plane's keyboard settings, it compares styles in flight.
 
-![The Cloud style submenu of Plugins → XP-Gliding: Standard, Cotton (soft edges), Cauliflower (crisp, bright lobes), Popcorn (round white puffs), Billow (rendered heaps) and Billow light (lighter, softer edges), the default, ticked](images/menu-cloud-style.png)
+![The Cloud style submenu of Plugins → XP-Gliding: Standard, the default, ticked, then Cotton (soft edges), Cauliflower (crisp, bright lobes), Popcorn (round white puffs), Billow (rendered heaps), Billow light (lighter, softer edges), VR Smooth (round puffs, steady in VR), VR Ragged (uneven edges, steady in VR) and VR Grain (faint texture, steady in VR)](images/menu-cloud-style.png)
 
 ## Installing a style
 
@@ -25,6 +25,10 @@ The plugin comes with nine styles, in `xp_gliding/assets/clouds/`:
 ![The same stretch of sky over Santiago, Chile, drawn in six of the styles: Billow light and Billow, then Standard and Cotton, then Cauliflower and Popcorn](images/cloud-styles.jpg)
 
 The six views were taken in X-Plane 12.4.4 from six identical flights, one per style: the same air start over Tobalaba at 14:00 on 2 November, flying north-west, each view 70 s after the start. The same seed, date, place and time give the same thermals, so the clouds stand in the same places in every view and only the style changes. The particles are scattered afresh each time, so the details of each cloud differ a little.
+
+![Another stretch of sky over Santiago, Chile, drawn in Standard and the three VR styles: VR Smooth, VR Ragged and VR Grain, whose clouds are made of small round puffs](images/cloud-styles-vr.jpg)
+
+The VR styles were taken the same way, from four identical flights in X-Plane 12.4.4 (Standard and the three VR styles): an air start over Tobalaba at 14:00 on 2 November, flying north-west at 1500 m, each view 70 s after the start, on a monitor. The three differ only in each puff's edge, which shows best close up.
 
 All the styles are drawn at about the same size over the same thermals. A style of your own with the same folder name as one of the plugin's is left out.
 

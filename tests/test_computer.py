@@ -1142,6 +1142,27 @@ def test_the_automatic_thermal_is_not_saved_as_the_pilots_screen(plugin):
     assert pi.settings.as_dict()["computer_screen"] == pi.settings.computer_screen != "thermal"
 
 
+def test_leaving_the_glide_computer_while_circling_gives_back_the_pilots_screen(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Glide Computer")
+    tick(pi)
+    pi.settings.computer_screen = "info"
+    turn(pi, data, 16.0, 1)
+    assert pi.settings.computer_screen == "thermal"
+    choose(xp, "Flight Computer")
+    tick(pi)
+    assert pi.settings.computer_screen == "info" and pi.settings.as_dict()["computer_screen"] == "info"
+    assert dataref(xp, "computer/auto_thermal") == 0
+    choose(xp, "Glide Computer")
+    turn(pi, data, 1.0, 0)
+    assert pi.settings.computer_screen == "info"
+    turn(pi, data, 16.0, 1)  # circling again: THERMAL by itself, then the pilot turns it off
+    assert pi.settings.computer_screen == "thermal"
+    pi.settings.computer_auto_thermal = False
+    tick(pi)
+    assert pi.settings.computer_screen == "info" and pi.settings.as_dict()["computer_screen"] == "info"
+
+
 def test_a_screen_chosen_while_circling_is_kept(plugin):
     pi, xp, data = plugin
     choose(xp, "Glide Computer")
