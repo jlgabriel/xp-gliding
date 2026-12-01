@@ -27,7 +27,7 @@ NAMES = ("sim/flightmodel/position/latitude", "sim/flightmodel/position/longitud
 
 def compare(api):
     lat, lon, day, zulu, local, xplane = (api.get(name) for name in NAMES)
-    ours = sun_elevation_deg(lat, lon, int(day), sky_time(zulu, local))
+    ours = sun_elevation_deg(lat, lon, int(day), sky_time(zulu, local, lon))
     print(f"day {int(day):3d}  local {local / 3600:5.2f} h  zulu {zulu / 3600:5.2f} h  "
           f"X-Plane {xplane:6.2f}  ours {ours:6.2f}  difference {ours - xplane:+5.2f} deg")
     return ours - xplane

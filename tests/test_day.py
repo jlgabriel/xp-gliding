@@ -38,6 +38,11 @@ def test_layers_with_no_data_are_left_out():
     assert known_layers([0.0], [-100.0]) == ([], [])
 
 
+def test_layers_that_are_not_numbers_are_left_out():
+    nan = float("nan")
+    assert known_layers([0.0, nan, 988.0], [4.8, 3.0, nan]) == ([0.0], [4.8])
+
+
 from xp_gliding.engine.day import BASE_MAX_M, BASE_MIN_M, weather_base_m  # noqa: E402
 
 LAYERS = [0.0, 1000.0, 2000.0]

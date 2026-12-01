@@ -5,7 +5,7 @@ Usage:
 
 Writes `dist/xp-gliding-<version>.zip` with one folder inside, `xp-gliding-<version>/`,
 holding what a pilot copies into `Resources/plugins/PythonPlugins/`
-(`PI_xp_gliding.py`, the `xp_gliding` package, without caches, and `xp-gliding-cloud-styles/`,
+(`PI_xp_gliding.py`, the `xp_gliding` package, without caches or the web page's fake simulator, and `xp-gliding-cloud-styles/`,
 the folder for the pilot's own cloud styles, holding only a README.txt that says so) and, beside them,
 `README.txt` (how to install it) and `LICENSE`. The tools, tests, notes and the
 flight logger stay out. The version is `xp_gliding.__version__`.
@@ -30,6 +30,8 @@ README = os.path.join(REPO, "tools", "release", "README.txt")
 STYLES_FOLDER = "xp-gliding-cloud-styles"  # xp_gliding.adapter.styles.OWN_FOLDER
 STYLES_README = os.path.join(REPO, "tools", "release", "cloud-styles-README.txt")
 SKIP_DIRS = {"__pycache__"}
+# The Flight Computer page's fake simulator, for a desktop browser only (index.html?dev).
+SKIP_PATHS = {os.path.join(PACKAGE, "web", "dev")}
 SKIP_EXT = (".pyc", ".pyo")
 
 
@@ -47,7 +49,8 @@ def package_files():
     yield os.path.join(REPO, ENTRY), ENTRY
     root = os.path.join(REPO, PACKAGE)
     for folder, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS
+                         and os.path.relpath(os.path.join(folder, d), REPO) not in SKIP_PATHS)
         for name in sorted(files):
             if name.endswith(SKIP_EXT):
                 continue

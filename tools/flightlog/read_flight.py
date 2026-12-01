@@ -373,7 +373,7 @@ def main(argv=None):
     sky_name = SKY_NAMES[int(log["xpg_sky_index"][-1])]
     sky_t = log["t_zulu_s"]
     if len(log["t_local_s"]) == n_rows:
-        sky_t = np.array([sky_time(z, o) for z, o in zip(log["t_zulu_s"], log["t_local_s"])])
+        sky_t = np.array([sky_time(z, o, x) for z, o, x in zip(log["t_zulu_s"], log["t_local_s"], log["lon_deg"])])
 
     frame = LocalFrame(log["lat_deg"][0], log["lon_deg"][0])
     ground = np.array([frame.to_enu(a, o) for a, o in zip(log["lat_deg"], log["lon_deg"])])

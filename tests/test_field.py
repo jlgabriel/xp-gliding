@@ -211,6 +211,36 @@ def test_sky_time_is_zulu_without_the_wrap_inside_a_local_day():
     assert sky_time(5 * h, 12 * h) == 5 * h
 
 
+def test_sky_time_holds_still_at_utc_plus_12_with_single_precision_clocks():
+    """X-Plane's clocks are float32: at UTC+12 their difference falls either side of 12 h."""
+    import numpy as np
+    from xp_gliding.engine.field import sky_time
+    for lon in (None, 178.4):  # Fiji
+        jumps = set()
+        for z in np.arange(1000.0, 1100.0, 0.37):
+            zulu, local = float(np.float32(z)), float(np.float32(z + 43200.0))
+            jumps.add(round(sky_time(zulu, local, lon) - zulu))
+        assert len(jumps) == 1, jumps
+    assert sky_time(1000.0, 44200.0, 178.4) == pytest.approx(1000.0)  # the same date: no day added
+
+
+@pytest.mark.parametrize("lon, offset_h", [(169.9, 13), (178.4, 12), (-157.9, -10), (-70.6, -3), (2.3, 1)])
+def test_sky_time_takes_the_zone_nearest_the_sun(lon, offset_h):
+    """UTC+13 (New Zealand's summer, Omarama) and UTC-11 read the same on the clocks."""
+    from xp_gliding.engine.field import sky_time
+    h = 3600.0
+    local = 14 * h
+    assert sky_time((local - offset_h * h) % (24 * h), local, lon) == pytest.approx(local - offset_h * h)
+
+
+def test_sky_time_of_clocks_that_are_not_numbers_is_not_a_number():
+    import math
+    from xp_gliding.engine.field import sky_time
+    assert math.isnan(sky_time(math.nan, 100.0, 10.0))
+    assert math.isnan(sky_time(100.0, math.inf))
+    assert sky_time(19 * 3600.0, 12 * 3600.0, math.nan) == 19 * 3600.0
+
+
 # --- a thermal's own height: the lift ends with its cloud -------------------------------------
 
 

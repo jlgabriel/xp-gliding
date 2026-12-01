@@ -51,4 +51,7 @@ def test_the_zip_brings_the_folder_for_the_pilots_cloud_styles(tmp_path):
                                                         "vendor/leaflet/leaflet.css",
                                                         "vendor/leaflet/LICENSE")} <= names
     assert [n for n in names if f"/{OWN_FOLDER}/" in n] == [f"{top}/{OWN_FOLDER}/README.txt"]
+    # What is for development only stays out.
+    assert not [n for n in names if "/web/dev/" in n or "__pycache__" in n or n.endswith((".pyc", ".pyo"))
+                or n.startswith((f"{top}/tools/", f"{top}/tests/", f"{top}/docs/", f"{top}/notes/"))]
     assert "Cloud style" in readme and readme.count("\r\n") == readme.count("\n")

@@ -10,6 +10,8 @@ or above the last, the end value holds.
 License: GPL-3.0-or-later.
 """
 
+import math
+
 M_PER_C_OF_SPREAD = 125.0
 NO_DATA_C = -99.0  # X-Plane's layers can read -100: seen in dew points under real weather
 
@@ -27,8 +29,8 @@ def at_height(height_m, heights_m, values):
 
 
 def known_layers(heights_m, values):
-    """The layers that have a value, as two lists. Both empty if none has."""
-    kept = [(h, v) for h, v in zip(heights_m, values) if v > NO_DATA_C]
+    """The layers that have a value, and a height, as two lists. Both empty if none has."""
+    kept = [(h, v) for h, v in zip(heights_m, values) if v > NO_DATA_C and math.isfinite(h + v)]
     return [h for h, _ in kept], [v for _, v in kept]
 
 

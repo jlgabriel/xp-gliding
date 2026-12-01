@@ -47,3 +47,12 @@ def test_the_ground_takes_minutes_to_follow():
     shade.reset()  # a new flight: at the weather at once
     assert shade.step(0.8, 10.0 * sh.TAU_S) == 0.8
     assert shade.step(0.5, 0.0) == 0.5  # the clock went back: start over
+
+
+def test_a_layer_that_is_not_a_number_counts_as_none():
+    """A NaN type stopped the plugin (int(NaN)); a NaN coverage or rain must not shade either."""
+    nan = float("nan")
+    assert sh.sky_cover([nan], [0.5]) == 0.0
+    assert sh.sky_cover([1.0, nan], [0.5, nan]) == sh.sky_cover([1.0], [0.5])
+    assert sh.sky_cover([float("inf")], [1.0]) == 0.0
+    assert sh.strength_share([nan, 2.0], [0.5, 0.5], nan) == sh.strength_share([2.0], [0.5], 0.0)

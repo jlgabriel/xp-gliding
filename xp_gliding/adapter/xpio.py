@@ -95,7 +95,7 @@ class XPlaneIO:
     def read_state(self, s):
         for attr, get, ref in self._state:
             setattr(s, attr, get(ref))
-        s.sky_t_s = sky_time(s.t_zulu_s, s.t_local_s)
+        s.sky_t_s = sky_time(s.t_zulu_s, s.t_local_s, s.lon)
         return s
 
     def apply(self, out):

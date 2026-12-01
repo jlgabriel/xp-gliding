@@ -346,7 +346,7 @@ class Injector:
         self.clp = self.cla = 0.0
         self.geometry = None
         self.kick = inj.HighPass()  # what changes in the lift, for the kick (sharper edges)
-        self._kick_t = None  # time.monotonic of the kick's last frame
+        self._kick_t = None  # time.perf_counter of the kick's last frame
         self.turbulence = EdgeTurbulence()  # how strong the edge's bumps are where the glider is
         self.turb_ms = 0.0  # their amplitude, last frame: published
         self.set_geometry(geometry)
@@ -686,7 +686,9 @@ class Injector:
         the edge's bumps added (engine/edge.py). Neither does work: the climb stays the energy
         force's, from the smooth lift.
         """
-        now = time.monotonic()
+        # perf_counter, not monotonic: on Windows Python 3.12's monotonic ticks every 15.6 ms,
+        # so at 60 fps a frame's dt read 15.6 or 31.2 ms, and above 64 fps often 0.
+        now = time.perf_counter()
         dt = 0.0 if self._kick_t is None else now - self._kick_t
         self._kick_t = now
         if dt > MAX_KICK_GAP_S:

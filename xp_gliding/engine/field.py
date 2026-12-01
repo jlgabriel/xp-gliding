@@ -133,13 +133,26 @@ HOTSPOT_MARGIN_M = 500.0  # a hotspot's thermals start within 250 m of it (`hots
 LOW_HEIGHT_M = 100.0
 
 
-def sky_time(zulu_s, local_s):
+def sky_time(zulu_s, local_s, lon_deg=None):
     """t for the local date: zulu time, not wrapped at zulu midnight.
 
     A day's sky is keyed by its local date, which changes at local midnight. Zulu time
     wraps elsewhere, 17:00 local at Hobbs, and every thermal would change at once.
+
+    The two clocks give the time zone only to a whole day: UTC+13 reads as UTC-11. Taken as
+    the offset nearest the sun's at lon_deg (4 minutes a degree), New Zealand's summer +13 is
+    +13; with no longitude, the one within 12 hours of zulu. The offset is rounded to the second
+    first: X-Plane's clocks are single precision, so at exactly UTC+12 their difference falls
+    either side of 12 hours from frame to frame, and t would jump a day back and forth.
+    Not-a-number clocks give not-a-number t, for the adapter's check of the frame to catch.
     """
-    return local_s - ((local_s - zulu_s + 43200.0) % 86400.0 - 43200.0)
+    offset = local_s - zulu_s
+    if not math.isfinite(offset):
+        return math.nan
+    offset = float(round(offset))
+    solar = lon_deg * 240.0 if lon_deg is not None and math.isfinite(lon_deg) else 0.0
+    offset -= 86400.0 * math.floor((offset - solar + 43200.0) / 86400.0)
+    return local_s - offset
 
 
 def height_in_thermal(thermal, z, ground_m):

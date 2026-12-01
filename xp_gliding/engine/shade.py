@@ -43,9 +43,12 @@ def type_weight(kind):
 
 
 def sky_cover(kinds, coverages):
-    """The share of the sun the layers stop, 0-1: each by its coverage and type, as screens."""
+    """The share of the sun the layers stop, 0-1: each by its coverage and type, as screens.
+    A layer whose type or coverage is not a number counts as no layer."""
     clear = 1.0
     for kind, coverage in zip(kinds, coverages):
+        if not math.isfinite(kind + coverage):
+            continue
         c = min(max(coverage, 0.0), 1.0)
         if c > 0.0:
             clear *= 1.0 - type_weight(kind) * c
@@ -54,7 +57,7 @@ def sky_cover(kinds, coverages):
 
 def strength_share(kinds, coverages, rain):
     """w* under this sky over w* under a clear one, 0-1."""
-    if rain > RAIN_OFF:
+    if rain > RAIN_OFF:  # rain that is not a number is no rain
         return 0.0
     cover = sky_cover(kinds, coverages)
     return (1.0 - MAX_LOSS * cover * cover) ** (1.0 / 3.0)
