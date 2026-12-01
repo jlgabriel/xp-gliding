@@ -295,10 +295,16 @@ def narrow_sky(pi):
     pi.settings.sky = "default"
 
 
-def frame(pi, data):
+def frame(pi, data, settle=True):
+    """A frame. With settle, as many more as a new sky it began takes to load and be in use
+    (`Injector.build`, a little a frame), so that a test sees the new sky after one."""
     for k in ("faxil", "fside", "fnrml", "L"):
         data[f"sim/flightmodel/forces/{k}_plug_acf"] = 0.0  # X-Plane clears them every frame
     assert pi.flight_loop(0.016, 0.016, 0, None) == -1
+    for _ in range(1000 if settle else 0):
+        if pi.injector.pending is None:
+            break
+        frame(pi, data, settle=False)
 
 
 def test_uniform_lift_is_added_once_per_frame(plugin):
@@ -3371,13 +3377,13 @@ def cloud_map(plugin, monkeypatch):
     return env
 
 
-def tick(env, seconds=0.25, slow=False):
+def tick(env, seconds=0.25, slow=False, settle=True):
     env.clock.t += seconds
     env.data["sim/time/zulu_time_sec"] += seconds
     env.data["sim/time/local_time_sec"] += seconds
     if slow:
         env.pi.next_slow = 0.0
-    frame(env.pi, env.data)
+    frame(env.pi, env.data, settle)
 
 
 def until(env, done, limit=400, **kw):
@@ -3423,6 +3429,29 @@ def test_a_sweep_gives_a_map_whose_thermals_are_placed_a_few_a_frame_before_it_i
     assert any(key[0] == SPOT_KEY for key in field._tiles)
     assert spots.calls_loading == 0  # every place asked ahead: loading asked X-Plane nothing
     assert pi.status.frame_us_max > 0.0 and pi.status.slow_us_max > 0.0
+    assert not pi.failed
+
+
+def test_a_sweeps_map_is_made_a_part_a_frame(cloud_map, monkeypatch):
+    """Audit (2026-12-01, finding 6): a map made from its sweep in one frame took 15-30 ms."""
+    env = cloud_map
+    pi = env.pi
+    monkeypatch.setattr(sys.modules["xp_gliding.adapter.plugin"], "MAP_BUILD_BUDGET_S", 0.0)
+    tick(env, slow=True)
+    assert until(env, lambda: pi.map_build is not None)
+    assert pi.xpsky.map_sweeps == 1 and pi.pending_map is None and not pi.radar.busy
+    frames = 0
+    while pi.map_build is not None:
+        assert pi.pending_map is None and pi.injector.spots is None
+        tick(env)
+        frames += 1
+    assert frames == math.ceil(pi.xpsky.map_points / sys.modules["xp_gliding.engine.cloudmap"].BUILD_POINTS)
+    assert pi.pending_map is not None and pi.pending_map.cells == 9 and pi.xpsky.map_us > 0.0
+    pi.forget_cloud_map()  # a new flight: a map being made is dropped too
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: pi.map_build is not None)
+    pi.forget_cloud_map()
+    assert pi.map_build is None and pi.pending_map is None
     assert not pi.failed
 
 
@@ -3551,6 +3580,32 @@ def test_other_clouds_take_over_the_places_found_for_the_spots_kept(cloud_map):
     new = pi.injector.spots
     assert new.cells == 21
     assert all(new._resolved[key] == found for key, found in places.items())
+
+
+def test_a_new_maps_sky_loads_a_little_a_frame_while_the_old_one_flies_on(cloud_map):
+    """Audit (2026-12-01, finding 6): a new map's field, loaded in one frame, was a hitch of 0.1 s."""
+    env = cloud_map
+    pi = env.pi
+    inj = pi.injector
+    spots = map_in_use(env)
+    old = inj.field
+    assert old.spots is spots and inj.builds == 1  # the first map's sky came over frames too
+    env.points = radr_points(lambda i, j: 0.5 if abs(i) <= 1 and abs(j) <= 3 else 0.0)  # wider
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: inj.spots is not spots, settle=False)
+    new = inj.spots
+    tick(env, slow=True, settle=False)  # its sky begins to load
+    assert inj.field is old and inj.building and inj.pending.spots is new
+    frames = 0
+    while inj.field is old:
+        tick(env, settle=False)
+        frames += 1
+        assert pi.status.active == 1 and dataref(env.xp, "active") == 1  # lift all along
+    assert frames > 3 and inj.field.spots is new and inj.pending is None and inj.builds == 2
+    assert dataref(env.xp, "field_builds") == 2
+    assert inj.frame is inj.field.frame
+    assert all(th.floor_m is not None for th in inj.field.thermals())  # floors set as it came in use
+    assert not pi.failed
 
 
 def test_a_new_sweep_is_asked_for_near_the_maps_edge(cloud_map):

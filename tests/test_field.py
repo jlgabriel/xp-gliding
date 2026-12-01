@@ -44,6 +44,31 @@ def test_same_inputs_same_sky_whatever_the_frame_or_order():
     assert b_same == signature(a)
 
 
+def test_a_field_loaded_a_little_at_a_time_is_the_one_loaded_at_once():
+    whole = make_field()
+    cfg = f.FieldConfig(seed=7, day=9800, range_m=4000.0)
+    field = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    field.queue_build(12 * 3600.0, LAT, LON)
+    calls = 0
+    while field.building:
+        done = field.build_some(0.0)  # no time to spend: one tile or slot a call
+        calls += 1
+        assert done == (not field.building)
+    assert calls == len(whole._tiles) > 10
+    assert signature(field) == signature(whole)
+    assert not field.update(12 * 3600.0, LAT, LON)  # nothing left for update to load
+    assert field.build_some(1.0)  # with none queued: done at once
+
+
+def test_a_field_loads_as_much_as_its_time_allows_a_call():
+    cfg = f.FieldConfig(seed=7, day=9800, range_m=4000.0)
+    field = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    field.queue_build(12 * 3600.0, LAT, LON)
+    ticks = iter(range(1000))
+    assert not field.build_some(3.0, clock=lambda: next(ticks))  # one tick a tile: three tiles
+    assert len(field._tiles) == 3
+
+
 def test_seed_and_day_change_the_sky():
     base = signature(make_field())
     cfg = f.FieldConfig(seed=8, day=9800, range_m=4000.0)

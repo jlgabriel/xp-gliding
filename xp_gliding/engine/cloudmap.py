@@ -48,6 +48,7 @@ Pure Python: no `xp`.
 
 import collections
 import math
+import time
 
 from . import sun
 from .field import Thermal
@@ -116,34 +117,21 @@ class CloudMap(HotspotSet):
 
     margin_m = MARGIN_M
 
-    def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds"):
-        full_count, duty = level
-        spots = []
-        self.shares = []
-        self.cells = 0
-        seen = set()
-        for p in points:
-            if not p.valid():
-                continue
-            key = cell_key(p.lat, p.lon)
-            if key in seen:
-                continue
-            seen.add(key)
-            n = spots_in(p.share, full_count)
-            if n:
-                self.cells += 1
-            for k in range(n):
-                # At the cell's key, within 93 m of the point: nothing hangs on the floats' last bits.
-                h = Hotspot(key[0] / KEY_PER_DEG, key[1] / KEY_PER_DEG, p.base_m, duty)
-                h.key = (key[0], key[1], k)  # the cell and its number in it
-                spots.append(h)
-                self.shares.append(p.share)
-        super().__init__(spots, 0, name)
-        self.points = len(seen)
+    def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds",
+                 spots=None):
+        """spots: the points' `_Spots` already gathered (`MapBuild`), in place of points."""
+        if spots is None:
+            spots = _Spots(level)
+            spots.add(points)
+        super().__init__(spots.spots, 0, name, index=spots.index)
+        self.shares = spots.shares
+        self.cells = spots.cells
+        self.duty_of = spots.duty_of  # spot key -> the share of the time it works
+        self.points = len(spots.seen)
         self.cloud_at = cloud_at
         self.probe_m = probe_m
         self.box = box
-        self.base_m = _median([p.base_m for p in points if p.valid() and p.share > CELL_MIN])
+        self.base_m = _median(spots.bases)
         self._resolved = {}  # (seed, day, spot key, chunk, n) -> (lat, lon) of the birth, or None
         self._queue = collections.deque()
         self._queued = set()
@@ -164,7 +152,7 @@ class CloudMap(HotspotSet):
         return abs(lat - lat0) <= half_lat and abs(wrap_lon_deg(lon - lon0)) <= half_lon
 
     def keys(self):
-        return {h.key for h in self.hotspots}
+        return self.duty_of.keys()
 
     # --- cycles and births ---------------------------------------------------------
 
@@ -308,6 +296,74 @@ class CloudMap(HotspotSet):
         if best is None:
             return places[0]
         return best if best_v > CELL_MIN else None
+
+
+class _Spots:
+    """A sweep's points gathered into cloud spots, as many at a time as given (`add`)."""
+
+    __slots__ = ("full_count", "duty", "spots", "shares", "bases", "duty_of", "index", "seen", "cells")
+
+    def __init__(self, level):
+        self.full_count, self.duty = level
+        self.spots = []
+        self.shares = []
+        self.bases = []  # the cloud points' bases, every one: their median is the map's
+        self.duty_of = {}
+        self.index = {}  # `HotspotSet`'s, made as the spots come
+        self.seen = set()
+        self.cells = 0
+
+    def add(self, points):
+        full_count, duty, spots, seen, index = self.full_count, self.duty, self.spots, self.seen, self.index
+        for p in points:
+            if not p.valid():
+                continue
+            if p.share > CELL_MIN:
+                self.bases.append(p.base_m)
+            key = cell_key(p.lat, p.lon)
+            if key in seen:
+                continue
+            seen.add(key)
+            n = spots_in(p.share, full_count)
+            if n:
+                self.cells += 1
+            for k in range(n):
+                # At the cell's key, within 93 m of the point: nothing hangs on the floats' last bits.
+                h = Hotspot(key[0] / KEY_PER_DEG, key[1] / KEY_PER_DEG, p.base_m, duty)
+                h.key = (key[0], key[1], k)  # the cell and its number in it
+                index.setdefault(HotspotSet._cell(h.lat, h.lon), []).append(len(spots))
+                spots.append(h)
+                self.shares.append(p.share)
+                self.duty_of[h.key] = h.p
+
+
+# A sweep is some 12 000 points, and making its map at once took 15-30 ms, a hitch. `MapBuild`
+# makes it over several frames instead, this many points at a time until its time is spent.
+BUILD_POINTS = 500
+
+
+class MapBuild:
+    """A `CloudMap` made a part at a time: `step` each frame until it gives the map. Its arguments
+    are `CloudMap`'s; the map is the one `CloudMap` would make of the same points at once."""
+
+    def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds"):
+        self.points = points
+        self.args = (level, cloud_at, probe_m, box, name)
+        self._spots = _Spots(level)
+        self._next = 0
+
+    def step(self, budget_s, clock=time.perf_counter):
+        """Gather points until budget_s (s) is spent, at least `BUILD_POINTS`. The map once all are
+        gathered, else None."""
+        points, t0 = self.points, clock()
+        while self._next < len(points):
+            end = self._next + BUILD_POINTS
+            self._spots.add(points[self._next:end])
+            self._next = min(end, len(points))
+            if self._next < len(points) and clock() - t0 >= budget_s:
+                return None
+        level, cloud_at, probe_m, box, name = self.args
+        return CloudMap(None, level, cloud_at, probe_m, box, name, spots=self._spots)
 
 
 def _median(values):

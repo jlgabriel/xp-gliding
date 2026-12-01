@@ -41,6 +41,26 @@ def test_a_cell_holds_more_spots_the_more_cloud_it_has():
     assert [cm.LEVEL_SPOTS[k][0] for k in ("low", "medium", "high")] == [4, 3, 2]
 
 
+def test_a_map_made_a_part_at_a_time_is_the_one_made_at_once():
+    shares = {(i, j): (0.05 * ((i * 7 + j * 3) % 13)) for i in range(-20, 21) for j in range(-20, 21)}
+    points = lattice(shares)
+    points.append(cm.CloudPoint(math.nan, LON, 2750.0, 3250.0, 0.5))  # left out, as at once
+    points.append(cm.CloudPoint(LAT, LON, 2000.0, 3250.0, 0.6))  # a cell seen again: its first point
+    whole = cm.CloudMap(points, MEDIUM, probe_m=2600.0, box=(LAT, LON, 1.0, 1.0))
+    build = cm.MapBuild(points, MEDIUM, probe_m=2600.0, box=(LAT, LON, 1.0, 1.0))
+    steps, found = 0, None
+    while found is None:
+        found = build.step(0.0)  # no time to spend: `BUILD_POINTS` a step
+        steps += 1
+    assert steps == math.ceil(len(points) / cm.BUILD_POINTS) > 2
+    assert [(h.key, h.lat, h.lon, h.alt_m, h.p) for h in found.hotspots] ==         [(h.key, h.lat, h.lon, h.alt_m, h.p) for h in whole.hotspots]
+    assert found.shares == whole.shares and found.cells == whole.cells and found.points == whole.points
+    assert found.base_m == whole.base_m and found.duty_of == whole.duty_of
+    assert found._index == whole._index and found.box == whole.box and found.probe_m == 2600.0
+    assert sorted(found.near(LAT, LON, 5000.0)) == sorted(whole.near(LAT, LON, 5000.0))
+    assert found.alive_per_km2() == whole.alive_per_km2()
+
+
 def test_only_cloudy_cells_hold_spots_and_keep_their_share():
     m = cm.CloudMap(lattice({(0, 0): 0.0, (0, 1): 0.01, (1, 0): 0.2, (1, 1): 0.6}), MEDIUM)
     assert m.cells == 2

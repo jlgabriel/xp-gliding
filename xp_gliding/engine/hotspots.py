@@ -114,14 +114,17 @@ class HotspotSet:
 
     margin_m = 2.0 * RADIUS_M  # its thermals start this near it, at most, with room to spare
 
-    def __init__(self, hotspots, skipped=0, name=""):
+    def __init__(self, hotspots, skipped=0, name="", index=None):
+        """index: the place index of these hotspots already made (`cloudmap.MapBuild`); None: made here."""
         self.hotspots = list(hotspots)
         self.skipped = int(skipped)
         self.name = name
-        self._index = {}
         self._cycles = {}  # see `cycle_of`
-        for k, h in enumerate(self.hotspots):
-            self._index.setdefault(self._cell(h.lat, h.lon), []).append(k)
+        if index is None:
+            index = {}
+            for k, h in enumerate(self.hotspots):
+                index.setdefault(self._cell(h.lat, h.lon), []).append(k)
+        self._index = index
 
     def __len__(self):
         return len(self.hotspots)

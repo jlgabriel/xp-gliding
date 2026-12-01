@@ -163,6 +163,15 @@ def run(inj_, s):
     return inj_.step(s, Injection())
 
 
+def settled(inj_, s):
+    """A slow update, and the new sky it began loaded and in use, as the plugin's frames do it."""
+    inj_.slow_update(s)
+    if inj_.pending is not None:
+        while not inj_.build(math.inf):
+            pass
+        inj_.slow_update(s)
+
+
 def test_the_sky_is_carried_by_the_wind_at_the_clouds_only_when_asked():
     def flown(**settings):
         inj_ = injector(**settings)
@@ -287,7 +296,7 @@ def test_the_sky_comes_from_the_settings_by_name():
     assert wide.field.config.sky is sky_named("wide_carriers")
     # Changing it in flight rebuilds the field, as the seed does.
     wide.settings.sky = "default"
-    wide.slow_update(state())
+    settled(wide, state())
     assert wide.field.config.sky is sky_named("default")
     assert wide.sky_index == SKY_NAMES.index("default")
     assert injector(sky="medium_carriers").sky_index == SKY_NAMES.index("medium_carriers")
@@ -296,7 +305,7 @@ def test_the_sky_comes_from_the_settings_by_name():
     other = injector(sky="nope")
     assert other.settings.sky == "wide_carriers"
     other.settings.sky = "nope"
-    other.slow_update(state())
+    settled(other, state())
     assert other.field.config.sky is sky_named("default")
 
 
@@ -658,9 +667,55 @@ def test_the_field_is_made_for_the_zi_in_use_and_made_again_when_it_changes():
     inj_.slow_update(state())
     assert inj_.field.config.zi_m == st.zi_m == 2000.0
     inj_.weather.take(3000.0, 0.0)
-    inj_.slow_update(state())
+    settled(inj_, state())
     assert inj_.field.config.zi_m == pytest.approx(inj_.zi_m) == pytest.approx(4000.0)
     assert inj_.field.config.density_per_km2 == pytest.approx(4.5 / 4.0, rel=0.03)
+
+
+def test_a_new_zi_loads_over_several_frames_while_the_old_sky_flies_on():
+    st = config.Settings({"weather_base_enabled": True, "seed": 3})
+    inj_ = Injector(st, aircraft.DEFAULT_GEOMETRY)
+    s = find_thermal_state(inj_, state())
+    s.msl_m = s.agl_m  # over the sea
+    inj_.heights = heights_over(Ground(0.0), level=None)
+    old = inj_.field
+    lift = run(inj_, s).w_centre
+    assert lift > 1.0
+    inj_.weather.take(3000.0, 0.0)  # a new zi: another sky, at the same place and time
+    inj_.slow_update(s)
+    assert inj_.field is old and inj_.building and inj_.pending.config.zi_m == pytest.approx(4000.0)
+    frames = 0
+    while not inj_.build(0.0):  # a tile or slot a frame
+        frames += 1
+        assert inj_.field is old
+        assert inj_.step(s, Injection()).w_centre == pytest.approx(lift, rel=0.2)  # the same thermal
+    assert frames > 10 and inj_.field is old and not inj_.building
+    new = inj_.pending
+    inj_.slow_update(s)  # the next slow update puts it in use, its floors set
+    assert inj_.field is new and inj_.pending is None and inj_.builds == 1
+    assert inj_.frame is new.frame
+    assert inj_.heights.level_m == pytest.approx(3000.0)
+    assert all(t.floor_m is not None for t in new.thermals())
+
+
+def test_a_sky_that_changes_back_while_it_loads_is_forgotten_and_a_jump_loads_at_once():
+    st = config.Settings({"weather_base_enabled": True})
+    inj_ = Injector(st, aircraft.DEFAULT_GEOMETRY)
+    s = state()
+    inj_.slow_update(s)
+    old = inj_.field
+    st.zi_m = 2500.0
+    inj_.slow_update(s)
+    assert inj_.building
+    st.zi_m = 2000.0  # back to the sky in use
+    inj_.slow_update(s)
+    assert inj_.pending is None and inj_.field is old
+    st.zi_m = 2500.0
+    inj_.slow_update(s)
+    assert inj_.building
+    inj_.slow_update(state(lat=KHOB[0] + 0.2))  # 22 km away: a jump, its sky at once
+    assert inj_.pending is None and inj_.field is not old and inj_.field.config.zi_m == 2500.0
+    assert inj_.builds == 2
 
 
 def test_the_second_weather_reading_is_over_the_first_ones_ground():
@@ -695,7 +750,7 @@ def test_a_second_weather_reading_over_higher_ground_does_not_lift_the_sky_by_it
     assert inj_.weather.read(600.0, heights, temps, [12.0, 9.0, 6.0, 3.0], WEATHER_REREAD_S)
     second = inj_.weather.base_m
     assert second < first - 100.0
-    inj_.slow_update(s)
+    settled(inj_, s)
     assert inj_.heights.level_m == pytest.approx(second)  # 0 m MSL + the new base
 
 

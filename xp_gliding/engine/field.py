@@ -82,6 +82,7 @@ predicate, which never shifts the random stream; nor does the sun.
 """
 
 import math
+import time
 
 from . import sun, updraft
 from .areas import MEAN_FLUX as AREAS_MEAN_FLUX, Areas
@@ -505,6 +506,7 @@ class ThermalField:
         self.ground_at = ground_at
         self._tiles = {}  # (i, j, slot), or (HOTSPOT_KEY, hotspot, slot) -> list of Thermal
         self._grid = {}  # (cx, cy) -> list of Thermal
+        self._todo = []  # keys `queue_build` left for `build_some`
         # Effective full-size updrafts per m2 for the environment sink (Eq. 21):
         # life-cycle average of strength * radius^2 times the mean flux of a thermal.
         # With areas, more thermals are stronger too, so the mean flux is higher (`areas.MEAN_FLUX`).
@@ -593,13 +595,44 @@ class ThermalField:
             changed = True
         for key in wanted:
             if key not in self._tiles:
-                thermals = self._generate(key)
-                for th in thermals:
-                    th.e, th.n = self.frame.to_enu(th.lat, th.lon)
-                    self._grid_add(th)
-                self._tiles[key] = thermals
+                self._load(key)
                 changed = True
+        self._todo.clear()  # all loaded
         return changed
+
+    def _load(self, key):
+        thermals = self._generate(key)
+        for th in thermals:
+            th.e, th.n = self.frame.to_enu(th.lat, th.lon)
+            self._grid_add(th)
+        self._tiles[key] = thermals
+
+    # A whole field at once costs tens of milliseconds (about 300 tiles and slots), a hitch if it
+    # is one frame. A field that is to take the place of one in use can be loaded over several
+    # frames instead: `queue_build` once, then `build_some` each frame until it says it is done.
+    # Which thermals a tile holds does not depend on when it loads, so the field is the one
+    # `update` would give at that place and time; `update` afterwards catches up with the glider.
+
+    def queue_build(self, t, lat, lon):
+        """Make ready to load, over several calls of `build_some`, what `update(t, lat, lon)` would."""
+        self._todo = [key for key in self.wanted_keys(t, lat, lon) if key not in self._tiles]
+
+    @property
+    def building(self):
+        """Are tiles queued by `queue_build` still to load?"""
+        return bool(self._todo)
+
+    def build_some(self, budget_s, clock=time.perf_counter):
+        """Load queued tiles until budget_s (s) is spent, at least one. True when none is left."""
+        todo = self._todo
+        t0 = clock()
+        while todo:
+            key = todo.pop()
+            if key not in self._tiles:
+                self._load(key)
+            if clock() - t0 >= budget_s:
+                break
+        return not todo
 
     def set_frame(self, frame):
         """Move the local origin; recompute every loaded thermal's position."""

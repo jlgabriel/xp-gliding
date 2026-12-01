@@ -131,10 +131,12 @@ def main():
         print(f"plugin frame (smoothed) while waiting: max {max(frame_us):.0f} us, "
               f"median {sorted(frame_us)[len(frame_us) // 2]:.0f} us", flush=True)
         costs = {name: api.get(G + name) for name in ("xpsky/map_us", "xpsky/probe_calls",
-                                                       "xpsky/probe_calls_loading", "slow_us_max")}
+                                                       "xpsky/probe_calls_loading", "slow_us_max",
+                                                       "field_builds", "floors_us_max")}
         print(f"last map made in {costs['xpsky/map_us'] / 1000:.1f} ms; X-Plane's cloud asked "
               f"{costs['xpsky/probe_calls']:.0f} times ahead, {costs['xpsky/probe_calls_loading']:.0f} while "
-              f"loading; slowest slow update {costs['slow_us_max'] / 1000:.1f} ms", flush=True)
+              f"loading; slowest slow update {costs['slow_us_max'] / 1000:.1f} ms; {costs['field_builds']:.0f} skies "
+              f"loaded over several frames; slowest floors {costs['floors_us_max'] / 1000:.1f} ms", flush=True)
         api.command(G + "debug/write_thermals")
         time.sleep(2.0)
         with open(os.path.join(OUTPUT, "thermals.json"), encoding="utf-8") as f:

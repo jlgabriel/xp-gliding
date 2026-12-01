@@ -90,7 +90,7 @@ from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
 from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather
-from ..engine.cloudmap import LEVEL_SPOTS, CloudMap
+from ..engine.cloudmap import LEVEL_SPOTS, MapBuild
 from ..engine.field import SPOT_KEY, hotspot_keys
 from ..engine.geo import wrap_lon_deg
 from .radar import CloudRadar
@@ -113,6 +113,11 @@ CLOUD_MAP_REFRESH_M = 50000.0  # a new sweep when the aircraft is this far from 
 CLOUD_MAP_COVER_MIN = 0.8  # a map holds at least this share of its box's points, clear ones too
 SWEEP_RETRY_S = 60.0  # after a failed sweep, the next this much later, doubled each time
 SWEEP_RETRY_MAX_S = 600.0
+# A new sky at the same place and time loads this long a frame (s), outside the slow update, while
+# the sky in use flies on: about 300 tiles and slots at about 0.25 ms each, some 25 frames.
+BUILD_BUDGET_S = 0.003
+# And a sweep's cloud map, about 12 000 points at 1-2 us each, a few frames.
+MAP_BUILD_BUDGET_S = 0.003
 PROBES_PER_FRAME = 12  # X-Plane's cloud asked at most this often a frame ahead (about 1.2 ms)
 PROBE_AHEAD_M = 5000.0  # ahead: the thermals this far beyond the field's range, half a slot early
 PROBE_KEEP_M = 100.0  # a map asked within this of the last one's height can keep its spots
@@ -282,6 +287,7 @@ DATAREFS = (
     ("nearest/depth", "injector", "nearest.depth", "f", 0),  # its zi over the afternoon's; 0: none
     ("floors_us", "injector", "floors_us", "f", 0),
     ("floors_us_max", "injector", "floors_us_max", "f", 0),
+    ("field_builds", "injector", "builds", "i", 0),  # new skies loaded over several frames
     ("thermals_alive", "injector", "nearest.alive", "i", 0),
     ("native_saved_ms", "guard", "saved", "f", 0),
     # X-Plane's sky (engine/xpsky.py): the last reading of the pilot's weather.
@@ -293,7 +299,7 @@ DATAREFS = (
     ("xpsky/cloud_spots", "xpsky", "spots", "i", 0),  # X-Plane's cloud map: cells with cloud in use
     ("xpsky/map_points", "xpsky", "map_points", "i", 0),  # points of its last sweep
     ("xpsky/map_sweeps", "xpsky", "map_sweeps", "i", 0),  # sweeps that gave a map
-    ("xpsky/map_us", "xpsky", "map_us", "f", 0),  # how long the last map took to make, one frame
+    ("xpsky/map_us", "xpsky", "map_us", "f", 0),  # the longest a frame spent making the last map
     ("xpsky/probe_calls", "xpsky", "probe_calls", "i", 0),  # X-Plane's cloud asked ahead, a few a frame
     ("xpsky/probe_calls_loading", "xpsky", "probe_calls_loading", "i", 0),  # and while thermals loaded
     ("view/from_above_on", "sky_view", "on", "i", 0),  # 1 while the view from above holds the camera
@@ -348,7 +354,7 @@ class SkyReading:
         self.spots = 0  # X-Plane's cloud map: its cloud spots (cells with cloud) in use
         self.map_points = 0  # and the points of its last sweep
         self.map_sweeps = 0  # sweeps that ended with a map
-        self.map_us = 0.0  # how long the last map took to make from its sweep, in one frame
+        self.map_us = 0.0  # the longest a frame spent making the last map from its sweep
         self.probe_calls = 0  # X-Plane's cloud asked at a point, in all (`CloudMap.resolve`)
         self.probe_calls_loading = 0  # of them while thermals loaded, not asked ahead
 
@@ -365,7 +371,7 @@ def same_spots(old, new):
     if (old.box is None) != (new.box is None) or (
             old.box is not None and box_distance_m(old.box, new.box) > SAME_BOX_M):
         return False  # the old one's box would stay, away from the aircraft
-    a, b = {h.key: h.p for h in old.hotspots}, {h.key: h.p for h in new.hotspots}
+    a, b = old.duty_of, new.duty_of
     if not a and not b:
         return True  # no cloud, again
     if not a or not b or set(a.values()) != set(b.values()):
@@ -472,6 +478,8 @@ class PythonInterface:
         self.xpsky = SkyReading()
         self.radar = CloudRadar(port=self.settings.xplane_udp_port, log=lambda text: print(f"{TAG} {text}"))
         self.pending_map = None  # a cloud map waiting for its thermals' places before it is used
+        self.map_build = None  # a sweep's map being made, a part a frame (`cloudmap.MapBuild`)
+        self.map_note = ""  # what its sweep gave, for the log
         self.sweep_box = None  # the box the sweep under way keeps (`map_box`)
         self.next_sweep_s = None  # when a sweep is wanted again (a failed or interrupted one); None: not
         self.sweep_failures = 0  # in a row, for the wait before the next
@@ -1345,8 +1353,9 @@ class PythonInterface:
     # in a box 200 km wide around the aircraft as they come. A sweep that does not cover most of its
     # box gives no map: the one in use stays, and another is asked for later, waiting longer each time.
     # Another is asked for as the aircraft nears its map's edge, and after one stopped because the
-    # plugin was off. A new map first has its first thermals' places asked of X-Plane, a few a
-    # frame, while the sky in use flies on; then its sky is made in the next slow update. The map
+    # plugin was off. A new map is made from its sweep a part a frame, then has its first thermals'
+    # places asked of X-Plane, a few a frame, while the sky in use flies on; then its sky is loaded
+    # a little a frame too (`Injector.build`) and put in use whole. The map
     # in use has the places of the thermals it will load soon asked the same way. A new flight, or
     # a jump, forgets it; the plugin's own move near a cloud keeps it.
 
@@ -1375,6 +1384,7 @@ class PythonInterface:
         self.stop_radar()
         self.injector.spots = None
         self.pending_map = None
+        self.map_build = None
         self.next_sweep_s = None
         self.sweep_failures = 0
         self.ahead_keys = set()
@@ -1405,8 +1415,7 @@ class PythonInterface:
 
     def take_cloud_map(self, now):
         """A RADR sweep has ended: its cloud spots for X-Plane's sky, if it is still that sky and
-        the sweep covers its box. A new map waits for its thermals' places (`resolve_cloud_map`)."""
-        t0 = time.perf_counter()
+        the sweep covers its box. Its map is made over the next frames (`build_cloud_map`)."""
         radar, injector, r = self.radar, self.injector, self.xpsky
         plan = injector.plan
         if plan is None or plan.base_msl_m is None:
@@ -1422,15 +1431,35 @@ class PythonInterface:
         self.sweep_failures = 0
         probe_m = plan.base_msl_m + CLOUD_PROBE_ABOVE_BASE_M
         io = self.io
-        found = CloudMap(radar.result, LEVEL_SPOTS.get(plan.level, LEVEL_SPOTS["medium"]),
-                         cloud_at=lambda lat, lon: io.cloud_at(lat, lon, probe_m), probe_m=probe_m, box=box)
+        self.map_build = MapBuild(radar.result, LEVEL_SPOTS.get(plan.level, LEVEL_SPOTS["medium"]),
+                                  cloud_at=lambda lat, lon: io.cloud_at(lat, lon, probe_m), probe_m=probe_m,
+                                  box=box)
+        self.map_note = f"{radar.why}, {cover:.0%} of its box"
         r.map_sweeps += 1
         r.map_points = len(radar.result)
+        r.map_us = 0.0
+
+    def build_cloud_map(self):
+        """Every frame while a sweep's map is being made, a part of it; once made, kept as the map
+        waiting for its thermals' places (`resolve_cloud_map`), unless it holds the same clouds as
+        the one in use. A new flight or another kind of flight drops it (`forget_cloud_map`)."""
+        t0 = time.perf_counter()
+        r = self.xpsky
+        found = self.map_build.step(MAP_BUILD_BUDGET_S)
+        if found is not None:
+            self.map_build = None
+            self.use_built_map(found)
+        r.map_us = max(r.map_us, (time.perf_counter() - t0) * 1e6)
+
+    def use_built_map(self, found):
+        """A map just made: waiting for its thermals' places, or dropped as the same clouds."""
+        injector, plan = self.injector, self.injector.plan
+        if plan is None:
+            return
         old = self.pending_map or injector.spots
         if old is not None and same_spots(old, found):
             # The same clouds: the sky stays, with no new load.
-            r.map_us = (time.perf_counter() - t0) * 1e6
-            print(f"{TAG} X-Plane's cloud map: {radar.why}; the same clouds as before "
+            print(f"{TAG} X-Plane's cloud map: {self.map_note}; the same clouds as before "
                   f"({found.cells} cells against {old.cells}), the sky stays")
             return
         found.adopt(injector.spots)
@@ -1442,9 +1471,8 @@ class PythonInterface:
             lat, lon = injector.drift.to_air(st.lat, st.lon)
             found.queue(c, hotspot_keys(found, c, c.range_m, st.sky_t_s, lat, lon, injector.drift.to_ground_at,
                                         SPOT_KEY), st.lat, st.lon)
-        r.map_us = (time.perf_counter() - t0) * 1e6
-        print(f"{TAG} X-Plane's cloud map: {radar.why}, {cover:.0%} of its box; {found.cells} cells with cloud "
-              f"hold {len(found)} cloud spots (level {plan.level}), probed {probe_m:.0f} m MSL; "
+        print(f"{TAG} X-Plane's cloud map: {self.map_note}; {found.cells} cells with cloud "
+              f"hold {len(found)} cloud spots (level {plan.level}), probed {found.probe_m:.0f} m MSL; "
               f"{found.queued} thermals' places to ask first")
 
     def resolve_cloud_map(self):
@@ -1578,6 +1606,8 @@ class PythonInterface:
                 self.pause_sweep(now)  # off or not a glider: not sending, asked again when back
             elif self.radar.poll(now):
                 self.take_cloud_map(now)
+        elif active and self.map_build is not None:
+            self.build_cloud_map()
         if active and (self.pending_map is not None or self.injector.spots is not None):
             self.resolve_cloud_map()
         self.guard.want(active and st.thermals_enabled, now)
@@ -1636,6 +1666,9 @@ class PythonInterface:
             self.hud.set_top(self.clouds.status.nearest_base_m,
                              self.clouds.heights.level_at(self.injector.depth_share))
             self.refresh_menu()
+        elif self.injector.building:
+            if self.injector.build(BUILD_BUDGET_S):
+                self.next_slow = 0.0  # loaded: in use at the next frame
         elif clouds and now >= self.next_clouds and self.injector.field is not None:
             self.next_clouds = now + CLOUDS_PERIOD_S
             self.clouds.update(self.injector.field, self.injector.frame, s, s.msl_m, self.sky_zi_m, now,

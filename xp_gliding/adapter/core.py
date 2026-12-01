@@ -43,6 +43,11 @@ are where the weather would put them (`Injector.zi_m`). The field is made for th
 many thermals it holds (`engine.field.thermal_density_per_km2`), and made again when it changes. The weather is read when a sky begins and
 once more about 90 s later, for real weather that arrives late, then kept (`WeatherBase`).
 
+A new sky at the same place and time (a new zi, a new cloud map in X-Plane's sky, a setting) is
+loaded a little a frame while the field in use flies on, and put in use whole: loaded in one frame,
+a field is a hitch of 50 to 100 ms (`Injector.build`). A new flight or a jump loads it at once, as
+there is no sky to fly meanwhile.
+
 The daily cycle (`engine/daycycle.py`, unless `sun_enabled` is off): no thermal is born with the sun
 low, and the w* in use is the menu's times the share of the day's peak at this hour (`Injector.wstar_ms`)
 for the lift, the markers and the lean. X-Plane's cloud layers at the aircraft take a share of it,
@@ -348,6 +353,11 @@ class Injector:
         self.frame = None
         self.field = None
         self._field_key = None
+        # The next sky's field while it loads over several frames, the one in use flying on
+        # (`slow_update`, `build`); None when there is none.
+        self.pending = None
+        self._pending_key = None
+        self.builds = 0  # how many fields were loaded that way (published)
         self.drift = AirDrift()
         self.lean = Lean()
         self.lean_e_m = self.lean_n_m = 0.0  # the lean at the aircraft, last frame: published
@@ -449,6 +459,7 @@ class Injector:
         """Forget the loaded thermals (they are regenerated identically on demand)."""
         self.field = None
         self._field_key = None
+        self.pending = self._pending_key = None
 
     def accept_thermal(self, lat, lon, birth):
         """The field's filter. Called as tiles load, and only for thermals not thinned out."""
@@ -547,19 +558,20 @@ class Injector:
         key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
                areas, id(hotspots), id(spots))
         new_sky = self.jumped = self._jumped(s)
-        if self.field is None or key != self._field_key:
+        if key == self._field_key:
+            self.pending = self._pending_key = None  # the sky went back to the one in use
+        if self.field is None or (key != self._field_key and new_sky):
+            # A new flight, a jump, or the first sky: at once, there is none to fly meanwhile.
+            self.pending = self._pending_key = None
             new_sky = True
-            self.frame = LocalFrame(lat, lon)
-            sky = sky_named(self.sky_name)
-            if spots is not None:
-                sky = sky.without_carriers()  # the clouds are X-Plane's, and its spots carry them
-            config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
-                                 sky=sky, sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
-                                 depth_cycle=st.sun_enabled, areas=areas)
-            self.field = ThermalField(config, self.frame, self.accept_thermal if self.is_wet else None,
-                                      hotspots=hotspots, air_at=self.drift.to_air_at,
-                                      ground_at=self.drift.to_ground_at, spots=spots)
+            self.field = self._new_field(s, lat, lon, areas, hotspots, spots)
+            self.frame = self.field.frame
             self._field_key = key
+        elif key != self._field_key and self._built(s, lat, lon, key, areas, hotspots, spots):
+            new_sky = True
+            self.field, self.pending = self.pending, None
+            self.frame = self.field.frame
+            self._field_key, self._pending_key = key, None
         elif self.frame.distance_to_origin(lat, lon) > st.recentre_m:
             self.frame = LocalFrame(lat, lon)
             self.field.set_frame(self.frame)
@@ -600,6 +612,41 @@ class Injector:
         near.alive = len(self.field.alive(s.sky_t_s))
         near.loaded = self.field.loaded_count()
         self._tail_due = True
+
+    def _new_field(self, s, lat, lon, areas, hotspots, spots):
+        """A field for the sky of the moment, with its origin at (lat, lon), nothing loaded yet."""
+        st = self.settings
+        sky = sky_named(self.sky_name)
+        if spots is not None:
+            sky = sky.without_carriers()  # the clouds are X-Plane's, and its spots carry them
+        config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
+                             sky=sky, sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
+                             depth_cycle=st.sun_enabled, areas=areas)
+        return ThermalField(config, LocalFrame(lat, lon), self.accept_thermal if self.is_wet else None,
+                            hotspots=hotspots, air_at=self.drift.to_air_at,
+                            ground_at=self.drift.to_ground_at, spots=spots)
+
+    def _built(self, s, lat, lon, key, areas, hotspots, spots):
+        """Another sky at the same place and time (a new cloud map, a new zi, a setting): is its
+        field loaded? Until it is, the field in use flies on; `build` loads it a little a frame.
+        A sky that changes again while it loads starts over."""
+        if key != self._pending_key:
+            self.pending = self._new_field(s, lat, lon, areas, hotspots, spots)
+            self.pending.queue_build(s.sky_t_s, lat, lon)
+            self._pending_key = key
+            self.builds += 1
+            return False
+        return not self.pending.building
+
+    @property
+    def building(self):
+        """Is a field being loaded to take the place of the one in use?"""
+        return self.pending is not None and self.pending.building
+
+    def build(self, budget_s):
+        """Every frame while `building`, outside the slow update: load the next field's tiles for
+        about budget_s (s). True when it is done: the next slow update puts it in use."""
+        return self.pending is not None and self.pending.build_some(budget_s)
 
     def _set_floors(self, s, new_sky, changed):
         """Give each thermal its floor when it loads. A new sky has a new level, and every thermal
