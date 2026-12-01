@@ -1,9 +1,9 @@
 """Check X-Plane's sky, stage 4 in calm: are the thermals of the cloud spots under X-Plane's clouds?
 
 Usage (X-Plane running, xp-gliding and the weather lab `tools/wxlab/PI_xpg_wxlab.py` installed):
-    python tools/testpilot/check_xpsky_clouds.py [--level 2] [--out DIR]
+    python tools/testpilot/check_xpsky_clouds.py [--level 2] [--base 2500] [--top 3500] [--cover 0.4] [--out DIR]
 
-The ASK 21 started over Hobbs at 14:00 local under cumulus 0.4 at 2500-3500 m, calm, X-Plane's
+The ASK 21 started over Hobbs at 14:00 local under cumulus 0.4 at 2500-3500 m MSL (or as given), calm, X-Plane's
 sky at the level, held still with time running (as E2). It waits for the plugin's cloud map
 (`xp_gliding/xpsky/map_sweeps`), and the second one after the second reading of the weather,
 watching the plugin's frame time while RADR streams; then asks the plugin to write its thermals
@@ -89,12 +89,16 @@ def overlay(path, plane, thermals, out_path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--level", type=int, default=2)
+    p.add_argument("--base", type=float, default=BASE, help="cumulus base, m MSL")
+    p.add_argument("--top", type=float, default=TOP, help="cumulus top, m MSL")
+    p.add_argument("--cover", type=float, default=0.4, help="cumulus coverage, 0-1")
     p.add_argument("--out", default=os.path.join(OUTPUT, "check-xpsky-clouds"))
     args = p.parse_args()
+    base, top = args.base, args.top
     os.makedirs(args.out, exist_ok=True)
     api = XPlaneWebAPI(timeout=30.0)
     lat, lon, elev = KHOB
-    wx = weather(lat, lon, elev, clouds=(("cumulus", 0.4, BASE / FT, TOP / FT),))
+    wx = weather(lat, lon, elev, clouds=(("cumulus", args.cover, base / FT, top / FT),))
     result = {}
     fov_before = level_before = None
     try:
@@ -128,6 +132,8 @@ def main():
         print(f"second cloud map {t2} s later; spots {api.get(G + 'xpsky/cloud_spots')}; slowest plugin frame: "
               f"quiet 20 s {slowest['quiet 20 s'] / 1000:.1f} ms, around the second map "
               f"{slowest['second map'] / 1000:.1f} ms", flush=True)
+        print(f"plugin active {api.get(G + 'active'):.0f}; zi {api.get(G + 'day/zi_m'):.0f} m; "
+              f"thermals alive {api.get(G + 'thermals_alive'):.0f}", flush=True)
         print(f"plugin frame (smoothed) while waiting: max {max(frame_us):.0f} us, "
               f"median {sorted(frame_us)[len(frame_us) // 2]:.0f} us", flush=True)
         costs = {name: api.get(G + name) for name in ("xpsky/map_us", "xpsky/probe_calls",
@@ -144,20 +150,20 @@ def main():
         # The picture: the lab's camera straight down over the aircraft.
         fov_before = api.get(FOV)
         api.set(FOV, 110.0)
-        for name, v in (("cam_north_m", 0.0), ("cam_east_m", 0.0), ("cam_alt_m", TOP + ABOVE),
+        for name, v in (("cam_north_m", 0.0), ("cam_east_m", 0.0), ("cam_alt_m", top + ABOVE),
                         ("cam_pitch_deg", -90.0), ("cam_heading_deg", 0.0)):
             api.set("xpg_wxlab/" + name, v)
         api.set("xpg_wxlab/cam", 1)
         time.sleep(8.0)
         shot = screenshot(api)
         series = {"window": [api.get("sim/graphics/view/window_width"), api.get("sim/graphics/view/window_height")],
-                  "cam_alt_m": TOP + ABOVE, "fov": 110.0,
+                  "cam_alt_m": top + ABOVE, "fov": 110.0,
                   "cam_lat": api.get("xpg_wxlab/cam_lat"), "cam_lon": api.get("xpg_wxlab/cam_lon")}
         result = {"t_first_s": t1, "t_second_s": t2, "frame_us": frame_us, "slowest_us": slowest, "costs": costs,
                   "thermals": thermals, "shot": shot,
                   "series": series, "log": log_since(mark)}
         mask = e7analyze.cloud_mask(shot)
-        plane = e7analyze.Plane(series, mask, BASE)
+        plane = e7analyze.Plane(series, mask, base)
         for kind, flag in (("cloud spots", True), ("random field", False)):
             shares = [under_cloud(mask, plane, t["lat"], t["lon"]) for t in thermals["thermals"] if t["spot"] == flag]
             shares = [s for s in shares if s is not None]

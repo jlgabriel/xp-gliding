@@ -128,6 +128,12 @@ HOTSPOT_KEY = "hotspot"  # first part of a loaded hotspot's key, beside the tile
 SPOT_KEY = "cloudspot"  # and of a cloud spot's (`cloudmap.py`)
 HOTSPOT_MARGIN_M = 500.0  # a hotspot's thermals start within 250 m of it (`hotspots.RADIUS_M`)
 
+# The most of the ground the thermals are taken to cover in the sink between them (Eq. 21), which
+# grows as 1 / (1 - share) and has no answer at all of it. A random sky stays far below (0.01-0.15);
+# X-Plane's cloud spots under a closed layer on low reach about 0.5 (`cloudmap.spot_keep`). A file
+# of hotspots packed close under a high base could pass it: there the sink stays as at this share.
+MAX_SINK_FRAC = 0.5
+
 # Below a thermal's floor, in a valley deeper than the sky's level: lift as at this height (m),
 # so a thermal still comes from the ground under it, weakly, and nothing jumps at the floor.
 LOW_HEIGHT_M = 100.0
@@ -536,7 +542,7 @@ class ThermalField:
         if self.spots is not None:
             from .hotspots import carrier_mean_flux  # here: hotspots.py imports this module
             sky = config.sky
-            self._flux_density += (self.spots.alive_per_km2() * 1e-6 * MEAN_LIFE_FLUX
+            self._flux_density += (self.spots.alive_per_km2(config.zi_m) * 1e-6 * MEAN_LIFE_FLUX
                                    * carrier_mean_flux(config) * sky.carrier_gain * sky.carrier_stretch ** 2)
         self._max_stretch = config.sky.max_stretch
         # The share of a full day's thermals alive, which scales the sink between them. 1 with
@@ -684,7 +690,7 @@ class ThermalField:
     def environment_sink(self, z, wstar, zi):
         """The sink of a full day at z, which each thermal's profile is drawn against. The air
         between thermals sinks at this times `sink_share`, at the zi of the moment."""
-        return updraft.environment_sink(z, zi, wstar, self._flux_density)
+        return updraft.environment_sink(z, zi, wstar, self._flux_density, MAX_SINK_FRAC)
 
     def nearest(self, e, n, t, max_m):
         """Nearest thermal alive at t within max_m of (e, n): (thermal, distance) or (None, inf).
@@ -735,7 +741,7 @@ class ThermalField:
         """
         if zi <= 0.0 or z <= 0.0 or (z >= zi and ground_m is None):
             return 0.0
-        we = updraft.environment_sink(z, zi * self.depth_share, wstar, self._flux_density)
+        we = updraft.environment_sink(z, zi * self.depth_share, wstar, self._flux_density, MAX_SINK_FRAC)
         # With floors a thermal can be at any height of its own, so the widest of them all.
         reach_z = z if ground_m is None else 0.999 * zi
         reach = updraft.influence_radius(reach_z, zi, RGAIN_RANGE[1]) * self._max_stretch
@@ -773,7 +779,7 @@ class ThermalField:
                         continue  # above its own layer: nothing of it, nor of its sink
                     if zt != last_z or zit != last_zi:
                         last_z, last_zi = zt, zit
-                        last_we = updraft.environment_sink(zt, zit, wstar, self._flux_density)
+                        last_we = updraft.environment_sink(zt, zit, wstar, self._flux_density, MAX_SINK_FRAC)
                     w = updraft.updraft_velocity(r / th.stretch, zt, zit, wstar, th.wgain * th.gain,
                                                  th.rgain * rf, last_we, ring=ring,
                                                  ring_width=EDGE_RING_WIDTH)

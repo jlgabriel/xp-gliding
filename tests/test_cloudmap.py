@@ -420,3 +420,57 @@ def test_the_same_ground_is_searched_once_in_calm_air():
     calls.clear()
     f.hotspot_keys(hs, config(), 10000.0, NOON, LAT, LON, ground_at=lambda lat, lon, t: (lat, lon + t * 1e-6))
     assert len(calls) == 5
+
+
+def test_a_deeper_sky_keeps_fewer_of_the_spots_births():
+    """Wider thermals, fewer of them: as many of the ground under them as at SPOT_ZI_REF_M."""
+    assert cm.spot_keep(1300.0) == cm.spot_keep(cm.SPOT_ZI_REF_M) == 1.0
+    assert cm.spot_keep(4000.0) == pytest.approx(0.25)
+    assert cm.spot_keep(0.0) == 1.0 and cm.spot_keep(math.nan) == 1.0
+    shares = {(i, j): 0.5 for i in range(-5, 6) for j in range(-5, 6)}
+    m = cm.CloudMap(lattice(shares), MEDIUM)
+    shallow, deep = config(), f.FieldConfig(seed=7, day=DAY, zi_m=4000.0, sky=f.SKIES["medium_carriers"])
+    births = lambda c: {(i, chunk, k) for i in range(len(m.hotspots)) for s in range(20, 40)
+                        for chunk, k, _, _ in m._births(c, i, s)}
+    every, kept = births(shallow), births(deep)
+    assert kept < every  # some of the same, never others
+    assert len(kept) / len(every) == pytest.approx(0.25, abs=0.05)
+    assert m.alive_per_km2(4000.0) == pytest.approx(0.25 * m.alive_per_km2())
+    assert m.alive_per_km2(1500.0) == m.alive_per_km2()
+
+
+def test_a_closed_layer_under_a_high_base_on_low_has_a_sink_and_lift():
+    """Every cell cloud, four spots each, zi 4667 m (a 3500 m base): the spots' thermals would
+    have covered the ground 2.5 times over and the sink stopped the plugin (ValueError)."""
+    from xp_gliding.engine import updraft
+    zi = 3500.0 / 0.75
+    c = f.FieldConfig(seed=7, day=DAY, zi_m=zi, sky=f.SKIES["wide_carriers"].without_carriers())
+    m = cm.CloudMap(lattice({(i, j): 0.5 for i in range(-6, 7) for j in range(-6, 7)}), cm.LEVEL_SPOTS["low"])
+    field = f.ThermalField(c, LocalFrame(LAT, LON), spots=m)
+    worst = max(field._flux_density * math.pi * updraft.mean_outer_radius(z / zi, zi) ** 2
+                for z in range(50, int(zi), 50))
+    assert worst <= f.MAX_SINK_FRAC  # thinned to the reference's share, not only capped
+    field.update(NOON, LAT, LON)
+    wstar = 3.5
+    sinks = [field.environment_sink(z, wstar, zi) for z in range(100, int(zi), 100)]
+    assert all(math.isfinite(w) and w <= 0.0 for w in sinks)
+    spot_thermals = [t for key, ts in field._tiles.items() if key[0] == f.SPOT_KEY for t in ts
+                     if t.birth <= NOON < t.death]
+    assert spot_thermals
+    t = max(spot_thermals, key=lambda th: th.wgain)
+    assert field.lift_at(t.e, t.n, 1500.0, NOON, wstar, zi) > 0.5
+
+
+def test_hotspots_packed_under_a_high_base_have_a_sink_still():
+    """A file's hotspots are not thinned: the field caps the share they cover instead."""
+    from xp_gliding.engine import hotspots as h
+    spots = h.HotspotSet([h.Hotspot(LAT + 0.002 * i, LON + 0.002 * j, 1000.0, 0.95)
+                          for i in range(-15, 16) for j in range(-15, 16)], 0, "packed")
+    zi = 4667.0
+    c = f.FieldConfig(seed=7, day=DAY, zi_m=zi, sky=f.SKIES["wide_carriers"])
+    field = f.ThermalField(c, LocalFrame(LAT, LON), hotspots=spots)
+    sinks = [field.environment_sink(z, 3.0, zi) for z in range(100, int(zi), 100)]
+    assert all(math.isfinite(w) and w <= 0.0 for w in sinks)
+    field.update(NOON, LAT, LON)
+    assert math.isfinite(field.lift_at(0.0, 0.0, 1500.0, NOON, 3.0, zi))
+

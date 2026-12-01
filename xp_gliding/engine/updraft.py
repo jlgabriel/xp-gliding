@@ -104,18 +104,22 @@ def downdraft_ratio(zzi):
     return 2.5 * (zzi - 0.5) if 0.5 < zzi <= 0.9 else 0.0
 
 
-def environment_sink(z, zi, wstar, density_per_m2):
+def environment_sink(z, zi, wstar, density_per_m2, max_frac=None):
     """Eq. 21: uniform sink between thermals from conservation of mass (m/s, <= 0).
 
     `density_per_m2` is the number of (full-strength, mean-size) updrafts per
     square metre. Allen derives it from Eq. 20 at the current height; a field
     of persistent thermals passes its own density instead.
+    max_frac: the most of the area the updrafts are taken to cover, below 1; None: as Eq. 21
+    has it, and an error where they cover all of it (no air is left to sink).
     """
     if zi <= 0.0 or z <= 0.0 or z >= zi:
         return 0.0
     zzi = z / zi
     rbar = mean_outer_radius(zzi, zi)
     frac = density_per_m2 * math.pi * rbar * rbar
+    if max_frac is not None and frac > max_frac:
+        frac = max_frac
     if frac >= 1.0:
         raise ValueError("updrafts cover the whole area; density too high")
     we = -frac * mean_updraft(zzi, wstar) * (1.0 - downdraft_ratio(zzi)) / (1.0 - frac)

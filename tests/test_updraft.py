@@ -78,6 +78,16 @@ def test_outside_layer_is_zero():
     assert u.environment_sink(ZI + 1.0, ZI, WSTAR, 1e-6) == 0.0
 
 
+def test_the_sink_between_updrafts_can_be_capped_where_they_would_cover_everything():
+    rbar = u.mean_outer_radius(Z / ZI, ZI)
+    dense = 2.0 / (math.pi * rbar * rbar)  # twice the whole area
+    with pytest.raises(ValueError):
+        u.environment_sink(Z, ZI, WSTAR, dense)
+    at_half = 0.5 / (math.pi * rbar * rbar)
+    assert u.environment_sink(Z, ZI, WSTAR, dense, max_frac=0.5) == u.environment_sink(Z, ZI, WSTAR, at_half)
+    assert u.environment_sink(Z, ZI, WSTAR, at_half * 0.5, max_frac=0.5) == u.environment_sink(Z, ZI, WSTAR, at_half * 0.5)
+
+
 def test_blended_shapes_are_continuous_in_height():
     # Climbing through a shape-table boundary must not make lift jump. On the
     # mean day r2 crosses the first boundary (r1/r2 = 0.195) at z ~ 62 m, where

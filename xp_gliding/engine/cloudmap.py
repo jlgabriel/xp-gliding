@@ -23,9 +23,11 @@ The numbers: the random field at medium has about 0.5 thermals per km2 that woul
 spot per cell all cloud left about a twentieth of those (7 thermals against 340 blue ones in a
 45 x 26 km picture, the first check); the levels' counts put about 1 to 3 at once in a cell all
 cloud (0.3 to 0.9 a km2 of cloud), dense enough that a cloud works, not so dense that its thermals
-melt into one. The sink between thermals counts them over the map's own area, its points' cells
-(`area_km2`); a thermal not born for want of cloud (below) still counts there, so where many are
-not the sink is a little more than theirs.
+melt into one. That is in a sky 2000 m deep; in a deeper one each thermal is wider, and fewer of the
+spots' births happen, as many fewer as keeps the ground under them the same (`spot_keep`). The sink
+between thermals counts them over the map's own area, its points' cells (`area_km2`); a thermal not
+born for want of cloud (below) still counts there, so where many are not the sink is a little more
+than theirs.
 
 A spot's thermal is born in its cell, where X-Plane has cloud: `TRIES` points drawn in the cell,
 and with `cloud_at(lat, lon)` (X-Plane's cloud at a point, from the adapter: `precip_rate_alt`, which
@@ -69,8 +71,23 @@ MARGIN_M = 1400.0  # a spot's thermals are born within its cell: half its diagon
 RESOLVED_MAX = 200000  # births whose place is kept, at most (a long flight keeps some thousands)
 
 # Per level: spots in a cell all cloud, and the share of the time each works (first guesses: "lift
-# under most clouds on low and about half on high", the spec's criterion).
+# under most clouds on low and about half on high", the spec's criterion), in a sky of this depth
+# (the levels' w* are set there too, `xpsky.ZI_REF_M`).
 LEVEL_SPOTS = {"low": (4, 0.8), "medium": (3, 0.7), "high": (2, 0.5)}
+SPOT_ZI_REF_M = 2000.0
+KEEP_STREAM = 2  # part of the key of the stream that leaves a birth out in a deeper sky (`spot_keep`)
+
+
+def spot_keep(zi_m):
+    """The share of the spots' births that happen in a sky zi_m deep: all up to `SPOT_ZI_REF_M`,
+    then (SPOT_ZI_REF_M / zi_m)^2. A thermal's radius grows with zi (Allen's Eq. 12), so in a deeper
+    sky the same births would cover (zi / SPOT_ZI_REF_M)^2 as much of the ground: at a 3500 m base on
+    low they covered more than all of it, and the sink between them has no answer there (Eq. 21).
+    Fewer and wider keeps what a cloud has of lift and the sink between them as at the reference,
+    as the random field's density follows zi (`field.thermal_density_per_km2`)."""
+    if not zi_m > SPOT_ZI_REF_M:
+        return 1.0
+    return (SPOT_ZI_REF_M / zi_m) ** 2
 
 
 def spots_in(share, full_count):
@@ -154,6 +171,12 @@ class CloudMap(HotspotSet):
     def keys(self):
         return self.duty_of.keys()
 
+    def alive_per_km2(self, zi_m=None):
+        """The spots' thermals alive on average per km2 over the map's area, in a sky zi_m deep
+        (`spot_keep`); None: every birth."""
+        alive = super().alive_per_km2()
+        return alive if zi_m is None else alive * spot_keep(zi_m)
+
     # --- cycles and births ---------------------------------------------------------
 
     def _cycle_rng(self, config, h, chunk):
@@ -161,14 +184,24 @@ class CloudMap(HotspotSet):
                                    *h.key, chunk))
 
     def _births(self, config, index, slot):
-        """(chunk, n, birth, life) of spot `index`'s thermals born in time slot `slot`."""
+        """(chunk, n, birth, life) of spot `index`'s thermals born in time slot `slot`, those the
+        sky's depth keeps (`spot_keep`)."""
         h = self.hotspots[index]
         t0 = slot * config.slot_s
         t1 = t0 + config.slot_s
+        keep = spot_keep(config.zi_m)
         return [(chunk, k, birth, life)
                 for chunk in range(chunk_of(h.lon, t0), chunk_of(h.lon, t1) + 1)
                 for k, birth, life in self.cycle_of(config, index, chunk)
-                if t0 <= birth < t1]
+                if t0 <= birth < t1 and (keep >= 1.0 or self._kept(config, h, chunk, k, keep))]
+
+    @staticmethod
+    def _kept(config, h, chunk, k, keep):
+        """Is this birth one of the share `keep` that happens? A stream of its own, drawn once: a
+        deeper sky keeps some of what a shallower one keeps, never others."""
+        rng = SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, SPOT_STREAM, KEEP_STREAM,
+                                  *h.key, chunk, k))
+        return rng.uniform() < keep
 
     def _sunlit(self, config, h, birth):
         """The sun read at the spot's cell: the same answer before and after asking X-Plane."""
