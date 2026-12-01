@@ -13,10 +13,12 @@ which keeps any other plugin's force written earlier in the same frame.
 
 import math
 import os
+import traceback
 
 import xp
 
 from ..engine.field import sky_time
+from .hud import clockwise, panel_graphics_available
 from .tow import LineReading
 
 STATE = (
@@ -159,6 +161,13 @@ class XPlaneIO:
             xp.getDatavf(ref, values, 0, AIR_LAYERS)
         return layers
 
+    @staticmethod
+    def cloud_at(lat, lon, alt_m):
+        """X-Plane's cloud at a point: `precip_rate_alt` of its weather there, above 0.02 inside a
+        drawn cloud (E7). About 100 µs a call: only when a thermal under a cloud loads."""
+        info = xp.getWeatherAtLocation(lat, lon, alt_m)
+        return -1.0 if info is None else float(info.precip_rate_alt)
+
     def sky_layers(self):
         """X-Plane's cloud layers at the aircraft and its rain: (types 0-3, coverages 0-1, rain
         0-1), for less lift under them (`engine/shade.py`). Once a slow update."""
@@ -223,14 +232,20 @@ class SkyView:
     the 3D cockpit when the pilot turns the view off.
 
     Per frame while held: three reads, `worldToLocal`, and two reads for replay and VR.
+
+    The glider is under the camera, so it is always at the middle of the screen, its nose up:
+    a mark is drawn there while the view is held (`GliderMark`; Juan Luis, 2026-11-30, flying
+    under X-Plane's sky: "un marcador del avion en esta vista"). The mark goes when the view is
+    given back, or within a second (`sync_mark`) when the pilot chose another view.
     """
 
     ABOVE_TOPS_M = 20000.0
     REFRESH_S = 10.0
 
-    def __init__(self, io, clock):
+    def __init__(self, io, clock, log=print):
         self.io = io
         self.clock = clock
+        self.mark = GliderMark(log)
         self._lat = xp.findDataRef("sim/flightmodel/position/latitude")
         self._lon = xp.findDataRef("sim/flightmodel/position/longitude")
         self._psi = xp.findDataRef("sim/flightmodel/position/psi")
@@ -261,6 +276,7 @@ class SkyView:
         if self._outside is not None:
             xp.commandOnce(self._outside)
         xp.controlCamera(xp.ControlCameraUntilViewChanges, self._camera, None)
+        self.mark.show()
         return None
 
     def refresh(self):
@@ -268,11 +284,18 @@ class SkyView:
         self._next = 0.0
 
     def hide(self, back_to_cockpit=False):
+        self.mark.hide()
         if self.on:
             self.alt_m = None
             xp.dontControlCamera()
             if back_to_cockpit and self._cockpit is not None:
                 xp.commandOnce(self._cockpit)
+
+    def sync_mark(self):
+        """Once a second: the camera callback cannot touch a window, so a view the pilot left by
+        choosing another one loses its mark here."""
+        if not self.on:
+            self.mark.hide()
 
     def _height(self):
         _, covers, _, tops = self.io.cloud_layers()
@@ -292,6 +315,112 @@ class SkyView:
         position[0], position[1], position[2] = x, y, z
         position[3], position[4], position[5], position[6] = -90.0, xp.getDataf(self._psi), 0.0, 1.0
         return 1
+
+
+MARK_SIZE = 72  # the mark's window, square, in screen pixels
+MARK_FILL = (1.0, 1.0, 1.0, 1.0)
+MARK_EDGE = (0.0, 0.0, 0.0, 0.75)  # dark rim, so the mark reads over white cloud and pale ground
+
+
+def _box(x0, y0, x1, y1, grow=0.0):
+    return [(x0 - grow, y0 - grow), (x1 + grow, y0 - grow), (x1 + grow, y1 + grow), (x0 - grow, y1 + grow)]
+
+
+def glider_shapes(grow=0.0):
+    """A glider seen from above, nose up, centred in the mark's window: wing, fuselage, tail and a
+    pointed nose, each a convex polygon in the window's pixels. `grow` widens every edge (the rim)."""
+    c = MARK_SIZE / 2.0
+    shapes = [
+        _box(-31.0, 2.0, 31.0, 8.0, grow),  # wing
+        _box(-2.5, -24.0, 2.5, 15.0, grow),  # fuselage
+        _box(-10.0, -24.0, 10.0, -19.0, grow),  # tail
+        [(-2.5 - grow, 15.0 - grow * 0.5), (2.5 + grow, 15.0 - grow * 0.5), (0.0, 22.0 + grow * 1.5)],  # nose
+    ]
+    return [[(c + x, c + y) for x, y in shape] for shape in shapes]
+
+
+class GliderMark:
+    """The glider's mark at the middle of the screen, for the view from above (`SkyView`).
+
+    A window of its own in the flight overlay layer, made when the view is taken and destroyed
+    when it is given back, drawn like the HUD: Panel Graphics where X-Plane 12.4.4 and XPPython3
+    4.8.0 have it, else OpenGL. A failure only loses the mark, said once in the log."""
+
+    def __init__(self, log=print):
+        self.log = log
+        self.window = None
+        self.panel = False
+        self.failed = False
+        self._colors = None
+        self._GL = None
+
+    @property
+    def shown(self):
+        return self.window is not None
+
+    def show(self):
+        if self.window is not None or self.failed:
+            return
+        try:
+            left, top, right, bottom = xp.getScreenBoundsGlobal()
+            x = int((left + right - MARK_SIZE) / 2)
+            y = int((top + bottom - MARK_SIZE) / 2)
+            extra = {}
+            self.panel = panel_graphics_available()
+            if self.panel:
+                self._colors = (xp.makeColor(*MARK_EDGE), xp.makeColor(*MARK_FILL))
+                extra = {"contentType": xp.WindowContentTypePanelGraphics}
+            else:
+                from OpenGL import GL  # only in the simulator: tests have no OpenGL
+
+                self._GL = GL
+            self.window = xp.createWindowEx(x, y + MARK_SIZE, x + MARK_SIZE, y, 1, self.on_draw,
+                                            decoration=xp.WindowDecorationNone,
+                                            layer=xp.WindowLayerFlightOverlay, **extra)
+        except Exception:
+            self._fail("making it")
+
+    def hide(self):
+        if self.window is not None:
+            window, self.window = self.window, None
+            try:
+                xp.destroyWindow(window)
+            except Exception:
+                self._fail("removing it")
+
+    def _fail(self, where):
+        self.failed = True
+        self.log(f"view from above: the glider's mark stopped, error {where}:\n" + traceback.format_exc())
+
+    def on_draw(self, windowID, refCon):
+        if self.failed:
+            return
+        try:
+            left, _, _, bottom = xp.getWindowGeometry(windowID)
+            if self.panel:
+                edge, fill = self._colors
+                xp.transformPush()
+                try:
+                    xp.transformTranslate(left, bottom)
+                    for color, grow in ((edge, 2.0), (fill, 0.0)):
+                        for shape in glider_shapes(grow):
+                            xp.polygon(color, clockwise(shape))
+                finally:
+                    xp.transformPop()
+            else:
+                GL = self._GL
+                xp.setGraphicsState(alphaBlending=1)
+                GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+                GL.glDisable(GL.GL_CULL_FACE)
+                for color, grow in ((MARK_EDGE, 2.0), (MARK_FILL, 0.0)):
+                    GL.glColor4f(*color)
+                    for shape in glider_shapes(grow):
+                        GL.glBegin(GL.GL_POLYGON)
+                        for x, y in shape:
+                            GL.glVertex2f(left + x, bottom + y)
+                        GL.glEnd()
+        except Exception:
+            self._fail("drawing it")  # never raise from a draw callback: XPPython3 stops calling it
 
 
 class TowIO:

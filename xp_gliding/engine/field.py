@@ -70,6 +70,10 @@ A hotspot flight (`ThermalField` with `hotspots`, `hotspots.py`): thermals only 
 hotspots says they start, and no random field. Those are placed on the ground and carried into
 the air's frame by `air_at`, so the field asks `ground_at` where the glider is over the ground.
 
+X-Plane's sky with its cloud map (`ThermalField` with `spots`, `cloudmap.py`): the random field
+stays, usually with its cloud carriers left out (`SkyProfile.carrier_keep`), and the cloud spots'
+thermals come on top, under X-Plane's clouds; the sink between thermals counts both.
+
 Not modeled yet: terrain triggers. Ground where no
 thermal is born (the adapter: water) is excluded with an optional `accept(lat, lon, birth)`
 predicate, which never shifts the random stream; nor does the sun.
@@ -115,8 +119,10 @@ CARRIER_MIN_LIFE_S = 720.0
 LIFT_TOP_ZZI = 1.0 / 1.1
 
 BLUE_STREAM = 1  # last part of the key of the second random stream, for thinning
+CARRIER_STREAM = 2  # and of the third, for leaving carriers out (`SkyProfile.carrier_keep`)
 
 HOTSPOT_KEY = "hotspot"  # first part of a loaded hotspot's key, beside the tiles' (i, j, slot)
+SPOT_KEY = "cloudspot"  # and of a cloud spot's (`cloudmap.py`)
 HOTSPOT_MARGIN_M = 500.0  # a hotspot's thermals start within 250 m of it (`hotspots.RADIUS_M`)
 
 # Below a thermal's floor, in a valley deeper than the sky's level: lift as at this height (m),
@@ -195,6 +201,9 @@ class SkyProfile:
       no cloud to mark them, and at Allen's density they hold most of the good air, so they
       pull a pilot away from the clouds. The density of `FieldConfig` stays the number drawn.
     - `blue_gain` and `blue_stretch` make those that remain weaker and narrower.
+    - `carrier_keep` is the share of the thermals that carry a cloud that exist at all. 0 in
+      X-Plane's sky with its cloud map: its clouds are X-Plane's, and a thermal of ours that would
+      carry one would mark nothing (`cloudmap.py` puts those under X-Plane's clouds instead).
     - `cloud_base_zzi` is the height of the clouds' base, as z/zi. It changes no lift. At the
       default the base is where Allen's lift reaches zero, so no glider can ever get there:
       climbs end about 400 m below it. A lower base is where a typical thermal runs out.
@@ -204,16 +213,22 @@ class SkyProfile:
     """
 
     __slots__ = ("carrier_stretch", "carrier_gain", "blue_keep", "blue_gain", "blue_stretch",
-                 "cloud_base_zzi")
+                 "cloud_base_zzi", "carrier_keep")
 
     def __init__(self, carrier_stretch=1.0, carrier_gain=1.0, blue_keep=1.0, blue_gain=1.0,
-                 blue_stretch=1.0, cloud_base_zzi=LIFT_TOP_ZZI):
+                 blue_stretch=1.0, cloud_base_zzi=LIFT_TOP_ZZI, carrier_keep=1.0):
         self.carrier_stretch = float(carrier_stretch)
         self.carrier_gain = float(carrier_gain)
         self.blue_keep = float(blue_keep)
         self.blue_gain = float(blue_gain)
         self.blue_stretch = float(blue_stretch)
         self.cloud_base_zzi = float(cloud_base_zzi)
+        self.carrier_keep = float(carrier_keep)
+
+    def without_carriers(self):
+        """The same sky with none of the thermals that would carry a cloud."""
+        return SkyProfile(self.carrier_stretch, self.carrier_gain, self.blue_keep, self.blue_gain,
+                          self.blue_stretch, self.cloud_base_zzi, carrier_keep=0.0)
 
     @property
     def max_stretch(self):
@@ -329,7 +344,7 @@ def mean_flux_gain(config):
     """
     sky = config.sky
     blue = sky.blue_keep * sky.blue_gain * sky.blue_stretch ** 2
-    carrier = sky.carrier_gain * sky.carrier_stretch ** 2
+    carrier = sky.carrier_gain * sky.carrier_stretch ** 2 * sky.carrier_keep
     return math.exp(config.rgain_sigma ** 2) * blue + carrier_flux_share(config) * (carrier - blue)
 
 
@@ -415,6 +430,9 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None):
     thin = None
     if sky.blue_keep < 1.0:
         thin = SplitMix64(hash_key(config.seed, config.day, i, j, slot, BLUE_STREAM))
+    keep = None
+    if sky.carrier_keep < 1.0:
+        keep = SplitMix64(hash_key(config.seed, config.day, i, j, slot, CARRIER_STREAM))
     thermals = []
     for _ in range(count):
         # Draw every number before filtering, so `accept` never shifts the stream.
@@ -425,6 +443,8 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None):
         wgain = min(max(rng.lognormal_unit_mean(config.wgain_sigma), WGAIN_RANGE[0]), WGAIN_RANGE[1])
         rgain = min(max(rng.lognormal_unit_mean(config.rgain_sigma), RGAIN_RANGE[0]), RGAIN_RANGE[1])
         if is_carrier(wgain, rgain, life):
+            if keep is not None and keep.uniform() >= sky.carrier_keep:
+                continue
             gain, stretch = sky.carrier_gain, sky.carrier_stretch
         else:
             if thin is not None and thin.uniform() >= sky.blue_keep:
@@ -441,7 +461,7 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None):
     return thermals
 
 
-def hotspot_keys(hotspots, config, range_m, t, lat, lon, ground_at=None):
+def hotspot_keys(hotspots, config, range_m, t, lat, lon, ground_at=None, prefix=HOTSPOT_KEY):
     """The (HOTSPOT_KEY, hotspot, slot) whose thermals can be within range_m of (lat, lon) in the
     air at time t, for a hotspot flight.
 
@@ -457,7 +477,7 @@ def hotspot_keys(hotspots, config, range_m, t, lat, lon, ground_at=None):
         when = t - 0.5 * k * config.slot_s
         glat, glon = (lat, lon) if ground_at is None else ground_at(lat, lon, when)
         found.update(hotspots.near(glat, glon, reach))
-    return {(HOTSPOT_KEY, index, slot) for index in found for slot in (s - 1, s)}
+    return {(prefix, index, slot) for index in found for slot in (s - 1, s)}
 
 
 class ThermalField:
@@ -467,14 +487,16 @@ class ThermalField:
     call `lift_at` per sample point per frame.
     """
 
-    def __init__(self, config, frame, accept=None, hotspots=None, air_at=None, ground_at=None):
+    def __init__(self, config, frame, accept=None, hotspots=None, air_at=None, ground_at=None, spots=None):
         """hotspots: a `hotspots.HotspotSet` for a hotspot flight, its thermals only; None for the
-        random field. air_at(lat, lon, t) and ground_at(lat, lon, t) carry a point between the
-        ground and the air's frame at time t (the wind's drift); None: no wind."""
+        random field. spots: a `cloudmap.CloudMap` whose thermals come on top of the random field
+        (X-Plane's sky); None: none. air_at(lat, lon, t) and ground_at(lat, lon, t) carry a point
+        between the ground and the air's frame at time t (the wind's drift); None: no wind."""
         self.config = config
         self.frame = frame
         self.accept = accept
         self.hotspots = hotspots
+        self.spots = spots if hotspots is None else None
         self.air_at = air_at
         self.ground_at = ground_at
         self._tiles = {}  # (i, j, slot), or (HOTSPOT_KEY, hotspot, slot) -> list of Thermal
@@ -492,6 +514,11 @@ class ThermalField:
             self._flux_density = (config.density_per_km2 * 1e-6 * MEAN_LIFE_FLUX
                                   * mean_flux_gain(config)
                                   * (AREAS_MEAN_FLUX if config.areas is not None else 1.0))
+        if self.spots is not None:
+            from .hotspots import carrier_mean_flux  # here: hotspots.py imports this module
+            sky = config.sky
+            self._flux_density += (self.spots.alive_per_km2() * 1e-6 * MEAN_LIFE_FLUX
+                                   * carrier_mean_flux(config) * sky.carrier_gain * sky.carrier_stretch ** 2)
         self._max_stretch = config.sky.max_stretch
         # The share of a full day's thermals alive, which scales the sink between them. 1 with
         # no sun; with it, set by `update`.
@@ -519,10 +546,13 @@ class ThermalField:
         i0 = math.floor(lat / c.tile_deg)
         j0 = math.floor(lon / c.tile_deg)
         s = math.floor(t / c.slot_s)
-        return {(i, j, slot)
+        keys = {(i, j, slot)
                 for i in range(i0 - di, i0 + di + 1)
                 for j in range(j0 - dj, j0 + dj + 1)
                 for slot in (s - 1, s)}
+        if self.spots is not None:
+            keys |= hotspot_keys(self.spots, c, c.range_m, t, lat, lon, self.ground_at, SPOT_KEY)
+        return keys
 
     def _wanted_hotspots(self, t, lat, lon):
         return hotspot_keys(self.hotspots, self.config, self.config.range_m, t, lat, lon, self.ground_at)
@@ -530,6 +560,8 @@ class ThermalField:
     def _generate(self, key):
         if key[0] == HOTSPOT_KEY:
             return self.hotspots.generate(self.config, key[1], key[2], self.air_at, self.cycle)
+        if key[0] == SPOT_KEY:
+            return self.spots.generate(self.config, key[1], key[2], self.air_at, self.cycle)
         return generate_tile(self.config, *key, accept=self.accept, cycle=self.cycle)
 
     def update(self, t, lat, lon):

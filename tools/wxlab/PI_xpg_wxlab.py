@@ -7,6 +7,7 @@ Writable datarefs under `xpg_wxlab/`:
 
   grid_n      places per side of the square grid (default 9)
   grid_km     the grid's side (default 40), centred on the aircraft
+  grid_msl_m  0 (default): the three heights below; above 0: one height, in metres above sea level
   dump        write a number n > 0: read the weather at every place of the grid, at three heights
               above the ground under the aircraft (300, 1000 and 2000 m), and write it all to
               Output/xp-gliding/wxlab/wx_<n>.json. Done in the next flight loop, paused or not.
@@ -59,7 +60,7 @@ def plain(info):
 
 class Lab:
     def __init__(self):
-        self.values = {"grid_n": 9.0, "grid_km": 40.0, "cam_north_m": 0.0, "cam_east_m": 0.0,
+        self.values = {"grid_n": 9.0, "grid_km": 40.0, "grid_msl_m": 0.0, "cam_north_m": 0.0, "cam_east_m": 0.0,
                        "cam_alt_m": 10000.0, "cam_pitch_deg": -90.0, "cam_heading_deg": 0.0}
         self.camera_at = None
         self.pending = []
@@ -110,6 +111,8 @@ class Lab:
         side_m = self.values["grid_km"] * 1000.0
         step = side_m / (n - 1) if n > 1 else 0.0
         cos_lat = math.cos(math.radians(lat0))
+        msl = self.values["grid_msl_m"]
+        heights = (msl - ground,) if msl > 0.0 else HEIGHTS_AGL_M
         samples = []
         self.calls = []
         for i in range(n):
@@ -118,7 +121,7 @@ class Lab:
                 east = -side_m / 2.0 + j * step
                 lat = lat0 + north / M_PER_DEG
                 lon = lon0 + east / (M_PER_DEG * cos_lat)
-                for h in HEIGHTS_AGL_M:
+                for h in heights:
                     t0 = time.perf_counter()
                     info = xp.getWeatherAtLocation(lat, lon, ground + h)
                     self.calls.append((time.perf_counter() - t0) * 1e6)
@@ -129,7 +132,7 @@ class Lab:
         path = os.path.join(self.out_dir, f"wx_{tag}.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"tag": tag, "lat": lat0, "lon": lon0, "ground_m": ground, "grid_n": n,
-                       "grid_km": self.values["grid_km"], "heights_agl_m": HEIGHTS_AGL_M,
+                       "grid_km": self.values["grid_km"], "heights_agl_m": heights,
                        "call_us": self.calls, "samples": samples}, f)
         self.done = tag
 

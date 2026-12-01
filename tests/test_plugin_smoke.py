@@ -3151,6 +3151,58 @@ def test_the_view_from_above_follows_the_plugins_own_move_and_new_tops(plugin):
     assert xp.camera is None and xp.commands_run[-1] == "sim/view/3d_cockpit_cmnd_look"
 
 
+def fake_windows(xp):
+    """Panel Graphics windows in the fake X-Plane: {id: (geometry, kwargs, draw)}."""
+    windows = {}
+    xp.WindowContentTypePanelGraphics = "panel"
+    xp.makeColor = lambda r, g, b, a: (r, g, b, a)
+    xp.getScreenBoundsGlobal = lambda: (0, 1440, 2560, 0)
+
+    def create(left, top, right, bottom, visible, draw, **kw):
+        windows[len(windows) + 1] = ((left, top, right, bottom), kw, draw)
+        return len(windows)
+
+    xp.createWindowEx = create
+    xp.destroyWindow = windows.pop
+    xp.getWindowGeometry = lambda wid: windows[wid][0]
+    return windows
+
+
+def test_the_view_from_above_marks_the_glider_at_the_middle_of_the_screen(plugin):
+    """Juan Luis, 2026-11-30: the glider is lost in the picture from 20 km up."""
+    pi, xp, data = plugin
+    windows = fake_windows(xp)
+    drawn = []
+    xp.transformPush = xp.transformPop = lambda: None
+    xp.transformTranslate = lambda x, y: None
+    xp.polygon = lambda color, points: drawn.append((color, points))
+    view(xp)
+    assert len(windows) == 1
+    (left, top, right, bottom), kw, draw = next(iter(windows.values()))
+    assert ((left + right) / 2, (top + bottom) / 2) == (1280, 720)  # the middle, where the glider is
+    assert kw["contentType"] == "panel" and kw["layer"] == xp.WindowLayerFlightOverlay
+    draw(1, None)
+    assert not pi.sky_view.mark.failed and len(drawn) == 8  # four shapes, rim then fill
+    view(xp)  # off by the pilot: the mark goes with the view
+    assert windows == {}
+    view(xp)
+    position = [0.0] * 7
+    xp.camera(position, 1, None)  # the pilot chose another view
+    assert len(windows) == 1  # the camera callback leaves the window alone
+    pi.refresh_menu()  # within a second
+    assert windows == {}
+
+
+def test_the_glider_mark_points_its_nose_up_inside_its_window(plugin):
+    from xp_gliding.adapter.xpio import MARK_SIZE, glider_shapes  # needs the fake `xp`
+
+    shapes = glider_shapes(2.0)
+    points = [p for shape in shapes for p in shape]
+    assert all(0 <= x <= MARK_SIZE and 0 <= y <= MARK_SIZE for x, y in points)
+    nose = max(points, key=lambda p: p[1])
+    assert nose[0] == pytest.approx(MARK_SIZE / 2)  # the highest point is the nose, on the axis
+
+
 # --- X-Plane's sky, stage 2: the third kind of flight ---------------------------------------------
 
 def cumulus_weather(data, base_msl=2500.0, cover=0.4):

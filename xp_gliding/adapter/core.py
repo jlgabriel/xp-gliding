@@ -54,7 +54,9 @@ hotspots (`engine/hotspots.py`) in place of the random field, and no areas; they
 ground and placed in the air with the drift (`AirDrift.to_air_at`).
 X-Plane's sky (`Injector.plan`, an `engine.xpsky.SkyPlan`, from the setting `xpsky_level`) sets the
 sky, the strength, the areas and the edges in place of the settings, and its base is X-Plane's
-cumulus layer's (`WeatherBase.read_layer`), or on a blue day the weather's as above.
+cumulus layer's (`WeatherBase.read_layer`), or on a blue day the weather's as above. With X-Plane's
+cloud map (`Injector.spots`, an `engine.cloudmap.CloudMap` the plugin makes from a RADR sweep), the
+random field loses its cloud carriers and the map's spots fire thermals under X-Plane's clouds.
 Each thermal is also as deep as the day was at its birth
 (`FieldConfig.depth_cycle`): zi above is the afternoon's, and `Injector.zi_now_m` the moment's. None is born over
 water (`Injector.accept_thermal`). A thermal keeps its place in the air,
@@ -360,6 +362,10 @@ class Injector:
         # place of the settings, which stay as the pilot left them for the other kinds. None: not
         # that kind of flight.
         self.plan = None
+        # X-Plane's cloud map in X-Plane's sky (`engine/cloudmap.CloudMap`), set by the plugin from
+        # a RADR sweep: its spots' thermals under X-Plane's clouds, and the random field without
+        # its cloud carriers. None: no map (not that kind of flight, a blue day, no answer yet).
+        self.spots = None
         self._last_place = None  # (t, lat, lon) at the last slow update
         self.floors_us = self.floors_us_max = 0.0  # the last time thermals got their floors
         self.water_checked = self.water_rejected = 0  # thermals asked about, and left out
@@ -536,18 +542,22 @@ class Injector:
         lat, lon = self.drift.to_air(s.lat, s.lon)
         hotspots = self.hotspots
         areas = self.areas_on and hotspots is None  # the areas shape the random field only
+        spots = self.spots if self.plan is not None and hotspots is None else None
         key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
-               areas, id(hotspots))
+               areas, id(hotspots), id(spots))
         new_sky = self.jumped = self._jumped(s)
         if self.field is None or key != self._field_key:
             new_sky = True
             self.frame = LocalFrame(lat, lon)
+            sky = sky_named(self.sky_name)
+            if spots is not None:
+                sky = sky.without_carriers()  # the clouds are X-Plane's, and its spots carry them
             config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
-                                 sky=sky_named(self.sky_name), sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
+                                 sky=sky, sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
                                  depth_cycle=st.sun_enabled, areas=areas)
             self.field = ThermalField(config, self.frame, self.accept_thermal if self.is_wet else None,
                                       hotspots=hotspots, air_at=self.drift.to_air_at,
-                                      ground_at=self.drift.to_ground_at)
+                                      ground_at=self.drift.to_ground_at, spots=spots)
             self._field_key = key
         elif self.frame.distance_to_origin(lat, lon) > st.recentre_m:
             self.frame = LocalFrame(lat, lon)
