@@ -56,7 +56,8 @@ X-Plane's sky (`Injector.plan`, an `engine.xpsky.SkyPlan`, from the setting `xps
 sky, the strength, the areas and the edges in place of the settings, and its base is X-Plane's
 cumulus layer's (`WeatherBase.read_layer`), or on a blue day the weather's as above. With X-Plane's
 cloud map (`Injector.spots`, an `engine.cloudmap.CloudMap` the plugin makes from a RADR sweep), the
-random field loses its cloud carriers and the map's spots fire thermals under X-Plane's clouds.
+random field loses its cloud carriers over the ground the map covers and the map's spots fire
+thermals under X-Plane's clouds, none over water.
 Each thermal is also as deep as the day was at its birth
 (`FieldConfig.depth_cycle`): zi above is the afternoon's, and `Injector.zi_now_m` the moment's. None is born over
 water (`Injector.accept_thermal`). A thermal keeps its place in the air,

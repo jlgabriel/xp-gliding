@@ -9,7 +9,10 @@ sky at the level, held still with time running (as E2). It waits for the plugin'
 watching the plugin's frame time while RADR streams; then asks the plugin to write its thermals
 (`xp_gliding/debug/write_thermals`) and takes the lab's picture straight down 15 km over the tops.
 Each thermal is laid on the picture's cloud mask on the base (E7's projection): the share of the
-spots' thermals with cloud over them, against the random field's and the picture's cloud share.
+spots' thermals with cloud over more than a tenth of the 600 m square around them (a square, not a
+distance), against the random field's and the picture's cloud share. It counts sweeps from where the
+plugin's counter stood, so a second run in the same session waits for its own, and stops with an
+error if one does not come in time.
 Then the kind of flight back as it was. Measurement tool, not part of the plugin. License: GPL-3.0-or-later.
 """
 import argparse
@@ -49,13 +52,14 @@ def log_since(mark):
 
 
 def wait_sweeps(api, n, limit_s, frame_us):
+    """Until the plugin's sweep counter reaches n and its map is in use; the seconds it took."""
     t0 = time.monotonic()
     while time.monotonic() - t0 < limit_s:
         frame_us.append(api.get(G + "frame_us"))
-        if api.get(G + "xpsky/map_sweeps") >= n:
+        if api.get(G + "xpsky/map_sweeps") >= n and api.get(G + "xpsky/cloud_spots") > 0:
             return time.monotonic() - t0
         time.sleep(0.5)
-    return None
+    raise RuntimeError(f"no cloud map number {n} within {limit_s:.0f} s")
 
 
 def under_cloud(mask, plane, lat, lon, half_m=300.0):
@@ -99,6 +103,7 @@ def main():
         mark = log_length()
         hold_still(api, 1)
         level_before = api.get(G + "xpsky_level")
+        sweeps0 = api.get(G + "xpsky/map_sweeps")  # the counter goes on across kinds of flight
         api.set(G + "xpsky_level", 0)
         time.sleep(2.0)
         api.set(G + "xpsky_level", args.level)  # a new X-Plane's sky in this weather
@@ -106,7 +111,8 @@ def main():
         frame_us = []
         slowest = {}
         api.set(G + "frame_us_max", 0.0)
-        t1 = wait_sweeps(api, 1, 90.0, frame_us)
+        api.set(G + "slow_us_max", 0.0)
+        t1 = wait_sweeps(api, sweeps0 + 1, 90.0, frame_us)
         time.sleep(4.0)  # the new sky loads in the slow update after the map
         slowest["first map"] = api.get(G + "frame_us_max")
         print(f"first cloud map after {t1} s; spots {api.get(G + 'xpsky/cloud_spots')}, "
@@ -116,7 +122,7 @@ def main():
         time.sleep(20.0)
         slowest["quiet 20 s"] = api.get(G + "frame_us_max")
         api.set(G + "frame_us_max", 0.0)
-        t2 = wait_sweeps(api, 2, 150.0, frame_us)
+        t2 = wait_sweeps(api, sweeps0 + 2, 150.0, frame_us)
         time.sleep(4.0)
         slowest["second map"] = api.get(G + "frame_us_max")
         print(f"second cloud map {t2} s later; spots {api.get(G + 'xpsky/cloud_spots')}; slowest plugin frame: "
@@ -124,6 +130,11 @@ def main():
               f"{slowest['second map'] / 1000:.1f} ms", flush=True)
         print(f"plugin frame (smoothed) while waiting: max {max(frame_us):.0f} us, "
               f"median {sorted(frame_us)[len(frame_us) // 2]:.0f} us", flush=True)
+        costs = {name: api.get(G + name) for name in ("xpsky/map_us", "xpsky/probe_calls",
+                                                       "xpsky/probe_calls_loading", "slow_us_max")}
+        print(f"last map made in {costs['xpsky/map_us'] / 1000:.1f} ms; X-Plane's cloud asked "
+              f"{costs['xpsky/probe_calls']:.0f} times ahead, {costs['xpsky/probe_calls_loading']:.0f} while "
+              f"loading; slowest slow update {costs['slow_us_max'] / 1000:.1f} ms", flush=True)
         api.command(G + "debug/write_thermals")
         time.sleep(2.0)
         with open(os.path.join(OUTPUT, "thermals.json"), encoding="utf-8") as f:
@@ -140,7 +151,8 @@ def main():
         series = {"window": [api.get("sim/graphics/view/window_width"), api.get("sim/graphics/view/window_height")],
                   "cam_alt_m": TOP + ABOVE, "fov": 110.0,
                   "cam_lat": api.get("xpg_wxlab/cam_lat"), "cam_lon": api.get("xpg_wxlab/cam_lon")}
-        result = {"t_first_s": t1, "t_second_s": t2, "frame_us": frame_us, "slowest_us": slowest, "thermals": thermals, "shot": shot,
+        result = {"t_first_s": t1, "t_second_s": t2, "frame_us": frame_us, "slowest_us": slowest, "costs": costs,
+                  "thermals": thermals, "shot": shot,
                   "series": series, "log": log_since(mark)}
         mask = e7analyze.cloud_mask(shot)
         plane = e7analyze.Plane(series, mask, BASE)
@@ -149,8 +161,9 @@ def main():
             shares = [s for s in shares if s is not None]
             if shares:
                 hit = sum(1 for s in shares if s > 0.1) / len(shares)
-                print(f"{kind}: {len(shares)} thermals in the picture, cloud within 300 m over "
-                      f"{hit:.0%} of them (mean cloud share {sum(shares) / len(shares):.2f})", flush=True)
+                print(f"{kind}: {len(shares)} thermals in the picture, over a tenth cloud in the 600 m "
+                      f"square around {hit:.0%} of them (mean cloud share {sum(shares) / len(shares):.2f})",
+                      flush=True)
                 result[kind] = {"n": len(shares), "hit": hit}
         print(f"picture cloud share {mask.mean():.2f}", flush=True)
         overlay(shot, plane, thermals["thermals"], os.path.join(args.out, "thermals-over-clouds.jpg"))

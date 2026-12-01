@@ -12,7 +12,9 @@ import json
 import math
 import os
 import shutil
+import struct
 import sys
+import time
 import types
 
 import pytest
@@ -20,7 +22,7 @@ import pytest
 from xp_gliding.engine.areas import factors as area_factors
 from xp_gliding.engine.airstart import pick_cloud
 from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps
-from xp_gliding.engine.field import sky_named
+from xp_gliding.engine.field import SPOT_KEY, sky_named
 from xp_gliding.engine.geo import LocalFrame
 
 DATA = {
@@ -3283,3 +3285,315 @@ def test_config_with_both_kinds_flies_xplanes_sky(with_hotspots):
     slow_frame(pi, data)
     assert pi.injector.hotspots is None and pi.injector.plan is not None
     assert checked(xp, "Kind of flight") == ["X-Plane's sky, low difficulty (under study)"]
+
+
+# --- X-Plane's sky, stage 4: X-Plane's cloud map (RADR) in the plugin, with a fake socket ---------
+
+STOP_RADR = b"RADR\x000\x00"
+
+
+class RadrSocket:
+    """A non-blocking UDP socket that hands out queued datagrams from X-Plane."""
+
+    def __init__(self, packets=()):
+        self.queue = list(packets)
+        self.sent = []
+        self.closed = False
+
+    def setblocking(self, flag):
+        pass
+
+    def setsockopt(self, *args):
+        pass
+
+    def bind(self, addr):
+        pass
+
+    def sendto(self, data, addr):
+        self.sent.append(data)
+
+    def recvfrom(self, n):
+        if not self.queue or (self.sent and self.sent[-1] == STOP_RADR):
+            raise BlockingIOError()
+        data = self.queue.pop(0)
+        self.queue.append(data)  # X-Plane walks the lattice over and over while asked
+        return data, ("127.0.0.1", 49001)  # from its port's neighbour, as X-Plane 12.4.4 does
+
+    def close(self):
+        self.closed = True
+
+
+def radr_points(share_at=lambda i, j: 0.5 if abs(i) <= 1 and abs(j) <= 1 else 0.0,
+                lat0=32.6875, lon0=-103.217, n=54):
+    """RADR's lattice around the aircraft, 1856 m both ways: (lon, lat, share) of each point."""
+    dlon = (1.0 / 60.0) / math.cos(math.radians(lat0))
+    return [(lon0 + j * dlon, lat0 + i / 60.0, share_at(i, j)) for i in range(-n, n + 1) for j in range(-n, n + 1)]
+
+
+def radr_packets(points):
+    return [b"RADR\x00" + b"".join(struct.pack("<6f", lon, lat, 2750.0, 3250.0, share, 0.0)
+                                   for lon, lat, share in points[k:k + 100])
+            for k in range(0, len(points), 100)]
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+@pytest.fixture
+def cloud_map(plugin, monkeypatch):
+    """The plugin in X-Plane's sky, medium, under a cumulus layer; X-Plane's RADR a fake socket
+    (`sockets`, one per sweep, made from `points`), its cloud at a point `cloud` (or None), and
+    the plugin's clock `clock`."""
+    pi, xp, data = plugin
+    env = types.SimpleNamespace(pi=pi, xp=xp, data=data, sockets=[], points=radr_points(), cloud=0.5,
+                                asked=[], clock=Clock())
+    mod = sys.modules["xp_gliding.adapter.plugin"]
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(monotonic=env.clock, perf_counter=time.perf_counter))
+
+    def make_socket():
+        sock = RadrSocket(radr_packets(env.points))
+        env.sockets.append(sock)
+        return sock
+
+    def weather_at(lat, lon, alt):
+        env.asked.append((lat, lon, alt))
+        return None if env.cloud is None else types.SimpleNamespace(precip_rate_alt=env.cloud)
+
+    pi.radar._sock_factory = make_socket
+    xp.getWeatherAtLocation = weather_at
+    cumulus_weather(data)
+    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    return env
+
+
+def tick(env, seconds=0.25, slow=False):
+    env.clock.t += seconds
+    env.data["sim/time/zulu_time_sec"] += seconds
+    env.data["sim/time/local_time_sec"] += seconds
+    if slow:
+        env.pi.next_slow = 0.0
+    frame(env.pi, env.data)
+
+
+def until(env, done, limit=400, **kw):
+    for _ in range(limit):
+        if done():
+            return True
+        tick(env, **kw)
+    return done()
+
+
+def map_in_use(env):
+    """From the first reading of the weather to the map in use and its sky loaded."""
+    tick(env, slow=True)  # the reading asks for a sweep
+    assert env.sockets and env.sockets[0].sent[0] == b"RADR\x00100\x00"
+    assert until(env, lambda: env.pi.injector.spots is not None)
+    tick(env, slow=True)  # its sky
+    return env.pi.injector.spots
+
+
+def test_a_sweep_gives_a_map_whose_thermals_are_placed_a_few_a_frame_before_it_is_used(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    tick(env, slow=True)
+    sock = env.sockets[0]
+    assert until(env, lambda: pi.pending_map is not None or pi.injector.spots is not None)
+    assert sock.closed and sock.sent[-1] == STOP_RADR  # read, then X-Plane told to stop
+    assert pi.xpsky.map_sweeps == 1 and pi.xpsky.map_us > 0.0
+    assert 0.9 * len(env.points) < pi.xpsky.map_points < len(env.points)  # the box's, kept as they came
+    pending = pi.pending_map
+    assert pending is not None and pending.queued > 0 and pi.injector.spots is None
+    per_frame = []
+    while pi.pending_map is not None:
+        before = len(env.asked)
+        tick(env)
+        per_frame.append(len(env.asked) - before)
+    assert max(per_frame) <= sys.modules["xp_gliding.adapter.plugin"].PROBES_PER_FRAME + 5  # whole births of six points
+    assert len(per_frame) > 2
+    spots = pi.injector.spots
+    assert spots is pending and spots.cells == 9 and pi.xpsky.spots == len(spots)
+    tick(env, slow=True)
+    field = pi.injector.field
+    assert field.spots is spots
+    assert any(key[0] == SPOT_KEY for key in field._tiles)
+    assert spots.calls_loading == 0  # every place asked ahead: loading asked X-Plane nothing
+    assert pi.status.frame_us_max > 0.0 and pi.status.slow_us_max > 0.0
+    assert not pi.failed
+
+
+def test_a_point_not_a_number_in_a_sweep_leaves_the_flight_loop_running(cloud_map):
+    """Audit (2026-12-01): a NaN latitude stopped the flight loop with RADR still sending."""
+    env = cloud_map
+    env.points = [(-103.217, math.nan, 0.5)] + env.points
+    spots = map_in_use(env)
+    assert not env.pi.failed and spots.cells == 9
+    assert env.pi.radar.dropped >= 1  # each time X-Plane sends it again
+
+
+def test_an_error_in_the_flight_loop_during_a_sweep_stops_x_plane_sending(cloud_map, monkeypatch):
+    env = cloud_map
+    pi = env.pi
+    tick(env, slow=True)
+    sock = env.sockets[0]
+    tick(env)
+    assert pi.radar.busy
+
+    def broken(s, out):
+        raise RuntimeError("anything")
+
+    monkeypatch.setattr(pi.injector, "step", broken)
+    env.clock.t += 0.25
+    assert pi.flight_loop(0.016, 0.016, 0, None) == 0
+    assert pi.failed and not pi.radar.busy
+    assert sock.closed and sock.sent[-1] == STOP_RADR
+
+
+@pytest.mark.parametrize("message", ["MSG_AIRPORT_LOADED", "MSG_PLANE_LOADED"])
+def test_a_new_flight_stops_the_sweep_and_forgets_the_map(cloud_map, message):
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    map_in_use(env)
+    pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
+    assert pi.injector.spots is None and pi.pending_map is None and pi.xpsky.spots == 0
+    # And one under way.
+    tick(env, slow=True)
+    sock = env.sockets[-1]
+    assert pi.radar.busy
+    pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
+    assert not pi.radar.busy and sock.closed and sock.sent[-1] == STOP_RADR
+
+
+def test_the_plugins_own_move_near_a_cloud_keeps_the_map(cloud_map):
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    spots = map_in_use(env)
+    pi.placing, pi.placed_at = True, env.clock.t
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert pi.injector.spots is spots
+
+
+def test_enabled_unticked_stops_the_sweep_at_once_and_ticked_asks_again(cloud_map):
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    tick(env, slow=True)
+    sock = env.sockets[0]
+    assert pi.radar.busy
+    dataref(xp, "enabled", 0)
+    assert not pi.radar.busy and sock.closed and sock.sent[-1] == STOP_RADR
+    for _ in range(5):
+        tick(env, slow=True)
+    assert len(env.sockets) == 1  # nothing asked while off
+    dataref(xp, "enabled", 1)
+    tick(env, slow=True)
+    assert len(env.sockets) == 2 and pi.radar.busy
+
+
+def test_disabling_the_plugin_stops_x_plane_sending_first(cloud_map):
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    tick(env, slow=True)
+    sock = env.sockets[0]
+    schedule = xp.scheduleFlightLoop
+
+    def broken(*args):
+        raise RuntimeError("SDK")
+
+    xp.scheduleFlightLoop = broken
+    with pytest.raises(RuntimeError):
+        pi.XPluginDisable()
+    assert sock.closed and sock.sent[-1] == STOP_RADR
+    xp.scheduleFlightLoop = schedule
+
+
+def test_a_sweep_that_covers_too_little_is_no_map_and_another_is_asked_later(cloud_map, capsys):
+    """Audit: a truncated datagram became a map of one point that left out the field's carriers."""
+    env = cloud_map
+    pi = env.pi
+    env.points = radr_points(n=20)  # 1681 points: enough to end, a seventh of the box
+    tick(env, slow=True)
+    assert until(env, lambda: not pi.radar.busy)
+    assert pi.pending_map is None and pi.injector.spots is None and pi.xpsky.map_sweeps == 0
+    assert pi.next_sweep_s == pytest.approx(env.clock.t + sys.modules["xp_gliding.adapter.plugin"].SWEEP_RETRY_S, abs=1.0)
+    assert "too little" in capsys.readouterr().out
+    # The next, whole, gives the map; one that fails after it keeps it.
+    env.points = radr_points()
+    env.clock.t = pi.next_sweep_s
+    spots = map_in_use(env)
+    assert spots is not None
+    env.points = radr_points(n=20)
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: not pi.radar.busy)
+    assert pi.injector.spots is spots and pi.next_sweep_s is not None
+
+
+def test_the_same_clouds_again_keep_the_sky(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: not pi.radar.busy)
+    assert pi.injector.spots is spots and pi.pending_map is None and pi.xpsky.map_sweeps == 2
+
+
+def test_other_clouds_take_over_the_places_found_for_the_spots_kept(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    places = dict(spots._resolved)
+    env.points = radr_points(lambda i, j: 0.5 if abs(i) <= 1 and abs(j) <= 3 else 0.0)  # wider
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: pi.injector.spots is not spots)
+    new = pi.injector.spots
+    assert new.cells == 21
+    assert all(new._resolved[key] == found for key, found in places.items())
+
+
+def test_a_new_sweep_is_asked_for_near_the_maps_edge(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    map_in_use(env)
+    count = len(env.sockets)
+    state = types.SimpleNamespace(lat=pi.state.lat + 0.3, lon=pi.state.lon)  # 33 km: inside
+    pi.want_sweep(state, env.clock.t)
+    assert len(env.sockets) == count
+    state.lat = pi.state.lat + 0.5  # 56 km
+    pi.want_sweep(state, env.clock.t)
+    assert len(env.sockets) == count + 1 and pi.radar.busy
+    pi.stop_radar()
+
+
+def test_x_planes_weather_unavailable_places_a_thermal_as_without_it(cloud_map):
+    """Audit: None from the SDK became -1 and left every spot without thermals."""
+    env = cloud_map
+    env.cloud = None
+    spots = map_in_use(env)
+    field = env.pi.injector.field
+    assert spots.calls > 0
+    assert any(ts for key, ts in field._tiles.items() if key[0] == SPOT_KEY)
+
+
+def test_x_planes_receive_port_comes_from_the_settings():
+    from xp_gliding.adapter.config import Settings
+    s = Settings()
+    assert s.xplane_udp_port == 49000
+    s.update({"xplane_udp_port": 49005})
+    assert s.xplane_udp_port == 49005
+    s.update({"xplane_udp_port": 700000})
+    assert s.xplane_udp_port == 65535
+
+
+def test_no_cloud_in_the_box_is_a_map_too_and_again_keeps_the_sky(cloud_map):
+    """X-Plane draws none near: the field's carriers stay out there, and a second such map is the same."""
+    env = cloud_map
+    pi = env.pi
+    env.points = radr_points(lambda i, j: 0.0)
+    spots = map_in_use(env)
+    assert len(spots) == 0 and pi.injector.field.spots is spots
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: not pi.radar.busy)
+    assert pi.injector.spots is spots and pi.pending_map is None

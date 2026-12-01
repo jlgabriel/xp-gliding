@@ -86,6 +86,9 @@ DEFAULTS = {
     "sky": "wide_carriers",  # a name in engine.field.SKIES; another name is left out
     "range_m": 10000.0,  # thermals are loaded this far around the aircraft
     "recentre_m": 20000.0,  # move the local origin when this far from it
+    # X-Plane's UDP receive port (its Network settings), where X-Plane's sky asks for X-Plane's cloud
+    # map (RADR, `radar.py`). Read at start; only config.json sets it.
+    "xplane_udp_port": 49000,
 }
 
 # The lowest and highest value config.json may give a number. w*: the menu goes to 5 m/s, and at 8
@@ -98,6 +101,7 @@ LIMITS = {
     "recentre_m": (5000.0, 50000.0),
     "seed": (-2**31, 2**31 - 1),  # an int dataref
     "xpsky_level": (0, 3),
+    "xplane_udp_port": (1, 65535),
 }
 
 # The settings that take one of a few names. Another name is left out.

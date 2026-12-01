@@ -163,10 +163,12 @@ class XPlaneIO:
 
     @staticmethod
     def cloud_at(lat, lon, alt_m):
-        """X-Plane's cloud at a point: `precip_rate_alt` of its weather there, above 0.02 inside a
-        drawn cloud (E7). About 100 µs a call: only when a thermal under a cloud loads."""
+        """X-Plane's cloud at a point: `precip_rate_alt` of its weather there, which Laminar documents
+        as precipitation at altitude and which E7 found above 0.02 inside a drawn cloud. None when
+        X-Plane has no weather to give there. About 100 µs a call: a few a frame, ahead of need
+        (`CloudMap.resolve`)."""
         info = xp.getWeatherAtLocation(lat, lon, alt_m)
-        return -1.0 if info is None else float(info.precip_rate_alt)
+        return None if info is None else info.precip_rate_alt
 
     def sky_layers(self):
         """X-Plane's cloud layers at the aircraft and its rain: (types 0-3, coverages 0-1, rain

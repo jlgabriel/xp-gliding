@@ -91,7 +91,8 @@ from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
 from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather
 from ..engine.cloudmap import LEVEL_SPOTS, CloudMap
-from ..engine.field import SPOT_KEY
+from ..engine.field import SPOT_KEY, hotspot_keys
+from ..engine.geo import wrap_lon_deg
 from .radar import CloudRadar
 from .clouds import CumulusClouds
 from .hud import Hud
@@ -108,6 +109,13 @@ CLOUDS_PERIOD_S = 0.25  # cloud tiles load in small bites
 TAG = "[xp-gliding]"
 CLOUD_PROBE_ABOVE_BASE_M = 100.0  # X-Plane's cloud at a point is asked this far over the base (E7)
 CLOUD_MAP_KEEP_M = 100000.0  # of a RADR sweep (443 x 560 km) the cells this near the aircraft (a box)
+CLOUD_MAP_REFRESH_M = 50000.0  # a new sweep when the aircraft is this far from its map's middle
+CLOUD_MAP_COVER_MIN = 0.8  # a map holds at least this share of its box's points, clear ones too
+SWEEP_RETRY_S = 60.0  # after a failed sweep, the next this much later, doubled each time
+SWEEP_RETRY_MAX_S = 600.0
+PROBES_PER_FRAME = 12  # X-Plane's cloud asked at most this often a frame ahead (about 1.2 ms)
+PROBE_AHEAD_M = 5000.0  # ahead: the thermals this far beyond the field's range, half a slot early
+PROBE_KEEP_M = 100.0  # a map asked within this of the last one's height can keep its spots
 MAX_RESTARTS = 3  # errors in the flight loop after which it is not started again
 PLACED_GRACE_S = 15.0  # after putting the glider near a cloud, a new flight's message keeps the sky
 ENABLED_LABEL = "Enabled"
@@ -252,6 +260,7 @@ DATAREFS = (
     ("active", "status", "active", "i", 0),
     ("frame_us", "status", "frame_us", "f", 0),
     ("frame_us_max", "status", "frame_us_max", "f", 1),
+    ("slow_us_max", "status", "slow_us_max", "f", 1),  # the slowest slow update since set to 0
     ("bad_frames", "injector", "bad_frames", "i", 0),  # frames without force: a reading not a number
     ("lift_ms", "out", "w_span", "f", 0),
     ("lift_centre_ms", "out", "w_centre", "f", 0),
@@ -284,6 +293,9 @@ DATAREFS = (
     ("xpsky/cloud_spots", "xpsky", "spots", "i", 0),  # X-Plane's cloud map: cells with cloud in use
     ("xpsky/map_points", "xpsky", "map_points", "i", 0),  # points of its last sweep
     ("xpsky/map_sweeps", "xpsky", "map_sweeps", "i", 0),  # sweeps that gave a map
+    ("xpsky/map_us", "xpsky", "map_us", "f", 0),  # how long the last map took to make, one frame
+    ("xpsky/probe_calls", "xpsky", "probe_calls", "i", 0),  # X-Plane's cloud asked ahead, a few a frame
+    ("xpsky/probe_calls_loading", "xpsky", "probe_calls_loading", "i", 0),  # and while thermals loaded
     ("view/from_above_on", "sky_view", "on", "i", 0),  # 1 while the view from above holds the camera
     # X-Plane's sky, the third kind of flight: 0 not chosen, 1-3 low, medium, high (a setting).
     ("xpsky_level", "settings", "xpsky_level", "i", 1),
@@ -308,18 +320,21 @@ DATAREFS = (
 
 
 class Status:
-    __slots__ = ("active", "frame_us", "frame_us_max")
+    __slots__ = ("active", "frame_us", "frame_us_max", "slow_us_max")
 
     def __init__(self):
         self.active = 0
         self.frame_us = 0.0
-        self.frame_us_max = 0.0  # the slowest frame since it was last set to 0 (writable): hitches
+        # The slowest frame since it was last set to 0 (writable): hitches. Every frame's work counts,
+        # a paused one's too (the cloud map is read then).
+        self.frame_us_max = 0.0
+        self.slow_us_max = 0.0  # the slowest slow update (the field's loading) since set to 0 (writable)
 
 
 class SkyReading:
     """The last reading of the pilot's weather for X-Plane's sky, for the menu and datarefs."""
     __slots__ = ("reads", "base_agl_m", "cover", "thermal_rate_ms", "issues", "text", "check", "plan",
-                 "spots", "map_points", "map_sweeps")
+                 "spots", "map_points", "map_sweeps", "map_us", "probe_calls", "probe_calls_loading")
 
     def __init__(self):
         self.reads = 0
@@ -333,28 +348,53 @@ class SkyReading:
         self.spots = 0  # X-Plane's cloud map: its cloud spots (cells with cloud) in use
         self.map_points = 0  # and the points of its last sweep
         self.map_sweeps = 0  # sweeps that ended with a map
+        self.map_us = 0.0  # how long the last map took to make from its sweep, in one frame
+        self.probe_calls = 0  # X-Plane's cloud asked at a point, in all (`CloudMap.resolve`)
+        self.probe_calls_loading = 0  # of them while thermals loaded, not asked ahead
 
 
 SAME_SPOTS = 0.02  # a new map whose spots differ from the last by less than this share is the same
+SAME_BOX_M = 5000.0  # if its box's middle is this near the last one's
 
 
 def same_spots(old, new):
-    """Do two cloud maps hold nearly the same spots (by place), at the same level?"""
+    """Do two cloud maps hold nearly the same spots (by their cells), at the same level, asked at
+    nearly the same height, over nearly the same ground?"""
+    if old.probe_m is None or new.probe_m is None or abs(old.probe_m - new.probe_m) >= PROBE_KEEP_M:
+        return False
+    if (old.box is None) != (new.box is None) or (
+            old.box is not None and box_distance_m(old.box, new.box) > SAME_BOX_M):
+        return False  # the old one's box would stay, away from the aircraft
     a, b = {h.key: h.p for h in old.hotspots}, {h.key: h.p for h in new.hotspots}
+    if not a and not b:
+        return True  # no cloud, again
     if not a or not b or set(a.values()) != set(b.values()):
         return False
     differ = len(a.keys() ^ b.keys())
     return differ <= SAME_SPOTS * max(len(a), len(b))
 
 
-def map_extent_km2(points):
-    """The area a RADR sweep covered: its points' box, in km2."""
-    lats = [p.lat for p in points]
-    lons = [p.lon for p in points]
-    if not lats:
-        return 1.0
-    lat_c = math.radians(0.5 * (min(lats) + max(lats)))
-    return ((max(lats) - min(lats)) * 111.32) * ((max(lons) - min(lons)) * 111.32 * math.cos(lat_c))
+def box_distance_m(a, b):
+    """How far apart two boxes' middles are, roughly (m)."""
+    return math.hypot(a[0] - b[0], wrap_lon_deg(a[1] - b[1]) * math.cos(math.radians(a[0]))) * 111320.0
+
+
+def map_box(lat, lon, half_m=CLOUD_MAP_KEEP_M):
+    """The box a map keeps around (lat, lon): (lat, lon, half_lat_deg, half_lon_deg)."""
+    half_lat = half_m / 111320.0
+    return lat, lon, half_lat, min(half_lat / max(math.cos(math.radians(lat)), 1e-6), 180.0)
+
+
+def in_box(box):
+    """The test a RADR point passes to be kept in a box (`map_box`)."""
+    lat0, lon0, half_lat, half_lon = box
+    return lambda lat, lon: abs(lat - lat0) <= half_lat and abs(wrap_lon_deg(lon - lon0)) <= half_lon
+
+
+def box_points(box):
+    """How many of RADR's lattice points a box holds (E7: 1856 m apart both ways)."""
+    from ..engine.cloudmap import LATTICE_M
+    return (2.0 * box[2] * 111320.0 / LATTICE_M) ** 2
 
 
 def base_limits_note():
@@ -430,7 +470,12 @@ class PythonInterface:
         self.out = Injection()
         self.status = Status()
         self.xpsky = SkyReading()
-        self.radar = CloudRadar(log=lambda text: print(f"{TAG} {text}"))
+        self.radar = CloudRadar(port=self.settings.xplane_udp_port, log=lambda text: print(f"{TAG} {text}"))
+        self.pending_map = None  # a cloud map waiting for its thermals' places before it is used
+        self.sweep_box = None  # the box the sweep under way keeps (`map_box`)
+        self.next_sweep_s = None  # when a sweep is wanted again (a failed or interrupted one); None: not
+        self.sweep_failures = 0  # in a row, for the wait before the next
+        self.ahead_keys = set()  # the spots' slots last asked ahead (`ask_ahead`)
         self.output_folder = folder
         self.sky_items = None  # the menu's two lines for the last reading of the weather
         self.markers = TrainingMarkers(SkyObjects(), lambda text: print(f"{TAG} {text}"))
@@ -667,12 +712,12 @@ class PythonInterface:
         return 1
 
     def XPluginDisable(self):
+        self.stop_radar()  # first: nothing after it can leave X-Plane sending
         xp.scheduleFlightLoop(self.loop, 0, 1)
         xp.scheduleFlightLoop(self.tow_prepare_loop, 0, 1)
         xp.scheduleFlightLoop(self.tow_loop, 0, 1)
         self.tow.clear()
         self.sky_view.hide()
-        self.radar.stop()
         self.guard.release()
         self.markers.shutdown()
         self.clouds.shutdown()
@@ -707,6 +752,7 @@ class PythonInterface:
             if placed:
                 self.sky_view.refresh()
             else:
+                self.forget_cloud_map()  # another flight's clouds, maybe elsewhere: read them again
                 self.injector.weather.reset(time.monotonic())
                 self.new_wind()
             self.guard.renew()  # maybe a new weather and its own thermal rate
@@ -831,6 +877,7 @@ class PythonInterface:
         engines = self.io.engine_count()
         glider = self.io.is_glider()
         self.clouds.clear()  # a new flight: X-Plane may have dropped the particles
+        self.forget_cloud_map()  # and X-Plane's clouds are another flight's
         self.injector.drift.reset()  # and the sky starts where the field drew it
         self.injector.reset_field()  # which ground each thermal was born over depends on that
         self.new_wind()
@@ -898,6 +945,8 @@ class PythonInterface:
             return
         if attr == "enabled" and self.settings.enabled:
             self.restart("Enabled ticked again")
+        if attr == "enabled" and not self.settings.enabled:
+            self.pause_sweep(time.monotonic())  # off at once; asked again when it is back on
         if attr == "weather_base_enabled":
             self.injector.weather.reset(time.monotonic())
         if attr == "xpsky_level":
@@ -963,8 +1012,8 @@ class PythonInterface:
 
     def on_write_thermals(self, commandRef, phase, refcon):
         """The thermals alive within 15 km of the aircraft to Output/xp-gliding/thermals.json, each
-        where it is over the ground now, and whether a cloud spot fired it. For checks; logged if
-        it fails."""
+        where it is over the ground now, and whether a cloud spot fired it; and the cloud map's spots
+        to xpsky-clouds.csv. For checks; logged if it fails."""
         if phase != xp.CommandBegin:
             return 1
         try:
@@ -988,6 +1037,8 @@ class PythonInterface:
                            "spots": self.xpsky.spots, "thermals": found}, f)
             print(f"{TAG} write_thermals: {len(found)} thermals ({sum(t['spot'] for t in found)} from cloud spots) "
                   f"to {path}")
+            if injector.spots is not None:
+                self.write_cloud_map(injector.spots)
         except Exception:
             print(f"{TAG} write_thermals failed:\n" + traceback.format_exc())
         return 1
@@ -1282,53 +1333,161 @@ class PythonInterface:
         if day.blue:
             self.forget_cloud_map()  # no cumulus: nothing to put thermals under
         else:
-            self.radar.start(now)  # each reading asks for X-Plane's clouds again
+            self.start_sweep(s, now)  # each reading asks for X-Plane's clouds again
             if injector.spots is not None:
                 r.plan += f"; under {injector.spots.cells} cells of X-Plane's clouds"
         print(f"{TAG} X-Plane's sky: {r.plan} (reading {weather.reads})")
         self.show_sky_lines()
 
+    # --- X-Plane's cloud map (X-Plane's sky, stage 4) ------------------------------
+    #
+    # A RADR sweep (`radar.py`) at each reading of the weather under a cumulus layer, the points kept
+    # in a box 200 km wide around the aircraft as they come. A sweep that does not cover most of its
+    # box gives no map: the one in use stays, and another is asked for later, waiting longer each time.
+    # Another is asked for as the aircraft nears its map's edge, and after one stopped because the
+    # plugin was off. A new map first has its first thermals' places asked of X-Plane, a few a
+    # frame, while the sky in use flies on; then its sky is made in the next slow update. The map
+    # in use has the places of the thermals it will load soon asked the same way. A new flight, or
+    # a jump, forgets it; the plugin's own move near a cloud keeps it.
+
+    def start_sweep(self, s, now):
+        """Ask X-Plane for its cloud map around the aircraft: the points in a box around it."""
+        self.next_sweep_s = None
+        self.sweep_box = map_box(s.lat, s.lon)
+        print(f"{TAG} X-Plane's cloud map: asked of X-Plane at {self.radar.endpoint}")
+        self.radar.start(now, keep=in_box(self.sweep_box))
+
+    def stop_radar(self):
+        """X-Plane told to stop sending, whatever else fails (an error, the plugin stopping)."""
+        try:
+            self.radar.stop()
+        except Exception:
+            print(f"{TAG} error stopping X-Plane's cloud map:\n" + traceback.format_exc())
+
+    def pause_sweep(self, now):
+        """A sweep under way stopped while the plugin is off or inactive; asked again when back."""
+        if self.radar.busy:
+            self.stop_radar()
+            self.next_sweep_s = now
+
     def forget_cloud_map(self):
         """No cloud map: a sweep under way stopped, the spots gone (a new sky follows)."""
-        self.radar.stop()
+        self.stop_radar()
         self.injector.spots = None
+        self.pending_map = None
+        self.next_sweep_s = None
+        self.sweep_failures = 0
+        self.ahead_keys = set()
         self.xpsky.spots = 0
 
-    def take_cloud_map(self):
-        """A RADR sweep has ended: its cloud spots for X-Plane's sky, if it is still that sky."""
+    def sweep_failed(self, now, why):
+        """A sweep that gave no map: the map in use stays (said), another asked for later."""
+        self.sweep_failures += 1
+        wait = min(SWEEP_RETRY_S * 2 ** (self.sweep_failures - 1), SWEEP_RETRY_MAX_S)
+        self.next_sweep_s = now + wait
+        kept = "the map in use stays" if self.injector.spots is not None else "no map yet"
+        print(f"{TAG} X-Plane's cloud map: {why}; {kept}, asked again in {wait:.0f} s")
+
+    def want_sweep(self, s, now):
+        """Once a slow update in X-Plane's sky under cumulus: a sweep again after one failed or was
+        stopped, or as the aircraft nears its map's edge (`CLOUD_MAP_REFRESH_M` from its middle)."""
+        plan = self.injector.plan
+        if self.radar.busy or plan is None or plan.base_msl_m is None:
+            return
+        if self.next_sweep_s is not None:
+            if now >= self.next_sweep_s:
+                self.start_sweep(s, now)
+            return
+        m = self.pending_map or self.injector.spots
+        if m is not None and m.box is not None and box_distance_m(m.box, (s.lat, s.lon)) > CLOUD_MAP_REFRESH_M:
+            print(f"{TAG} X-Plane's cloud map: {CLOUD_MAP_REFRESH_M / 1000:.0f} km from its middle, read again")
+            self.start_sweep(s, now)
+
+    def take_cloud_map(self, now):
+        """A RADR sweep has ended: its cloud spots for X-Plane's sky, if it is still that sky and
+        the sweep covers its box. A new map waits for its thermals' places (`resolve_cloud_map`)."""
+        t0 = time.perf_counter()
         radar, injector, r = self.radar, self.injector, self.xpsky
         plan = injector.plan
-        if radar.result is None:
-            return  # said in the log; the last map, or none, stays
         if plan is None or plan.base_msl_m is None:
             return
-        lat0, lon0 = self.state.lat, self.state.lon
-        dlat = CLOUD_MAP_KEEP_M / 111320.0  # a box, cheap over 72 720 points
-        dlon = dlat / max(math.cos(math.radians(lat0)), 0.01)
-        points = [p for p in radar.result if abs(p.lat - lat0) <= dlat and abs((p.lon - lon0 + 180.0) % 360.0 - 180.0) <= dlon]
+        if radar.result is None:
+            self.sweep_failed(now, "no map from this sweep")
+            return
+        box = self.sweep_box
+        cover = len(radar.result) / box_points(box)
+        if cover < CLOUD_MAP_COVER_MIN:
+            self.sweep_failed(now, f"{radar.why}, {cover:.0%} of its box, too little")
+            return
+        self.sweep_failures = 0
         probe_m = plan.base_msl_m + CLOUD_PROBE_ABOVE_BASE_M
         io = self.io
-        found = CloudMap(points, LEVEL_SPOTS.get(plan.level, LEVEL_SPOTS["medium"]),
-                         cloud_at=lambda lat, lon: io.cloud_at(lat, lon, probe_m),
-                         extent_km2=map_extent_km2(radar.result))
+        found = CloudMap(radar.result, LEVEL_SPOTS.get(plan.level, LEVEL_SPOTS["medium"]),
+                         cloud_at=lambda lat, lon: io.cloud_at(lat, lon, probe_m), probe_m=probe_m, box=box)
         r.map_sweeps += 1
         r.map_points = len(radar.result)
-        old = injector.spots
+        old = self.pending_map or injector.spots
         if old is not None and same_spots(old, found):
-            # The same clouds: the sky stays, with no new load (about 0.1 s of a frame).
+            # The same clouds: the sky stays, with no new load.
+            r.map_us = (time.perf_counter() - t0) * 1e6
             print(f"{TAG} X-Plane's cloud map: {radar.why}; the same clouds as before "
                   f"({found.cells} cells against {old.cells}), the sky stays")
             return
-        injector.spots = found if len(found) else None
+        found.adopt(injector.spots)
+        found.adopt(self.pending_map)
+        self.pending_map = found
+        field = injector.field
+        if field is not None and len(found):
+            st, c = self.state, field.config
+            lat, lon = injector.drift.to_air(st.lat, st.lon)
+            found.queue(c, hotspot_keys(found, c, c.range_m, st.sky_t_s, lat, lon, injector.drift.to_ground_at,
+                                        SPOT_KEY), st.lat, st.lon)
+        r.map_us = (time.perf_counter() - t0) * 1e6
+        print(f"{TAG} X-Plane's cloud map: {radar.why}, {cover:.0%} of its box; {found.cells} cells with cloud "
+              f"hold {len(found)} cloud spots (level {plan.level}), probed {probe_m:.0f} m MSL; "
+              f"{found.queued} thermals' places to ask first")
+
+    def resolve_cloud_map(self):
+        """Every frame, a few of X-Plane's cloud at a point: the places of a new map's thermals, then
+        it is used (a new sky in the next slow update); the map in use's ahead of time."""
+        pending, spots = self.pending_map, self.injector.spots
+        m = pending if pending is not None and pending.queued else spots
+        if m is not None and m.queued:
+            self.xpsky.probe_calls += m.resolve(PROBES_PER_FRAME)
+        if pending is not None and not pending.queued:
+            self.pending_map = None
+            self.use_cloud_map(pending)
+
+    def use_cloud_map(self, found):
+        """A map whose first thermals' places are known: in use. One with no cloud too: X-Plane
+        draws none there, so neither do the field's carriers."""
+        injector, r = self.injector, self.xpsky
+        injector.spots = found
+        self.ahead_keys = set()
         r.spots = len(found)
-        print(f"{TAG} X-Plane's cloud map: {radar.why}; {found.cells} cells with cloud hold {len(found)} "
-              f"cloud spots (level {plan.level}), probed {probe_m:.0f} m MSL")
         r.plan = r.plan.split("; under ")[0] + f"; under {found.cells} cells of X-Plane's clouds"
+        print(f"{TAG} X-Plane's cloud map in use: {found.cells} cells, {len(found)} cloud spots")
         self.show_sky_lines()
-        self.write_cloud_map(found)
+        self.next_slow = 0.0  # its sky at once
+
+    def ask_ahead(self, s):
+        """Once a slow update: queue the places of the thermals the map in use will load soon, half
+        a slot ahead and a little beyond the field's range, so loading them seldom asks."""
+        spots, field = self.injector.spots, self.injector.field
+        if spots is None or field is None or field.spots is not spots:
+            return
+        c = field.config
+        lat, lon = self.injector.drift.to_air(s.lat, s.lon)
+        keys = hotspot_keys(spots, c, c.range_m + PROBE_AHEAD_M, s.sky_t_s + 0.5 * c.slot_s, lat, lon,
+                            self.injector.drift.to_ground_at, SPOT_KEY)
+        new = keys - self.ahead_keys
+        if new:
+            spots.queue(c, new, s.lat, s.lon)
+        self.ahead_keys = keys
+        self.xpsky.probe_calls_loading = spots.calls_loading
 
     def write_cloud_map(self, found):
-        """The spots of the last sweep in Output/xp-gliding/xpsky-clouds.csv, for checks and tools."""
+        """The spots of the map in use in Output/xp-gliding/xpsky-clouds.csv, for checks and tools."""
         path = os.path.join(self.output_folder, "xpsky-clouds.csv")
         try:
             with open(path, "w", encoding="utf-8") as f:
@@ -1358,7 +1517,9 @@ class PythonInterface:
         try:
             return self.step()
         except Exception:
-            # Never leave a half-working force behind, and never log every frame.
+            # Never leave a half-working force behind, and never log every frame. X-Plane is told
+            # to stop sending first, whatever fails after.
+            self.stop_radar()
             self.failed = True
             self.failures += 1
             again = ("it starts again with a new flight or aircraft, or by unticking and ticking Enabled"
@@ -1408,11 +1569,17 @@ class PythonInterface:
             print(f"{TAG} and clearing the tow rope failed too:\n" + traceback.format_exc())
 
     def step(self):
+        t0 = time.perf_counter()  # the whole frame's work, X-Plane's cloud map's too
         st = self.settings
         now = time.monotonic()
-        if self.radar.busy and self.radar.poll(now):
-            self.take_cloud_map()
         active = st.enabled and self.eligible
+        if self.radar.busy:
+            if not active:
+                self.pause_sweep(now)  # off or not a glider: not sending, asked again when back
+            elif self.radar.poll(now):
+                self.take_cloud_map(now)
+        if active and (self.pending_map is not None or self.injector.spots is not None):
+            self.resolve_cloud_map()
         self.guard.want(active and st.thermals_enabled, now)
         markers = active and st.thermals_enabled and st.markers_enabled
         if not markers and self.markers.shown:
@@ -1424,11 +1591,12 @@ class PythonInterface:
         if not active or self.io.frozen():
             self.status.active = 0
             self.out.clear()
+            self.timed(t0)
             return -1
-        t0 = time.perf_counter()
         s = self.io.read_state(self.state)
         if not self.injector.readings_ok(s):
             self.out.clear()
+            self.timed(t0)
             return -1
         self.injector.carry(s)
         if now >= self.next_lean:
@@ -1447,12 +1615,17 @@ class PythonInterface:
             self.next_clouds = now + CLOUDS_PERIOD_S
             if (st.weather_base_enabled or st.xpsky_level) and self.injector.weather.due(now):
                 self.read_weather(s, now)
+            t_slow = time.perf_counter()
             self.injector.slow_update(s, self.io.sky_layers())
+            self.status.slow_us_max = max(self.status.slow_us_max, (time.perf_counter() - t_slow) * 1e6)
             if self.injector.jumped and not self.just_placed(now):
                 self.forget_cloud_map()  # a reload makes other clouds (E2): read them again
                 self.injector.weather.reset(now)  # a new place or time: read its weather
                 self.hud.reset_instruments()  # and the vario's average starts over
                 self.new_wind()
+            elif st.xpsky_level:
+                self.want_sweep(s, now)
+                self.ask_ahead(s)
             zi = self.injector.zi_m
             if zi != self.sky_zi_m:
                 if self.sky_zi_m is not None:
@@ -1475,8 +1648,13 @@ class PythonInterface:
         self.injector.step(s, self.out)
         self.io.apply(self.out)
         self.status.active = 1
+        self.timed(t0, smooth=True)
+        return -1
+
+    def timed(self, t0, smooth=False):
+        """A frame's time: the slowest's, and the smoothed of the frames that fly."""
         us = (time.perf_counter() - t0) * 1e6
-        self.status.frame_us += 0.02 * (us - self.status.frame_us)
+        if smooth:
+            self.status.frame_us += 0.02 * (us - self.status.frame_us)
         if us > self.status.frame_us_max:
             self.status.frame_us_max = us
-        return -1

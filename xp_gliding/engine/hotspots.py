@@ -112,6 +112,8 @@ def load(path):
 class HotspotSet:
     """The hotspots of one file, indexed by place, and the thermals they fire."""
 
+    margin_m = 2.0 * RADIUS_M  # its thermals start this near it, at most, with room to spare
+
     def __init__(self, hotspots, skipped=0, name=""):
         self.hotspots = list(hotspots)
         self.skipped = int(skipped)
@@ -129,23 +131,31 @@ class HotspotSet:
         return math.floor(lat / INDEX_DEG), math.floor(wrap_lon_deg(lon) / INDEX_DEG)
 
     def near(self, lat, lon, range_m):
-        """Indices of the hotspots within range_m of (lat, lon) on the ground."""
+        """Indices of the hotspots within range_m of (lat, lon) on the ground.
+
+        The index's cells around the place, each once; where those would be more than the cells the
+        index holds (toward the poles, where a cell narrows to nothing), the cells it holds in the
+        rows within reach instead, so the cost stays the index's size at most."""
         m, n = radii_of_curvature(lat)
         cos_lat = max(math.cos(math.radians(lat)), 1e-6)
         di = math.ceil(range_m / (math.radians(INDEX_DEG) * m))
         dj = math.ceil(range_m / (math.radians(INDEX_DEG) * n * cos_lat))
         i0, j0 = self._cell(lat, lon)
         cells_around = round(360.0 / INDEX_DEG)
+        if (2 * di + 1) * min(2 * dj + 1, cells_around) > len(self._index):
+            buckets = (ks for (i, _), ks in self._index.items() if i0 - di <= i <= i0 + di)
+        else:
+            js = {(j + cells_around // 2) % cells_around - cells_around // 2  # across 180°, once each
+                  for j in range(j0 - min(dj, cells_around // 2), j0 + min(dj, cells_around // 2) + 1)}
+            buckets = (self._index.get((i, j), ()) for i in range(i0 - di, i0 + di + 1) for j in js)
         found = []
-        for i in range(i0 - di, i0 + di + 1):
-            for j in range(j0 - dj, j0 + dj + 1):
-                jj = (j + cells_around // 2) % cells_around - cells_around // 2  # across 180°
-                for k in self._index.get((i, jj), ()):
-                    h = self.hotspots[k]
-                    de = math.radians(wrap_lon_deg(h.lon - lon)) * n * cos_lat
-                    dn = math.radians(h.lat - lat) * m
-                    if de * de + dn * dn <= range_m * range_m:
-                        found.append(k)
+        for ks in buckets:
+            for k in ks:
+                h = self.hotspots[k]
+                de = math.radians(wrap_lon_deg(h.lon - lon)) * n * cos_lat
+                dn = math.radians(h.lat - lat) * m
+                if de * de + dn * dn <= range_m * range_m:
+                    found.append(k)
         return found
 
     def area_km2(self):
@@ -176,7 +186,7 @@ class HotspotSet:
             return found
         if len(self._cycles) >= CHAIN_CACHE:
             self._cycles.clear()
-        rng = SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, h.key[0], h.key[1], chunk))
+        rng = self._cycle_rng(config, h, chunk)
         mean_pause = 0.5 * (life_lo + life_hi) * (1.0 - duty(h.p)) / duty(h.p)
         start = chunk_start(h.lon, chunk)
         end = start + DAY_S
@@ -191,11 +201,16 @@ class HotspotSet:
         self._cycles[key] = found
         return found
 
-    def generate(self, config, index, slot, air_at=None, cycle=None):
+    def _cycle_rng(self, config, h, chunk):
+        """The stream of a hotspot's cycle over day `chunk`."""
+        return SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, h.key[0], h.key[1], chunk))
+
+    def generate(self, config, index, slot, air_at=None, cycle=None, accept=None):
         """Thermals of hotspot `index` born in time slot `slot`. Pure function of its arguments.
 
         air_at(lat, lon, t) gives where a point of the ground at time t is in the air's frame;
         None: no wind, the same place. cycle: the sky's `DayCycle`, for each thermal's depth.
+        accept: not used: a hotspot file's places are the pilot's, on land.
         """
         h = self.hotspots[index]
         if config.depth_cycle and cycle is None:

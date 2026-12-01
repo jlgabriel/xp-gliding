@@ -71,8 +71,10 @@ hotspots says they start, and no random field. Those are placed on the ground an
 the air's frame by `air_at`, so the field asks `ground_at` where the glider is over the ground.
 
 X-Plane's sky with its cloud map (`ThermalField` with `spots`, `cloudmap.py`): the random field
-stays, usually with its cloud carriers left out (`SkyProfile.carrier_keep`), and the cloud spots'
-thermals come on top, under X-Plane's clouds; the sink between thermals counts both.
+stays, usually with its cloud carriers left out (`SkyProfile.carrier_keep`) over the ground the map
+covers, and the cloud spots' thermals come on top, under X-Plane's clouds; the sink between thermals
+counts both, as over the map (beyond it, where the carriers are back, it is a little weak). Cloud
+spots get the water's `accept` as the field's own thermals do.
 
 Not modeled yet: terrain triggers. Ground where no
 thermal is born (the adapter: water) is excluded with an optional `accept(lat, lon, birth)`
@@ -406,11 +408,12 @@ def tile_area_m2(i, j, tile_deg):
     return (m * d) * (n * math.cos(math.radians(lat_c)) * d)
 
 
-def generate_tile(config, i, j, slot, accept=None, cycle=None):
+def generate_tile(config, i, j, slot, accept=None, cycle=None, carriers_out=None):
     """Thermals born in tile (i, j) during time slot `slot`. Pure function.
 
     cycle: the sky's `DayCycle`, which gives each thermal its depth with `config.depth_cycle`;
-    made here if not given.
+    made here if not given. carriers_out(lat, lon, birth): where the sky's `carrier_keep` applies
+    (X-Plane's cloud map, where it has one); None: everywhere.
     """
     if config.depth_cycle and cycle is None:
         cycle = config.cycle()
@@ -443,7 +446,8 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None):
         wgain = min(max(rng.lognormal_unit_mean(config.wgain_sigma), WGAIN_RANGE[0]), WGAIN_RANGE[1])
         rgain = min(max(rng.lognormal_unit_mean(config.rgain_sigma), RGAIN_RANGE[0]), RGAIN_RANGE[1])
         if is_carrier(wgain, rgain, life):
-            if keep is not None and keep.uniform() >= sky.carrier_keep:
+            if (keep is not None and keep.uniform() >= sky.carrier_keep
+                    and (carriers_out is None or carriers_out(lat, lon, birth))):
                 continue
             gain, stretch = sky.carrier_gain, sky.carrier_stretch
         else:
@@ -471,11 +475,11 @@ def hotspot_keys(hotspots, config, range_m, t, lat, lon, ground_at=None, prefix=
     ground_at(lat, lon, t) carries a point of the air to the ground; None: no wind.
     """
     s = math.floor(t / config.slot_s)
-    reach = range_m + HOTSPOT_MARGIN_M
+    reach = range_m + getattr(hotspots, "margin_m", HOTSPOT_MARGIN_M)
+    grounds = {(lat, lon)} if ground_at is None else {ground_at(lat, lon, t - 0.5 * k * config.slot_s)
+                                                       for k in range(5)}
     found = set()
-    for k in range(5):
-        when = t - 0.5 * k * config.slot_s
-        glat, glon = (lat, lon) if ground_at is None else ground_at(lat, lon, when)
+    for glat, glon in grounds:  # each place once: in calm air they are all the same
         found.update(hotspots.near(glat, glon, reach))
     return {(prefix, index, slot) for index in found for slot in (s - 1, s)}
 
@@ -561,8 +565,15 @@ class ThermalField:
         if key[0] == HOTSPOT_KEY:
             return self.hotspots.generate(self.config, key[1], key[2], self.air_at, self.cycle)
         if key[0] == SPOT_KEY:
-            return self.spots.generate(self.config, key[1], key[2], self.air_at, self.cycle)
-        return generate_tile(self.config, *key, accept=self.accept, cycle=self.cycle)
+            return self.spots.generate(self.config, key[1], key[2], self.air_at, self.cycle, self.accept)
+        return generate_tile(self.config, *key, accept=self.accept, cycle=self.cycle,
+                             carriers_out=None if self.spots is None else self._in_map)
+
+    def _in_map(self, lat, lon, birth):
+        """Is a thermal of the air at (lat, lon), born then, over ground the cloud map covers?"""
+        if self.ground_at is not None:
+            lat, lon = self.ground_at(lat, lon, birth)
+        return self.spots.covers(lat, lon)
 
     def update(self, t, lat, lon):
         """Load tiles and slots around (lat, lon) at time t, drop the rest.

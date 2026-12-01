@@ -1,6 +1,7 @@
 """X-Plane's cloud map as cloud spots (engine/cloudmap.py, field.ThermalField with spots)."""
 
 import math
+import struct
 
 import pytest
 
@@ -93,8 +94,10 @@ def test_a_thermal_is_born_in_its_cell_where_x_plane_has_most_cloud():
     assert len(found_plain) > 20
     # Where none of the points drawn has cloud, no thermal: 1 - (3/4)^6 = 0.82 of them are born.
     assert 0.6 * len(found_plain) < len(found) < len(found_plain)
+    lat_c, lon_c = plain.hotspots[0].lat, plain.hotspots[0].lon  # the cell's, within 93 m of the point
+    assert abs(lat_c - LAT) * 111320.0 < 93.0 and abs(lon_c - LON) * 111320.0 * math.cos(math.radians(LAT)) < 93.0
     for t in found_plain + found:
-        assert abs(t.lat - LAT) <= half_lat and abs(t.lon - LON) <= half_lon
+        assert abs(t.lat - lat_c) <= half_lat and abs(t.lon - lon_c) <= half_lon
     assert all(t.lat > LAT and t.lon > LON for t in found)
     # The same draws: what X-Plane says chooses among them and moves nothing else.
     assert {(t.birth, t.wgain, t.rgain) for t in found} <= {(t.birth, t.wgain, t.rgain) for t in found_plain}
@@ -179,3 +182,221 @@ def test_a_hotspot_flight_has_no_spots():
     hs = h.HotspotSet([h.Hotspot(LAT, LON, 1100.0, 1.0)])
     field = f.ThermalField(c, LocalFrame(LAT, LON), hotspots=hs, spots=cm.CloudMap(lattice({(0, 0): 0.5}), ONE))
     assert field.spots is None
+
+
+# --- the audit of 2026-12-01 ------------------------------------------------------------------------
+
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def next_f32(x):
+    return struct.unpack("<f", struct.pack("<I", struct.unpack("<I", struct.pack("<f", x))[0] + 1))[0]
+
+
+def thermals_of(m, c, slots):
+    return sorted((t.lat, t.lon, t.birth) for k in range(len(m)) for s in slots for t in m.generate(c, k, s))
+
+
+def test_a_cell_is_the_same_spot_whatever_the_last_bit_of_its_floats():
+    """A one-ULP change of a float32 longitude reseeded the spot's cycle. RADR's latitudes are whole
+    minutes (the map of 2026-12-01), its longitudes anywhere: 1856 m east-west."""
+    c = config()
+    slot = math.floor(NOON / c.slot_s)
+    lat, lon = f32(round(LAT * 60.0) / 60.0), f32(LON)
+    a = cm.CloudMap([cm.CloudPoint(lat, lon, 2750.0, 3250.0, 0.5)], MEDIUM)
+    b = cm.CloudMap([cm.CloudPoint(next_f32(lat), next_f32(lon), 2750.0, 3250.0, 0.5)], MEDIUM)
+    assert a.keys() == b.keys()
+    ta = [(t.birth, t.wgain) for k in range(len(a)) for s in (slot - 1, slot) for t in a.generate(c, k, s)]
+    tb = [(t.birth, t.wgain) for k in range(len(b)) for s in (slot - 1, slot) for t in b.generate(c, k, s)]
+    assert ta and ta == tb
+
+
+def test_each_spot_of_a_cell_and_each_cell_has_its_own_key():
+    shares = {(i, j): 0.5 for i in range(-3, 4) for j in range(-3, 4)}
+    m = cm.CloudMap(lattice(shares), cm.LEVEL_SPOTS["low"])
+    assert len(m.keys()) == len(m) == 4 * 49
+
+
+def test_180_east_and_west_are_one_cell():
+    m = cm.CloudMap([cm.CloudPoint(10.0, 180.0, 2750.0, 3250.0, 0.5),
+                     cm.CloudPoint(10.0, -180.0, 2750.0, 3250.0, 0.5)], ONE)
+    assert m.cells == 1 and m.points == 1
+    assert cm.cell_key(10.0, 179.99999) == cm.cell_key(10.0, -180.0)
+
+
+def test_a_spots_cycle_is_its_own_not_a_hotspot_files_at_the_same_place():
+    from xp_gliding.engine import hotspots as h
+    c = config()
+    spot = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.5)], (1, 0.7))
+    kk7 = h.HotspotSet([h.Hotspot(LAT, LON, 1100.0, 0.7)])
+    chunk = h.chunk_of(LON, NOON)
+    assert spot.cycle_of(c, 0, chunk) != kk7.cycle_of(c, 0, chunk)
+
+
+@pytest.mark.parametrize("answer", [None, math.nan, math.inf, "not a number"])
+def test_no_answer_from_x_plane_places_a_thermal_as_without_it(answer):
+    """None from the SDK became -1 and no thermal was ever born; an exception took the first."""
+    c = config()
+    centre = cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.5)
+    m = cm.CloudMap([centre], ONE, cloud_at=lambda lat, lon: answer)
+    plain = cm.CloudMap([centre], ONE)
+    got = [(t.lat, t.lon) for s in range(10) for t in m.generate(c, 0, s)]
+    assert got and got == [(t.lat, t.lon) for s in range(10) for t in plain.generate(c, 0, s)]
+
+
+def test_an_infinite_answer_does_not_outrank_a_real_one():
+    calls = []
+
+    def cloud_at(lat, lon):
+        calls.append((lat, lon))
+        return math.inf if len(calls) % cm.TRIES == 1 else (0.3 if len(calls) % cm.TRIES == 4 else 0.0)
+
+    m = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.5)], ONE, cloud_at=cloud_at)
+    places = [(LAT + k * 1e-4, LON) for k in range(cm.TRIES)]
+    assert m._cloudiest(places) == places[3]
+
+
+def test_a_birth_is_asked_about_once_and_keeps_its_place_when_the_field_is_built_again():
+    """A rebuilt field asked X-Plane again and could move a thermal the pilot was in."""
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    answers = {"v": 0.5}
+    m = cm.CloudMap(lattice({(i, j): 0.5 for i in range(-1, 2) for j in range(-1, 2)}), ONE,
+                    cloud_at=lambda lat, lon: answers["v"] if lat > LAT else 0.0)
+    frame = LocalFrame(LAT, LON)
+    first = f.ThermalField(c, frame, spots=m)
+    first.update(NOON, LAT, LON)
+    calls = m.calls
+    assert calls and m.calls_loading == calls  # nothing asked ahead here: all while loading
+    answers["v"] = 0.0  # X-Plane's clouds gone since: a new ask would find none
+    again = f.ThermalField(c, frame, spots=m)
+    again.update(NOON, LAT, LON)
+    assert m.calls == calls
+    assert sorted((t.lat, t.lon) for t in first.thermals()) == sorted((t.lat, t.lon) for t in again.thermals())
+
+
+def test_asked_ahead_nearest_first_a_few_at_a_time_and_loading_asks_nothing_more():
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    asked = []
+
+    def cloud_at(lat, lon):
+        asked.append((lat, lon))
+        return 0.5
+
+    shares = {(i, j): 0.5 for i in range(-4, 5) for j in range(-4, 5)}
+    m = cm.CloudMap(lattice(shares), MEDIUM, cloud_at=cloud_at)
+    keys = f.hotspot_keys(m, c, c.range_m, NOON, LAT, LON, prefix=f.SPOT_KEY)
+    m.queue(c, keys, LAT, LON)
+    assert m.queued > 10
+    first = m.resolve(12)
+    assert 12 <= first < 12 + cm.TRIES and len(asked) == first
+    assert max(abs(lat - LAT) for lat, _ in asked) < 1.5 * STEP  # the nearest cells first
+    while m.queued:
+        m.resolve(12)
+    field = f.ThermalField(c, LocalFrame(LAT, LON), spots=m)
+    calls = m.calls
+    field.update(NOON, LAT, LON)
+    assert m.calls == calls and m.calls_loading == 0
+    assert sum(len(ts) for key, ts in field._tiles.items() if key[0] == f.SPOT_KEY) > 0
+
+
+def test_a_later_map_takes_over_what_was_found_only_at_the_same_height():
+    c = config()
+    m = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.5)], ONE, cloud_at=lambda lat, lon: 0.5, probe_m=2850.0)
+    for s in range(10):
+        m.generate(c, 0, s)
+    same = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.4)], ONE, cloud_at=lambda lat, lon: 0.0, probe_m=2850.0)
+    same.adopt(m)
+    assert same._resolved == m._resolved
+    higher = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.4)], ONE, cloud_at=lambda lat, lon: 0.0, probe_m=3350.0)
+    higher.adopt(m)
+    assert not higher._resolved
+
+
+def test_a_spots_thermal_over_water_is_not_born():
+    """The spots bypassed the water: the field's `accept` now sees them, in the air's frame."""
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    shares = {(i, j): 0.5 for i in range(-1, 2) for j in range(-1, 2)}
+    seen = []
+
+    def wet(lat, lon, birth):
+        seen.append((lat, lon, birth))
+        return False
+
+    field = f.ThermalField(c, LocalFrame(LAT, LON), accept=wet, spots=cm.CloudMap(lattice(shares), ONE))
+    field.update(NOON, LAT, LON)
+    assert not any(ts for key, ts in field._tiles.items() if key[0] == f.SPOT_KEY)
+    assert any(abs(lat - LAT) < 2 * STEP and abs(lon - LON) < 2 * STEP for lat, lon, _ in seen)
+
+
+def test_the_spots_sink_is_counted_over_the_maps_own_area():
+    """The spots' duty came from the kept box and the area from the whole sweep, a sixth of it."""
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    shares = {(i, j): (0.5 if (i + j) % 5 == 0 else 0.0) for i in range(-20, 21) for j in range(-20, 21)}
+    m = cm.CloudMap(lattice(shares), MEDIUM)
+    assert m.points == 41 * 41
+    assert m.area_km2() == pytest.approx(41 * 41 * 1.856 ** 2)
+    alive = sum(h.p for h in m.hotspots) / m.area_km2()
+    assert m.alive_per_km2() == pytest.approx(alive)
+    plain = f.ThermalField(c, LocalFrame(LAT, LON))
+    field = f.ThermalField(c, LocalFrame(LAT, LON), spots=m)
+    from xp_gliding.engine.hotspots import carrier_mean_flux
+    added = alive * 1e-6 * f.MEAN_LIFE_FLUX * carrier_mean_flux(c) * c.sky.carrier_gain * c.sky.carrier_stretch ** 2
+    assert field._flux_density - plain._flux_density == pytest.approx(added)
+
+
+def test_the_field_keeps_its_carriers_beyond_the_maps_box():
+    """Outside what the map covers it says nothing: the field's own cloud thermals are there."""
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    box = (LAT, LON, 0.2, 0.2 / math.cos(math.radians(LAT)))
+    m = cm.CloudMap(lattice({(0, 0): 0.5}), ONE, box=box)
+    field = f.ThermalField(c, LocalFrame(LAT, LON), spots=m)
+    i_in, j_in = math.floor(LAT / c.tile_deg), math.floor(LON / c.tile_deg)
+    i_out = math.floor((LAT + 0.5) / c.tile_deg)
+    inside = [t for s in range(20, 60) for t in field._generate((i_in, j_in, s))]
+    outside = [t for s in range(20, 60) for t in field._generate((i_out, j_in, s))]
+    assert not any(f.is_carrier(t.wgain, t.rgain, t.death - t.birth) for t in inside)
+    assert any(f.is_carrier(t.wgain, t.rgain, t.death - t.birth) for t in outside)
+    assert m.covers(LAT + 0.1, LON) and not m.covers(LAT + 0.3, LON)
+    assert m.covers(LAT, LON + 0.2) and not m.covers(LAT, LON + 0.3)
+
+
+def test_near_the_pole_looking_for_spots_stays_cheap_and_inside_the_globe():
+    """At 89.99 degrees the five searches made about half a million lookups."""
+    from xp_gliding.engine import hotspots as h
+    lat = 89.99
+    points = [cm.CloudPoint(lat - i * STEP / 4, lon, 2750.0, 3250.0, 0.5) for i in range(3) for lon in (-170.0, 0.0, 90.0)]
+    m = cm.CloudMap(points, ONE)
+    lookups = []
+    index = m._index
+
+    class Counting(dict):
+        def get(self, key, default=None):
+            lookups.append(key)
+            return dict.get(self, key, default)
+
+        def items(self):
+            lookups.append("items")
+            return dict.items(self)
+
+    m._index = Counting(index)
+    c = config()
+    keys = f.hotspot_keys(m, c, c.range_m, NOON, lat, 10.0, prefix=f.SPOT_KEY)
+    assert len(lookups) <= 5 and {k[1] for k in keys} == set(range(len(m)))
+    for k in range(len(m)):
+        for s in range(30, 40):
+            for t in m.generate(c, k, s):
+                assert -90.0 <= t.lat <= 90.0 and -180.0 <= t.lon < 180.0
+
+
+def test_the_same_ground_is_searched_once_in_calm_air():
+    from xp_gliding.engine import hotspots as h
+    hs = h.HotspotSet([h.Hotspot(LAT, LON, 1100.0, 1.0)])
+    calls = []
+    near = hs.near
+    hs.near = lambda *args: calls.append(args) or near(*args)
+    f.hotspot_keys(hs, config(), 10000.0, NOON, LAT, LON)
+    assert len(calls) == 1
+    calls.clear()
+    f.hotspot_keys(hs, config(), 10000.0, NOON, LAT, LON, ground_at=lambda lat, lon, t: (lat, lon + t * 1e-6))
+    assert len(calls) == 5

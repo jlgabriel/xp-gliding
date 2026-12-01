@@ -1,33 +1,43 @@
 """X-Plane's own cloud map: where X-Plane draws its cumulus, as places that fire thermals.
 
-X-Plane answers a "RADR" request on its network port with a lattice of points around the aircraft
-(Laminar, "Exchanging Data with X-Plane"): each with its longitude, latitude, cloud base and top
-(m MSL, in 500 m boxes) and the share of cloud seen from above. Measured in X-Plane 12.4.4 (E7,
-2026-12-01): a lattice of one minute of latitude (1.86 km), 443 x 560 km around the aircraft; a
-point's share follows the cloud drawn in its cell (correlation 0.80), masses over 2 km are all
-there, clouds under 1 km almost never (the interfaces do not see them).
+X-Plane's RADR network output (`adapter/radar.py`) gives a lattice of points around the aircraft,
+each with its longitude, latitude, cloud base and top (m MSL) and the share of cloud seen from
+above (Laminar, "Exchanging Data with X-Plane"). Measured here in X-Plane 12.4.4 (E7, 2026-12-01):
+a lattice of one minute of latitude, 1856 m both ways, 443 x 560 km around the aircraft, base and
+top in 500 m boxes; a point's share follows the cloud drawn in its cell (correlation 0.80), masses
+over 2 km are all there, clouds under 1 km almost never. The map is the points the plugin keeps
+around the aircraft (a box, `box`), clear ones included: it covers that box, and outside it the
+field keeps its own cloud thermals (`covers`).
 
 Each lattice cell with a share over `CELL_MIN` holds **cloud spots**: hotspots (`hotspots.py`) that
 fire thermals one at a time, in cycles, the share of the time each works the level's. A cell all
 cloud has the level's number of spots, one partly cloud fewer, at least one (`spots_in`), so a cloud
-has several thermals at once and a mass several cells wide many. A spot is keyed by its cell and
-its number in it, so the same cell in a later sweep has the same spots, with the same thermals; a
-share that moved a little changes at most the count, and the spots kept keep their cycles.
+has several thermals at once and a mass several cells wide many. A spot is its cell and its number
+in it (`cell_key`: the place to a tenth of a minute, the longitude wrapped), so the same cell in a
+later sweep has the same spots, with the same thermals, whatever the last bits of its floats; a
+share that moved a little changes at most the count, and the spots kept keep their cycles. Their
+cycles and thermals have streams of their own (`SPOT_STREAM`), apart from any hotspot file's.
 
 The numbers: the random field at medium has about 0.5 thermals per km2 that would carry a cloud
 (zi 1850 m), and X-Plane drew cloud over 16 % of the ground under a 0.4 layer (E7, 2026-12-01). One
 spot per cell all cloud left about a twentieth of those (7 thermals against 340 blue ones in a
 45 x 26 km picture, the first check); the levels' counts put about 1 to 3 at once in a cell all
 cloud (0.3 to 0.9 a km2 of cloud), dense enough that a cloud works, not so dense that its thermals
-melt into one.
+melt into one. The sink between thermals counts them over the map's own area, its points' cells
+(`area_km2`); a thermal not born for want of cloud (below) still counts there, so where many are
+not the sink is a little more than theirs.
 
 A spot's thermal is born in its cell, where X-Plane has cloud: `TRIES` points drawn in the cell,
-and with `cloud_at(lat, lon)` (X-Plane's cloud at a point, from the adapter) the one with the most
-cloud is taken; if none has any, the thermal is not born (a cell with cloud only at its edge would
-put it on clear ground: 43 % of them under cloud in the second check, against 96 %); without
-`cloud_at`, or if it never answers, the first. All the draws are made first, so `cloud_at` never moves the
-random stream: the same map, seed and date give the same thermals, and what X-Plane says only
-chooses among them.
+and with `cloud_at(lat, lon)` (X-Plane's cloud at a point, from the adapter: `precip_rate_alt`, which
+Laminar documents as precipitation at altitude and which E7 found inside the drawn clouds) the one
+with the most cloud is taken; if none has any, the thermal is not born (a cell with cloud only at
+its edge would put it on clear ground: 43 % of them under cloud in the second check, against 96 %).
+An answer that is None, not a number or not finite is no answer; if no point has one, or without
+`cloud_at`, the first point. All the draws are made first, so `cloud_at` never moves the random
+stream. Each birth is asked about once for a map: what it found is kept (`resolve`), so the same
+map gives the same thermal however often the field is built again, and a later map takes over what
+was found for the spots it keeps (`adopt`). The plugin asks ahead, a few a frame (`queue`,
+`resolve`), so that loading thermals seldom has to; the sun is read at the cell, before asking.
 
 No wind yet: a spot's thermal is placed in the air where its ground is at its birth (`air_at`), as a
 hotspot's. X-Plane's clouds drift at about twice the wind (E2, E7), so in wind its thermals would
@@ -36,6 +46,7 @@ leave their cloud: the next step.
 Pure Python: no `xp`.
 """
 
+import collections
 import math
 
 from . import sun
@@ -47,9 +58,14 @@ from .rng import SplitMix64, hash_key
 CELL_MIN = 0.02  # a share of cloud over this is cloud (E7: X-Plane's own boundary)
 SHARE_FULL = 0.3  # from this share a cell is all cloud in a picture (E7: 0.94-1.00)
 LATTICE_DEG = 1.0 / 60.0  # one minute of latitude
+LATTICE_M = 1856.0  # the same both ways (E7)
+CELL_KM2 = (LATTICE_M / 1000.0) ** 2
 TRIES = 6  # points drawn in the cell for each thermal, the cloudiest taken
-SPOT_STREAM = 0x53504F54  # part of every spot thermal's key, beside the hotspots'
-SPOT_KEY_STEP_DEG = 1e-4  # a cell's spots stand this far apart (11 m), which keys each its own
+SPOT_STREAM = 0x53504F54  # part of every spot's key, beside the hotspots'
+CYCLE_STREAM = 1  # and of its cycle's, apart from its thermals'
+KEY_PER_DEG = 600.0  # a cell's key: its place to a tenth of a minute (185 m or less)
+MARGIN_M = 1400.0  # a spot's thermals are born within its cell: half its diagonal, 1312 m
+RESOLVED_MAX = 200000  # births whose place is kept, at most (a long flight keeps some thousands)
 
 # Per level: spots in a cell all cloud, and the share of the time each works (first guesses: "lift
 # under most clouds on low and about half on high", the spec's criterion).
@@ -64,6 +80,14 @@ def spots_in(share, full_count):
     return max(1, round(full_count * min(1.0, share / SHARE_FULL)))
 
 
+def cell_key(lat, lon):
+    """A lattice point's canonical key: its place to a tenth of a minute, the longitude wrapped so
+    that 180 E and 180 W are one. The lattice's points are 1856 m apart, so no two share a key."""
+    half = round(180.0 * KEY_PER_DEG)
+    j = round(wrap_lon_deg(lon) * KEY_PER_DEG)
+    return round(lat * KEY_PER_DEG), (j + half) % (2 * half) - half
+
+
 class CloudPoint:
     """One point of X-Plane's map: lat, lon (degrees), base and top (m MSL), share of cloud (0-1)."""
 
@@ -76,97 +100,214 @@ class CloudPoint:
         self.top_m = float(top_m)
         self.share = float(share)
 
+    def valid(self):
+        return (math.isfinite(self.lat) and math.isfinite(self.lon) and abs(self.lat) <= 90.0
+                and abs(self.lon) <= 180.0 and math.isfinite(self.share) and math.isfinite(self.base_m))
+
 
 class CloudMap(HotspotSet):
     """X-Plane's cloud map as cloud spots (a `HotspotSet`).
 
-    points: `CloudPoint`s of one sweep. level: (spots in a cell all cloud, duty), `LEVEL_SPOTS`'s.
-    cloud_at(lat, lon):
-    X-Plane's cloud at a point, any number, more is more cloud; None: the first point drawn.
-    extent_km2: the area the sweep covered, over which the spots' thermals are counted for the sink
-    between thermals; None: the points' bounding box.
+    points: `CloudPoint`s of one sweep, the clear ones too. level: (spots in a cell all cloud, duty),
+    `LEVEL_SPOTS`'s. cloud_at(lat, lon): X-Plane's cloud at a point, a number, more is more cloud;
+    None: the first point drawn. probe_m: the height `cloud_at` asks at (m MSL), for comparing maps.
+    box: (lat, lon, half_lat_deg, half_lon_deg) the points were kept in; None: everywhere.
     """
 
-    def __init__(self, points, level, cloud_at=None, extent_km2=None, name="X-Plane's clouds"):
+    margin_m = MARGIN_M
+
+    def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds"):
         full_count, duty = level
         spots = []
         self.shares = []
-        self.centres = []  # each spot's cell centre (lat, lon): its thermals are born in that cell
         self.cells = 0
+        seen = set()
         for p in points:
-            if not (math.isfinite(p.lat) and math.isfinite(p.lon) and abs(p.lat) <= 90.0 and abs(p.lon) <= 180.0):
+            if not p.valid():
                 continue
+            key = cell_key(p.lat, p.lon)
+            if key in seen:
+                continue
+            seen.add(key)
             n = spots_in(p.share, full_count)
             if n:
                 self.cells += 1
             for k in range(n):
-                spots.append(Hotspot(p.lat + k * SPOT_KEY_STEP_DEG, p.lon, p.base_m, duty))
+                # At the cell's key, within 93 m of the point: nothing hangs on the floats' last bits.
+                h = Hotspot(key[0] / KEY_PER_DEG, key[1] / KEY_PER_DEG, p.base_m, duty)
+                h.key = (key[0], key[1], k)  # the cell and its number in it
+                spots.append(h)
                 self.shares.append(p.share)
-                self.centres.append((p.lat, p.lon))
         super().__init__(spots, 0, name)
+        self.points = len(seen)
         self.cloud_at = cloud_at
-        self.points = len(points)
-        self._extent_km2 = extent_km2
-        self.base_m = _median([p.base_m for p in points if p.share > CELL_MIN])
+        self.probe_m = probe_m
+        self.box = box
+        self.base_m = _median([p.base_m for p in points if p.valid() and p.share > CELL_MIN])
+        self._resolved = {}  # (seed, day, spot key, chunk, n) -> (lat, lon) of the birth, or None
+        self._queue = collections.deque()
+        self._queued = set()
+        self.calls = 0  # cloud_at asked, in all
+        self.calls_loading = 0  # of them while thermals loaded (not asked ahead)
+
+    # --- what it covers ------------------------------------------------------
 
     def area_km2(self):
-        if self._extent_km2 is not None:
-            return max(self._extent_km2, 1.0)
-        return super().area_km2()
+        """The map's own area: its points' cells, clear ones included."""
+        return max(self.points * CELL_KM2, 1.0)
 
-    def generate(self, config, index, slot, air_at=None, cycle=None):
-        """Thermals of spot `index` born in time slot `slot`: as a hotspot's, born in its cell where
-        X-Plane has the most cloud of `TRIES` points."""
+    def covers(self, lat, lon):
+        """Is the ground at (lat, lon) in the map's box? Outside it the map says nothing."""
+        if self.box is None:
+            return True
+        lat0, lon0, half_lat, half_lon = self.box
+        return abs(lat - lat0) <= half_lat and abs(wrap_lon_deg(lon - lon0)) <= half_lon
+
+    def keys(self):
+        return {h.key for h in self.hotspots}
+
+    # --- cycles and births ---------------------------------------------------------
+
+    def _cycle_rng(self, config, h, chunk):
+        return SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, SPOT_STREAM, CYCLE_STREAM,
+                                   *h.key, chunk))
+
+    def _births(self, config, index, slot):
+        """(chunk, n, birth, life) of spot `index`'s thermals born in time slot `slot`."""
         h = self.hotspots[index]
-        lat_c, lon_c = self.centres[index]
-        if config.depth_cycle and cycle is None:
-            cycle = config.cycle()
         t0 = slot * config.slot_s
         t1 = t0 + config.slot_s
+        return [(chunk, k, birth, life)
+                for chunk in range(chunk_of(h.lon, t0), chunk_of(h.lon, t1) + 1)
+                for k, birth, life in self.cycle_of(config, index, chunk)
+                if t0 <= birth < t1]
+
+    def _sunlit(self, config, h, birth):
+        """The sun read at the spot's cell: the same answer before and after asking X-Plane."""
+        return config.sun_min_deg is None or sun.sunlit(h.lat, h.lon, config.day, birth, config.sun_min_deg)
+
+    def _draw(self, config, h, chunk, k):
+        """The birth's stream, and the `TRIES` points of its cell drawn from it first."""
+        rng = SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, SPOT_STREAM, *h.key, chunk, k))
         half_lat = 0.5 * LATTICE_DEG
-        half_lon = half_lat / max(math.cos(math.radians(lat_c)), 1e-6)
+        half_lon = min(half_lat / max(math.cos(math.radians(h.lat)), 1e-6), 180.0)
+        places = []
+        for _ in range(TRIES):
+            lat = h.lat + half_lat * (2.0 * rng.uniform() - 1.0)
+            lon = h.lon + half_lon * (2.0 * rng.uniform() - 1.0)
+            places.append((min(max(lat, -90.0), 90.0), wrap_lon_deg(lon)))
+        return rng, places
+
+    def generate(self, config, index, slot, air_at=None, cycle=None, accept=None):
+        """Thermals of spot `index` born in time slot `slot`: as a hotspot's, born in its cell where
+        X-Plane has the most cloud of `TRIES` points. accept(lat, lon, birth), in the air's frame as
+        the field gives it its own thermals: False leaves one out (water)."""
+        h = self.hotspots[index]
+        if config.depth_cycle and cycle is None:
+            cycle = config.cycle()
         sky = config.sky
         thermals = []
-        for chunk in range(chunk_of(h.lon, t0), chunk_of(h.lon, t1) + 1):
-            for k, birth, life in self.cycle_of(config, index, chunk):
-                if not t0 <= birth < t1:
-                    continue
-                rng = SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, SPOT_STREAM,
-                                          h.key[0], h.key[1], chunk, k))
-                places = [(lat_c + half_lat * (2.0 * rng.uniform() - 1.0),
-                           wrap_lon_deg(lon_c + half_lon * (2.0 * rng.uniform() - 1.0))) for _ in range(TRIES)]
-                wgain, rgain = _carrier_gains(rng, config, life)
-                found = self._cloudiest(places)
-                if found is None:
-                    continue  # X-Plane has no cloud in this cell now: the blue field is there
-                lat, lon = found
-                if config.sun_min_deg is not None and not sun.sunlit(lat, lon, config.day, birth,
-                                                                      config.sun_min_deg):
-                    continue
-                if air_at is not None:
-                    lat, lon = air_at(lat, lon, birth)
-                depth = cycle.depth_share(lat, lon, birth) if config.depth_cycle else 1.0
-                thermals.append(Thermal(lat, lon, birth, birth + life, wgain, rgain,
-                                        sky.carrier_gain, sky.carrier_stretch, depth))
+        for chunk, k, birth, life in self._births(config, index, slot):
+            if not self._sunlit(config, h, birth):
+                continue
+            rng, places = self._draw(config, h, chunk, k)
+            wgain, rgain = _carrier_gains(rng, config, life)
+            found = self._place(config, h, chunk, k, places, loading=True)
+            if found is None:
+                continue  # X-Plane has no cloud in this cell now: the blue field is there
+            lat, lon = found
+            if air_at is not None:
+                lat, lon = air_at(lat, lon, birth)
+            if accept is not None and not accept(lat, lon, birth):
+                continue
+            depth = cycle.depth_share(lat, lon, birth) if config.depth_cycle else 1.0
+            thermals.append(Thermal(lat, lon, birth, birth + life, wgain, rgain,
+                                    sky.carrier_gain, sky.carrier_stretch, depth))
         return thermals
+
+    # --- where in its cell: asked once, kept -------------------------------------------
+
+    def _place(self, config, h, chunk, k, places, loading=False):
+        key = (config.seed, config.day, h.key, chunk, k)
+        try:
+            return self._resolved[key]
+        except KeyError:
+            pass
+        if len(self._resolved) >= RESOLVED_MAX:
+            self._resolved.clear()
+        calls = self.calls
+        found = self._cloudiest(places)
+        if loading:
+            self.calls_loading += self.calls - calls
+        self._resolved[key] = found
+        return found
+
+    def queue(self, config, keys, lat=None, lon=None):
+        """Ask ahead where the thermals of these (prefix, spot, slot) keys are born: the nearest
+        spots to (lat, lon) first. `resolve` asks."""
+        if self.cloud_at is None:
+            return
+        found = []
+        for _, index, slot in keys:
+            h = self.hotspots[index]
+            for chunk, k, birth, _ in self._births(config, index, slot):
+                key = (config.seed, config.day, h.key, chunk, k)
+                if key in self._resolved or key in self._queued or not self._sunlit(config, h, birth):
+                    continue
+                self._queued.add(key)
+                d = 0.0 if lat is None else (h.lat - lat) ** 2 + (wrap_lon_deg(h.lon - lon) * math.cos(math.radians(lat))) ** 2
+                found.append((d, key, config, index, chunk, k))
+        found.sort(key=lambda item: item[0])
+        self._queue.extend(item[1:] for item in found)
+
+    @property
+    def queued(self):
+        return len(self._queue)
+
+    def resolve(self, max_calls):
+        """Ask X-Plane about the births queued, up to about `max_calls` calls (whole births).
+        Returns the calls made."""
+        calls = self.calls
+        while self._queue and self.calls - calls < max_calls:
+            key, config, index, chunk, k = self._queue.popleft()
+            self._queued.discard(key)
+            if key in self._resolved:
+                continue
+            h = self.hotspots[index]
+            _, places = self._draw(config, h, chunk, k)
+            self._place(config, h, chunk, k, places)
+        return self.calls - calls
+
+    def adopt(self, old):
+        """Take over what an earlier map found for the spots this one keeps, so a thermal alive when
+        the new map comes stays where it is. Only from a map that asked at the same height."""
+        if old is None or old.probe_m != self.probe_m:
+            return
+        keys = self.keys()
+        for key, found in old._resolved.items():
+            if key[2] in keys:
+                self._resolved.setdefault(key, found)
 
     def _cloudiest(self, places):
         """The place with the most of X-Plane's cloud; None if X-Plane answered and has none at any
         of them (a cell that is cloud only at its edge, or no more); the first if it never answered."""
         if self.cloud_at is None:
             return places[0]
-        best, best_v, answered = places[0], -math.inf, False
+        best, best_v = None, -math.inf
         for lat, lon in places:
+            self.calls += 1
             try:
-                v = float(self.cloud_at(lat, lon))
-                answered = answered or math.isfinite(v)
-            except Exception:  # what X-Plane says only chooses; a failed answer chooses nothing
-                v = -math.inf
+                v = self.cloud_at(lat, lon)
+                v = None if v is None else float(v)
+            except Exception:  # what X-Plane says only chooses; a failed answer is no answer
+                v = None
+            if v is None or not math.isfinite(v):
+                continue
             if v > best_v:  # the first of equals: the same choice whatever the answers' noise
                 best, best_v = (lat, lon), v
-        if answered and not best_v > CELL_MIN:
-            return None
-        return best
+        if best is None:
+            return places[0]
+        return best if best_v > CELL_MIN else None
 
 
 def _median(values):

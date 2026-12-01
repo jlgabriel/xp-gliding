@@ -1,19 +1,28 @@
 """X-Plane's RADR output read without waiting (adapter/radar.py), with a fake socket."""
 
+import math
 import struct
+
+import pytest
 
 from xp_gliding.adapter import radar as rd
 
+XPLANE = ("127.0.0.1", 49000)
+
 
 class FakeSocket:
-    """Hands out queued packets; an empty queue is what a non-blocking socket says."""
+    """Hands out queued datagrams; an empty queue is what a non-blocking socket says.
 
-    def __init__(self, packets=(), fail_on_recv=False):
+    A queued item is the data, from X-Plane, or (data, sender)."""
+
+    def __init__(self, packets=(), fail_on_recv=None, fail_on_send=False):
         self.queue = list(packets)
         self.sent = []
         self.closed = False
         self.blocking = True
+        self.bound = None
         self.fail_on_recv = fail_on_recv
+        self.fail_on_send = fail_on_send
 
     def setblocking(self, flag):
         self.blocking = flag
@@ -22,18 +31,21 @@ class FakeSocket:
         pass
 
     def bind(self, addr):
-        pass
+        self.bound = addr
 
     def sendto(self, data, addr):
+        if self.fail_on_send and self.sent:
+            raise OSError("network is down")
         self.sent.append(data)
 
-    def recv(self, n):
+    def recvfrom(self, n):
         assert not self.blocking
-        if self.fail_on_recv:
-            raise ConnectionResetError("port unreachable")
+        if self.fail_on_recv is not None:
+            raise self.fail_on_recv
         if not self.queue:
             raise BlockingIOError()
-        return self.queue.pop(0)
+        item = self.queue.pop(0)
+        return item if isinstance(item, tuple) else (item, XPLANE)
 
     def close(self):
         self.closed = True
@@ -53,20 +65,29 @@ def radar_with(sock):
     return rd.CloudRadar(sock_factory=lambda: sock, log=logs.append), logs
 
 
+def sweep(radar, limit_s=60.0):
+    t, ended = 0.0, False
+    while not ended and t < limit_s:
+        t += 1 / 60
+        ended = radar.poll(t)
+    return ended
+
+
+STOP = b"RADR\x000\x00"
+
+
 def test_a_sweep_is_asked_for_read_and_stopped():
-    sock = FakeSocket([packet(lattice(k, k + 100)) for k in range(0, 1200, 100)])
+    # X-Plane walks the lattice over and over while asked.
+    sock = FakeSocket([packet(lattice(k % 1200, k % 1200 + 100)) for k in range(0, 60000, 100)])
     radar, logs = radar_with(sock)
     radar.start(0.0)
     assert sock.sent[0] == b"RADR\x00100\x00"
-    t, ended = 0.0, False
-    while not ended and t < 60.0:
-        t += 1 / 60
-        ended = radar.poll(t)
-    assert ended and not radar.busy
+    assert sweep(radar) and not radar.busy
     assert len(radar.result) == 1200
     assert sum(1 for p in radar.result if p.share > 0) == len([k for k in range(1200) if k % 7 == 0])
-    assert sock.sent[-1] == b"RADR\x000\x00" and sock.closed
+    assert sock.sent[-1] == STOP and sock.closed
     assert radar.sweeps == 1 and not logs
+    assert "127.0.0.1:49000" in radar.why  # who answered, for the log
 
 
 def test_a_poll_reads_a_few_packets_and_returns_at_once():
@@ -95,15 +116,27 @@ def test_no_answer_ends_as_failed_and_says_why():
     assert not radar.poll(5.0)
     assert radar.poll(rd.QUIET_S + 0.1)
     assert radar.result is None and not radar.busy and sock.closed
-    assert "no answer" in logs[0]
+    assert "no answer" in logs[0] and "127.0.0.1:49000" in logs[0]
 
 
-def test_an_error_ends_as_failed():
-    sock = FakeSocket(fail_on_recv=True)
+def test_nothing_listening_at_the_port_says_so_and_names_the_setting():
+    """Windows: an ICMP port unreachable comes back as a reset on the next read."""
+    sock = FakeSocket(fail_on_recv=ConnectionResetError("port unreachable"))
+    radar, logs = radar_with(sock)
+    radar.port = 49001
+    radar.start(0.0)
+    assert radar.poll(0.1)
+    assert radar.result is None and sock.closed and sock.sent[-1] == STOP
+    assert "127.0.0.1:49001" in logs[0] and "xplane_udp_port" in logs[0]
+
+
+def test_any_error_while_reading_ends_the_sweep_and_closes():
+    sock = FakeSocket(fail_on_recv=RuntimeError("anything"))
     radar, logs = radar_with(sock)
     radar.start(0.0)
     assert radar.poll(0.1)
-    assert radar.result is None and "reading failed" in logs[0]
+    assert radar.result is None and not radar.busy and sock.closed and sock.sent[-1] == STOP
+    assert "reading failed" in logs[0]
 
 
 def test_junk_is_left_aside():
@@ -111,7 +144,81 @@ def test_junk_is_left_aside():
     radar, _ = radar_with(sock)
     radar.start(0.0)
     radar.poll(0.1)
-    assert len(radar._points) == 1 and radar.packets == 1
+    assert len(radar._points) == 1 and radar.packets == 1 and radar.dropped == 2
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("field", range(5))
+def test_a_point_with_a_number_that_is_not_finite_is_left_aside(bad, field):
+    """Audit (2026-12-01): a NaN latitude made `round` raise and stopped the flight loop."""
+    broken = [-103.0, 32.0, 2750.0, 3250.0, 0.3, 0.0]
+    broken[field] = bad
+    data = (b"RADR\x00" + struct.pack("<6f", *broken)
+            + struct.pack("<6f", -103.0, 32.02, 2750.0, 3250.0, 0.3, 0.0))
+    radar, _ = radar_with(FakeSocket([data]))
+    radar.start(0.0)
+    assert not radar.poll(0.1)  # no error: the sweep goes on
+    assert radar.busy and len(radar._points) == 1 and radar.dropped == 1
+    radar.stop()
+
+
+def test_a_point_off_the_globe_or_a_share_out_of_range_is_left_aside():
+    sock = FakeSocket([packet([(-103.0, 91.0, 0.3), (190.0, 32.0, 0.3), (-103.0, 32.0, 1.5),
+                               (-103.0, 32.0, -0.1), (-103.0, 32.0, 0.3)])])
+    radar, _ = radar_with(sock)
+    radar.start(0.0)
+    radar.poll(0.1)
+    assert len(radar._points) == 1 and radar.dropped == 4
+
+
+def test_a_datagram_cut_short_is_left_aside_whole():
+    """Audit: a truncated datagram with one whole point made a sweep of one point."""
+    sock = FakeSocket([packet([(-103.0, 32.0, 0.3), (-103.0, 32.02, 0.3)])[:-7]])
+    radar, logs = radar_with(sock)
+    radar.start(0.0)
+    radar.poll(0.1)
+    assert not radar._points and radar.dropped == 1
+    assert sweep(radar) and radar.result is None and "no answer" in logs[0]
+
+
+def test_too_few_points_by_the_time_limit_is_a_failed_sweep():
+    radar, logs = radar_with(FakeSocket([packet([(-103.0, 32.0, 0.3)])]))
+    radar.start(0.0)
+    assert sweep(radar) and radar.result is None and any("only 1 points" in line for line in logs)
+
+
+def test_an_answer_from_another_address_is_left_aside():
+    sock = FakeSocket([(packet([(-103.0, 32.0, 0.3)]), ("192.168.1.9", 49000))])
+    radar, _ = radar_with(sock)
+    radar.start(0.0)
+    radar.poll(0.1)
+    assert not radar._points and radar.dropped == 1
+    radar.stop()
+
+
+def test_on_this_machine_it_listens_on_loopback_only():
+    sock = FakeSocket()
+    radar, _ = radar_with(sock)
+    radar.start(0.0)
+    assert sock.bound == ("127.0.0.1", 0)
+    radar.stop()
+
+
+def test_180_east_and_west_are_one_point():
+    radar, _ = radar_with(FakeSocket([packet([(180.0, 10.0, 0.3), (-180.0, 10.0, 0.5)])]))
+    radar.start(0.0)
+    radar.poll(0.1)
+    assert len(radar._points) == 1
+    radar.stop()
+
+
+def test_only_the_points_asked_for_are_kept():
+    points = lattice(0, 300)
+    radar, _ = radar_with(FakeSocket([packet(points)]))
+    radar.start(0.0, keep=lambda lat, lon: lat < 32.01)
+    radar.poll(0.1)
+    assert len(radar._points) == 100 == sum(1 for _, lat, _ in points if lat < 32.01)
+    radar.stop()
 
 
 def test_stop_tells_x_plane_to_stop():
@@ -119,5 +226,44 @@ def test_stop_tells_x_plane_to_stop():
     radar, _ = radar_with(sock)
     radar.start(0.0)
     radar.stop()
-    assert sock.sent[-1] == b"RADR\x000\x00" and not radar.busy
+    assert sock.sent[-1] == STOP and not radar.busy
     radar.stop()  # twice is harmless
+
+
+def test_a_stop_that_cannot_be_sent_still_closes_and_is_said():
+    sock = FakeSocket(fail_on_send=True)
+    radar, logs = radar_with(sock)
+    radar.start(0.0)
+    radar.stop()
+    assert sock.closed and not radar.busy
+    assert "could not tell X-Plane" in logs[-1]
+
+
+def test_a_log_that_fails_still_closes():
+    def broken(text):
+        raise RuntimeError("log gone")
+
+    sock = FakeSocket()
+    radar = rd.CloudRadar(sock_factory=lambda: sock, log=broken)
+    radar.start(0.0)
+    assert radar.poll(rd.QUIET_S + 1.0)
+    assert sock.closed and sock.sent[-1] == STOP
+
+
+def test_a_stream_taken_by_another_program_is_not_stopped():
+    """X-Plane sends RADR to the last address that asked (12.4.4, 2026-12-01): when the packets stop
+    coming altogether, another program has it, and stopping would end its stream too."""
+    sock = FakeSocket([packet(lattice(k, k + 100)) for k in range(0, 1200, 100)])
+    radar, logs = radar_with(sock)
+    radar.start(0.0)
+    assert sweep(radar)
+    assert radar.taken and radar.result is not None and "taken by another program" in radar.why
+    assert sock.sent == [b"RADR\x00100\x00"] and sock.closed
+    assert "not stopping it" in logs[-1]
+
+
+def test_a_stream_still_coming_is_stopped():
+    sock = FakeSocket([packet(lattice(k % 1200, k % 1200 + 100)) for k in range(0, 60000, 100)])
+    radar, _ = radar_with(sock)
+    radar.start(0.0)
+    assert sweep(radar) and not radar.taken and sock.sent[-1] == STOP
