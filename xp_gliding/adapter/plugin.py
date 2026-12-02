@@ -84,14 +84,15 @@ from .aircraft import DEFAULT_GEOMETRY, read_acf_geometry
 from .computer import Computer
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
-from .core import AircraftState, Injection, Injector, NativeThermalGuard
+from .core import AircraftState, Injection, Injector, NativeThermalGuard, wind_layers
 from ..engine.airstart import SPEED_MS, clouds_from, pick_cloud, place_near, start_height_m
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
 from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather
-from ..engine.cloudmap import LEVEL_SPOTS, MapBuild
-from ..engine.field import SPOT_KEY, hotspot_keys
+from ..engine.cloudmap import LEVEL_SPOTS, MapBuild, cloud_drift
+from ..engine.wind import AirDrift
+from ..engine.field import INHERIT_KEY, SPOT_KEY, hotspot_keys
 from ..engine.geo import wrap_lon_deg
 from .radar import CloudRadar
 from .clouds import CumulusClouds
@@ -113,6 +114,11 @@ CLOUD_MAP_REFRESH_M = 50000.0  # a new sweep when the aircraft is this far from 
 CLOUD_MAP_COVER_MIN = 0.8  # a map holds at least this share of its box's points, clear ones too
 SWEEP_RETRY_S = 60.0  # after a failed sweep, the next this much later, doubled each time
 SWEEP_RETRY_MAX_S = 600.0
+# In wind X-Plane's clouds drift and change their outlines (half in 2-3 min, E2): a sweep again this
+# often while they drift at least this fast. A first guess; RADR costs about a quarter of a core
+# for the 12 s a sweep takes (E7).
+SWEEP_IN_WIND_S = 300.0
+SWEEP_WIND_MIN_MS = 1.0
 # A new sky at the same place and time loads this long a frame (s), outside the slow update, while
 # the sky in use flies on: about 300 tiles and slots at about 0.25 ms each, some 25 frames.
 BUILD_BUDGET_S = 0.003
@@ -483,6 +489,9 @@ class PythonInterface:
         self.sweep_box = None  # the box the sweep under way keeps (`map_box`)
         self.next_sweep_s = None  # when a sweep is wanted again (a failed or interrupted one); None: not
         self.sweep_failures = 0  # in a row, for the wait before the next
+        self.last_sweep_s = None  # when the last sweep was asked for
+        self.sweep_drift = None  # the clouds' drift since the last sweep began (`AirDrift`), for its map
+        self.cloud_wind = (0.0, 0.0)  # how X-Plane's clouds drift, m/s east and north (`cloudmap.cloud_drift`)
         self.ahead_keys = set()  # the spots' slots last asked ahead (`ask_ahead`)
         self.output_folder = folder
         self.sky_items = None  # the menu's two lines for the last reading of the weather
@@ -1032,11 +1041,11 @@ class PythonInterface:
                 return 1
             s = self.state
             e0, n0 = injector.frame.to_enu(*injector.drift.to_air(s.lat, s.lon))
-            spot_ids = {id(t) for key, ts in field._tiles.items() if key[0] == SPOT_KEY for t in ts}
+            is_spot = self.spot_test(field) or (lambda th: False)
             found = []
             for th, r in field.alive_within(e0, n0, s.sky_t_s, 15000.0):
                 lat, lon = injector.drift.to_ground(*injector.frame.to_latlon(th.e, th.n))
-                found.append({"lat": lat, "lon": lon, "spot": id(th) in spot_ids, "distance_m": r,
+                found.append({"lat": lat, "lon": lon, "spot": is_spot(th), "distance_m": r,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
                                                        injector.wstar_ms, injector.zi_m)})
             path = os.path.join(self.output_folder, "thermals.json")
@@ -1362,7 +1371,9 @@ class PythonInterface:
     def start_sweep(self, s, now):
         """Ask X-Plane for its cloud map around the aircraft: the points in a box around it."""
         self.next_sweep_s = None
+        self.last_sweep_s = now
         self.sweep_box = map_box(s.lat, s.lon)
+        self.sweep_drift = AirDrift()  # the map's frame: where the clouds are as it is swept (`carry_clouds`)
         print(f"{TAG} X-Plane's cloud map: asked of X-Plane at {self.radar.endpoint}")
         self.radar.start(now, keep=in_box(self.sweep_box))
 
@@ -1386,6 +1397,8 @@ class PythonInterface:
         self.pending_map = None
         self.map_build = None
         self.next_sweep_s = None
+        self.last_sweep_s = None
+        self.sweep_drift = None
         self.sweep_failures = 0
         self.ahead_keys = set()
         self.xpsky.spots = 0
@@ -1412,6 +1425,11 @@ class PythonInterface:
         if m is not None and m.box is not None and box_distance_m(m.box, (s.lat, s.lon)) > CLOUD_MAP_REFRESH_M:
             print(f"{TAG} X-Plane's cloud map: {CLOUD_MAP_REFRESH_M / 1000:.0f} km from its middle, read again")
             self.start_sweep(s, now)
+        elif (m is not None and self.map_build is None and self.last_sweep_s is not None
+              and now - self.last_sweep_s >= SWEEP_IN_WIND_S and math.hypot(*self.cloud_wind) >= SWEEP_WIND_MIN_MS):
+            print(f"{TAG} X-Plane's cloud map: the clouds drift at {math.hypot(*self.cloud_wind):.1f} m/s "
+                  f"and change, read again")
+            self.start_sweep(s, now)
 
     def take_cloud_map(self, now):
         """A RADR sweep has ended: its cloud spots for X-Plane's sky, if it is still that sky and
@@ -1433,7 +1451,7 @@ class PythonInterface:
         io = self.io
         self.map_build = MapBuild(radar.result, LEVEL_SPOTS.get(plan.level, LEVEL_SPOTS["medium"]),
                                   cloud_at=lambda lat, lon: io.cloud_at(lat, lon, probe_m), probe_m=probe_m,
-                                  box=box)
+                                  box=box, drift=self.sweep_drift)
         self.map_note = f"{radar.why}, {cover:.0%} of its box"
         r.map_sweeps += 1
         r.map_points = len(radar.result)
@@ -1490,6 +1508,9 @@ class PythonInterface:
         """A map whose first thermals' places are known: in use. One with no cloud too: X-Plane
         draws none there, so neither do the field's carriers."""
         injector, r = self.injector, self.xpsky
+        # After an earlier map, the births from now on: those before are the earlier map's, and
+        # its thermals alive go on (`ThermalField.inherit`). The first map makes them all.
+        found.t_from = None if injector.spots is None else self.state.sky_t_s
         injector.spots = found
         self.ahead_keys = set()
         r.spots = len(found)
@@ -1497,6 +1518,15 @@ class PythonInterface:
         print(f"{TAG} X-Plane's cloud map in use: {found.cells} cells, {len(found)} cloud spots")
         self.show_sky_lines()
         self.next_slow = 0.0  # its sky at once
+
+    def carry_clouds(self, s):
+        """Every frame: the cloud maps' frames drift with X-Plane's clouds (`cloud_wind`), the map in
+        use, the one waiting and the one being swept, whether or not the wind carries the thermals."""
+        e, n = self.cloud_wind
+        for drift in (self.sweep_drift, None if self.injector.spots is None else self.injector.spots.drift,
+                      None if self.pending_map is None else self.pending_map.drift):
+            if drift is not None:
+                drift.advance(e, n, s.lat, s.sky_t_s)  # twice in a frame moves it once
 
     def ask_ahead(self, s):
         """Once a slow update: queue the places of the thermals the map in use will load soon, half
@@ -1513,6 +1543,12 @@ class PythonInterface:
             spots.queue(c, new, s.lat, s.lon)
         self.ahead_keys = keys
         self.xpsky.probe_calls_loading = spots.calls_loading
+
+    def spot_test(self, field):
+        """Whether a thermal of the field was fired by a cloud spot of X-Plane's cloud map, as a
+        test on the thermal; None without spots."""
+        ids = {id(t) for key, ts in field._tiles.items() if key[0] == SPOT_KEY or key == INHERIT_KEY for t in ts}
+        return (lambda th: id(th) in ids) if ids else None
 
     def write_cloud_map(self, found):
         """The spots of the map in use in Output/xp-gliding/xpsky-clouds.csv, for checks and tools."""
@@ -1629,9 +1665,15 @@ class PythonInterface:
             self.timed(t0)
             return -1
         self.injector.carry(s)
+        self.carry_clouds(s)
         if now >= self.next_lean:
             self.next_lean = now + LEAN_PERIOD_S
-            layers = self.io.wind_layers() if st.lean_enabled or st.wind_at_clouds else None
+            in_xpsky = self.injector.plan is not None
+            layers = self.io.wind_layers() if st.lean_enabled or st.wind_at_clouds or in_xpsky else None
+            if in_xpsky:
+                self.cloud_wind = cloud_drift(*wind_layers(*layers, s.msl_m - s.agl_m))
+            else:
+                self.cloud_wind = (0.0, 0.0)
             if st.wind_at_clouds:
                 self.injector.sky_wind_update(s, *layers, s.msl_m,
                                               self.clouds.heights.level_at(self.injector.depth_share))

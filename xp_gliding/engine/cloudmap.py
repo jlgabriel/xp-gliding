@@ -41,9 +41,16 @@ map gives the same thermal however often the field is built again, and a later m
 was found for the spots it keeps (`adopt`). The plugin asks ahead, a few a frame (`queue`,
 `resolve`), so that loading thermals seldom has to; the sun is read at the cell, before asking.
 
-No wind yet: a spot's thermal is placed in the air where its ground is at its birth (`air_at`), as a
-hotspot's. X-Plane's clouds drift at about twice the wind (E2, E7), so in wind its thermals would
-leave their cloud: the next step.
+**In wind** X-Plane's clouds drift, and faster than the wind: about 1.75 times the wind 900 m over
+the ground, in its direction, whatever their base (E8, 2026-12-01: 1.63-1.89 times in winds the same
+at every height, and in shear the wind at that height; `cloud_drift`). So the map lives in a frame
+that drifts with the clouds (`drift`, an `AirDrift` the adapter carries at their drift from the
+sweep on): its spots stay with their clouds, a thermal is born where its cloud is at its birth, and
+X-Plane is asked about the cloud where it is now. Once born, a thermal goes with the air, as every
+thermal does, so the glider circling it stays in it; its cloud runs on ahead of it, so an older
+thermal is upwind of its cloud (Juan Luis's choice, 2026-12-01: flyable first). A later sweep's map
+takes over for the births from when it is put in use (`t_from`); the thermals already born go on
+(`field.ThermalField.inherit`).
 
 Pure Python: no `xp`.
 """
@@ -57,6 +64,7 @@ from .field import Thermal
 from .geo import wrap_lon_deg
 from .hotspots import HOTSPOT_STREAM, Hotspot, HotspotSet, _carrier_gains, chunk_of
 from .rng import SplitMix64, hash_key
+from .wind import AirDrift, layer_wind
 
 CELL_MIN = 0.02  # a share of cloud over this is cloud (E7: X-Plane's own boundary)
 SHARE_FULL = 0.3  # from this share a cell is all cloud in a picture (E7: 0.94-1.00)
@@ -75,7 +83,19 @@ RESOLVED_MAX = 200000  # births whose place is kept, at most (a long flight keep
 # (the levels' w* are set there too, `xpsky.ZI_REF_M`).
 LEVEL_SPOTS = {"low": (4, 0.8), "medium": (3, 0.7), "high": (2, 0.5)}
 SPOT_ZI_REF_M = 2000.0
+# X-Plane's clouds drift at this times the wind this high over the ground (E8).
+CLOUD_DRIFT_FACTOR = 1.75
+CLOUD_DRIFT_HEIGHT_M = 900.0
 KEEP_STREAM = 2  # part of the key of the stream that leaves a birth out in a deeper sky (`spot_keep`)
+
+
+def cloud_drift(heights_m, east_ms, north_ms):
+    """How X-Plane's clouds drift (m/s toward east and north), from its layers of wind: heights over
+    the ground, ascending, and their winds (`adapter.core.wind_layers`). (0, 0) with no layer."""
+    if not heights_m:
+        return 0.0, 0.0
+    east, north = layer_wind(CLOUD_DRIFT_HEIGHT_M, heights_m, east_ms, north_ms)
+    return CLOUD_DRIFT_FACTOR * east, CLOUD_DRIFT_FACTOR * north
 
 
 def spot_keep(zi_m):
@@ -130,12 +150,15 @@ class CloudMap(HotspotSet):
     `LEVEL_SPOTS`'s. cloud_at(lat, lon): X-Plane's cloud at a point, a number, more is more cloud;
     None: the first point drawn. probe_m: the height `cloud_at` asks at (m MSL), for comparing maps.
     box: (lat, lon, half_lat_deg, half_lon_deg) the points were kept in; None: everywhere.
+    drift: the `AirDrift` of the clouds since the sweep (its spots' places are where the clouds were
+    then); None: a new one, still. Every place the map holds is in that frame; the ground's are
+    carried into it (`to_map`).
     """
 
     margin_m = MARGIN_M
 
     def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds",
-                 spots=None):
+                 spots=None, drift=None):
         """spots: the points' `_Spots` already gathered (`MapBuild`), in place of points."""
         if spots is None:
             spots = _Spots(level)
@@ -148,6 +171,8 @@ class CloudMap(HotspotSet):
         self.cloud_at = cloud_at
         self.probe_m = probe_m
         self.box = box
+        self.drift = AirDrift() if drift is None else drift
+        self.t_from = None  # births before this sky time are an earlier map's; None: all are this one's
         self.base_m = _median(spots.bases)
         self._resolved = {}  # (seed, day, spot key, chunk, n) -> (lat, lon) of the birth, or None
         self._queue = collections.deque()
@@ -161,8 +186,11 @@ class CloudMap(HotspotSet):
         """The map's own area: its points' cells, clear ones included."""
         return max(self.points * CELL_KM2, 1.0)
 
-    def covers(self, lat, lon):
-        """Is the ground at (lat, lon) in the map's box? Outside it the map says nothing."""
+    def covers(self, lat, lon, t=None):
+        """Is the ground at (lat, lon) in the map's box, at sky time t as the clouds have drifted
+        (None: as swept)? Outside it the map says nothing."""
+        if t is not None:
+            lat, lon = self.to_map(lat, lon, t)
         if self.box is None:
             return True
         lat0, lon0, half_lat, half_lon = self.box
@@ -170,6 +198,16 @@ class CloudMap(HotspotSet):
 
     def keys(self):
         return self.duty_of.keys()
+
+    def to_map(self, lat, lon, t):
+        """A point of the ground at sky time t, in the map's frame: where it was against the clouds
+        when they were swept."""
+        return self.drift.to_air_at(lat, lon, t)
+
+    def still(self):
+        """Have the clouds not drifted since the sweep, and are they not drifting?"""
+        d = self.drift
+        return d.dlat_deg == 0.0 and d.dlon_deg == 0.0 and d.wind_e_ms == 0.0 and d.wind_n_ms == 0.0
 
     def alive_per_km2(self, zi_m=None):
         """The spots' thermals alive on average per km2 over the map's area, in a sky zi_m deep
@@ -185,11 +223,13 @@ class CloudMap(HotspotSet):
 
     def _births(self, config, index, slot):
         """(chunk, n, birth, life) of spot `index`'s thermals born in time slot `slot`, those the
-        sky's depth keeps (`spot_keep`)."""
+        sky's depth keeps (`spot_keep`), from `t_from` on."""
         h = self.hotspots[index]
         t0 = slot * config.slot_s
         t1 = t0 + config.slot_s
         keep = spot_keep(config.zi_m)
+        if self.t_from is not None:
+            t0 = max(t0, self.t_from)
         return [(chunk, k, birth, life)
                 for chunk in range(chunk_of(h.lon, t0), chunk_of(h.lon, t1) + 1)
                 for k, birth, life in self.cycle_of(config, index, chunk)
@@ -221,8 +261,9 @@ class CloudMap(HotspotSet):
 
     def generate(self, config, index, slot, air_at=None, cycle=None, accept=None):
         """Thermals of spot `index` born in time slot `slot`: as a hotspot's, born in its cell where
-        X-Plane has the most cloud of `TRIES` points. accept(lat, lon, birth), in the air's frame as
-        the field gives it its own thermals: False leaves one out (water)."""
+        X-Plane has the most cloud of `TRIES` points, the cell where its clouds have drifted by then.
+        accept(lat, lon, birth), in the air's frame as the field gives it its own thermals: False
+        leaves one out (water)."""
         h = self.hotspots[index]
         if config.depth_cycle and cycle is None:
             cycle = config.cycle()
@@ -236,7 +277,7 @@ class CloudMap(HotspotSet):
             found = self._place(config, h, chunk, k, places, loading=True)
             if found is None:
                 continue  # X-Plane has no cloud in this cell now: the blue field is there
-            lat, lon = found
+            lat, lon = self.drift.to_ground_at(*found, birth)  # where its cloud is then
             if air_at is not None:
                 lat, lon = air_at(lat, lon, birth)
             if accept is not None and not accept(lat, lon, birth):
@@ -268,6 +309,8 @@ class CloudMap(HotspotSet):
         spots to (lat, lon) first. `resolve` asks."""
         if self.cloud_at is None:
             return
+        if lat is not None:
+            lat, lon = self.drift.to_air(lat, lon)  # the aircraft against the clouds now
         found = []
         for _, index, slot in keys:
             h = self.hotspots[index]
@@ -301,9 +344,9 @@ class CloudMap(HotspotSet):
 
     def adopt(self, old):
         """Take over what an earlier map found for the spots this one keeps, so a thermal alive when
-        the new map comes stays where it is. Only from a map that asked at the same height."""
-        if old is None or old.probe_m != self.probe_m:
-            return
+        the new map comes stays where it is. Only from a map that asked at the same height, in calm."""
+        if old is None or old.probe_m != self.probe_m or not (old.still() and self.still()):
+            return  # in wind the same cell is another cloud in each map
         keys = self.keys()
         for key, found in old._resolved.items():
             if key[2] in keys:
@@ -315,10 +358,11 @@ class CloudMap(HotspotSet):
         if self.cloud_at is None:
             return places[0]
         best, best_v = None, -math.inf
+        drift = self.drift
         for lat, lon in places:
             self.calls += 1
             try:
-                v = self.cloud_at(lat, lon)
+                v = self.cloud_at(*drift.to_ground(lat, lon))  # its cell where the clouds are now
                 v = None if v is None else float(v)
             except Exception:  # what X-Plane says only chooses; a failed answer is no answer
                 v = None
@@ -379,9 +423,10 @@ class MapBuild:
     """A `CloudMap` made a part at a time: `step` each frame until it gives the map. Its arguments
     are `CloudMap`'s; the map is the one `CloudMap` would make of the same points at once."""
 
-    def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds"):
+    def __init__(self, points, level, cloud_at=None, probe_m=None, box=None, name="X-Plane's clouds",
+                 drift=None):
         self.points = points
-        self.args = (level, cloud_at, probe_m, box, name)
+        self.args = (level, cloud_at, probe_m, box, name, drift)
         self._spots = _Spots(level)
         self._next = 0
 
@@ -395,8 +440,8 @@ class MapBuild:
             self._next = min(end, len(points))
             if self._next < len(points) and clock() - t0 >= budget_s:
                 return None
-        level, cloud_at, probe_m, box, name = self.args
-        return CloudMap(None, level, cloud_at, probe_m, box, name, spots=self._spots)
+        level, cloud_at, probe_m, box, name, drift = self.args
+        return CloudMap(None, level, cloud_at, probe_m, box, name, spots=self._spots, drift=drift)
 
 
 def _median(values):

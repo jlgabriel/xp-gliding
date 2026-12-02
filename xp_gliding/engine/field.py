@@ -126,6 +126,7 @@ CARRIER_STREAM = 2  # and of the third, for leaving carriers out (`SkyProfile.ca
 
 HOTSPOT_KEY = "hotspot"  # first part of a loaded hotspot's key, beside the tiles' (i, j, slot)
 SPOT_KEY = "cloudspot"  # and of a cloud spot's (`cloudmap.py`)
+INHERIT_KEY = ("inherited",)  # an earlier cloud map's thermals still alive (`ThermalField.inherit`)
 HOTSPOT_MARGIN_M = 500.0  # a hotspot's thermals start within 250 m of it (`hotspots.RADIUS_M`)
 
 # The most of the ground the thermals are taken to cover in the sink between them (Eq. 21), which
@@ -492,12 +493,20 @@ def hotspot_keys(hotspots, config, range_m, t, lat, lon, ground_at=None, prefix=
     A thermal alive now was born in this slot or the one before, over the ground that was under
     this air then: the ground under (lat, lon) at those times, every half slot, each with the
     range around it (the wind moves the air less than 10 km in half a slot up to 11 m/s).
-    ground_at(lat, lon, t) carries a point of the air to the ground; None: no wind.
+    ground_at(lat, lon, t) carries a point of the air to the ground; None: no wind. Hotspots whose
+    places drift (a cloud map, `cloudmap.CloudMap.to_map`) are found in their own frame then.
     """
     s = math.floor(t / config.slot_s)
     reach = range_m + getattr(hotspots, "margin_m", HOTSPOT_MARGIN_M)
-    grounds = {(lat, lon)} if ground_at is None else {ground_at(lat, lon, t - 0.5 * k * config.slot_s)
-                                                       for k in range(5)}
+    to_map = getattr(hotspots, "to_map", None)
+    if ground_at is None and to_map is None:
+        grounds = {(lat, lon)}
+    else:
+        grounds = set()
+        for k in range(5):
+            tb = t - 0.5 * k * config.slot_s
+            g = (lat, lon) if ground_at is None else ground_at(lat, lon, tb)
+            grounds.add(g if to_map is None else to_map(g[0], g[1], tb))
     found = set()
     for glat, glon in grounds:  # each place once: in calm air they are all the same
         found.update(hotspots.near(glat, glon, reach))
@@ -577,6 +586,8 @@ class ThermalField:
                 for slot in (s - 1, s)}
         if self.spots is not None:
             keys |= hotspot_keys(self.spots, c, c.range_m, t, lat, lon, self.ground_at, SPOT_KEY)
+        if INHERIT_KEY in self._tiles:
+            keys.add(INHERIT_KEY)
         return keys
 
     def _wanted_hotspots(self, t, lat, lon):
@@ -594,7 +605,7 @@ class ThermalField:
         """Is a thermal of the air at (lat, lon), born then, over ground the cloud map covers?"""
         if self.ground_at is not None:
             lat, lon = self.ground_at(lat, lon, birth)
-        return self.spots.covers(lat, lon)
+        return self.spots.covers(lat, lon, birth)
 
     def update(self, t, lat, lon):
         """Load tiles and slots around (lat, lon) at time t, drop the rest.
@@ -606,6 +617,7 @@ class ThermalField:
             self.sink_share = self._share.at(lat, lon, self.config.day, t)
         if self.config.depth_cycle:
             self.depth_share = self.cycle.depth_share(lat, lon, t)
+        self._drop_dead_inherited(t)
         wanted = self.wanted_keys(t, lat, lon)
         changed = False
         for key in [k for k in self._tiles if k not in wanted]:
@@ -618,6 +630,36 @@ class ThermalField:
                 changed = True
         self._todo.clear()  # all loaded
         return changed
+
+    def inherit(self, old, t):
+        """Before this field takes the place of `old` at sky time t: the thermals of old's cloud map
+        that are alive and that this one's map does not make, kept until they die. A later sweep's
+        map has other spots (in wind its clouds have moved), and makes the births from its `t_from`
+        on; the thermals born before go on where they are, so none vanishes under a glider."""
+        if old is None or self.spots is None:
+            return
+        kept = [th for th in old._tiles.get(INHERIT_KEY, ()) if th.death > t]
+        if old.spots is not None and old.spots is not self.spots:
+            t_from = self.spots.t_from
+            kept += [th for key, thermals in old._tiles.items() if key[0] == SPOT_KEY for th in thermals
+                     if th.death > t and (t_from is None or th.birth < t_from)]
+        if not kept:
+            return
+        self._tiles.pop(INHERIT_KEY, None)
+        for th in kept:
+            th.e, th.n = self.frame.to_enu(th.lat, th.lon)
+            self._grid_add(th)
+        self._tiles[INHERIT_KEY] = kept
+
+    def _drop_dead_inherited(self, t):
+        inherited = self._tiles.get(INHERIT_KEY)
+        if inherited is None:
+            return
+        for th in [th for th in inherited if th.death <= t]:
+            inherited.remove(th)
+            self._grid_remove(th)
+        if not inherited:
+            del self._tiles[INHERIT_KEY]
 
     def _load(self, key):
         thermals = self._generate(key)

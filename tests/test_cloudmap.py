@@ -474,3 +474,96 @@ def test_hotspots_packed_under_a_high_base_have_a_sink_still():
     field.update(NOON, LAT, LON)
     assert math.isfinite(field.lift_at(0.0, 0.0, 1500.0, NOON, 3.0, zi))
 
+# --- in wind: the map drifts with X-Plane's clouds (E8) ------------------------------------------
+
+def drifting(m, east_ms, north_ms, t0, t1):
+    """Carry a map's frame at the clouds' drift from t0 to t1, a second at a time."""
+    t = t0
+    while t <= t1:
+        m.drift.advance(east_ms, north_ms, LAT, t)
+        t += 1.0
+    return m
+
+
+def test_x_planes_clouds_drift_at_175_times_the_wind_900_m_over_the_ground():
+    assert cm.cloud_drift([], [], []) == (0.0, 0.0)
+    e, n = cm.cloud_drift([100.0, 2000.0], [4.0, 4.0], [-2.0, -2.0])  # the same at every height
+    assert (e, n) == (pytest.approx(7.0), pytest.approx(-3.5))
+    e, n = cm.cloud_drift([400.0, 1900.0], [2.0, 12.0], [0.0, 0.0])  # shear: the wind at 900 m
+    assert e == pytest.approx(1.75 * (2.0 + 10.0 / 3.0)) and n == 0.0
+
+
+def test_a_thermal_is_born_where_its_cloud_has_drifted_and_x_plane_is_asked_where_it_is_now():
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    shares = {(0, 0): 0.5}
+    still = cm.CloudMap(lattice(shares), ONE)
+    asked = []
+    moving = drifting(cm.CloudMap(lattice(shares), ONE, cloud_at=lambda la, lo: asked.append((la, lo)) or 0.5),
+                      10.0, 0.0, NOON - 600.0, NOON)  # 6 km east by now
+    pairs = [(a, b) for s in range(30, 50) for a, b in zip(still.generate(c, 0, s), moving.generate(c, 0, s))]
+    assert pairs
+    for a, b in pairs:  # the same births, each where the clouds are at its birth
+        lat, lon = moving.drift.to_ground_at(a.lat, a.lon, a.birth)
+        assert (b.lat, b.lon) == (pytest.approx(lat, abs=1e-9), pytest.approx(lon, abs=1e-9))
+    east = [(lo - LON) * 111320.0 * math.cos(math.radians(LAT)) for _, lo in asked]
+    assert min(east) > 6000.0 - 1300.0 and max(east) < 6000.0 + 1300.0  # its cell, 6 km on
+
+
+def test_the_field_finds_the_spots_where_the_clouds_are_now():
+    c = config(f.SKIES["medium_carriers"].without_carriers(), range_m=3000.0)
+    m = drifting(cm.CloudMap(lattice({(0, 0): 0.5}), ONE), 10.0, 0.0, NOON - 1200.0, NOON)  # 12 km east
+    frame = LocalFrame(LAT, LON)
+    field = f.ThermalField(c, frame, spots=m)
+    deg_e = 1.0 / (111320.0 * math.cos(math.radians(LAT)))
+    there = LON + 12000.0 * deg_e
+    assert any(k[0] == f.SPOT_KEY for k in field.wanted_keys(NOON, LAT, there))
+    # Not where the cloud never was (a thermal born under it earlier stays where it was born).
+    assert not any(k[0] == f.SPOT_KEY for k in field.wanted_keys(NOON, LAT, LON + 30000.0 * deg_e))
+    assert not any(k[0] == f.SPOT_KEY for k in field.wanted_keys(NOON, LAT + 0.2, there))
+    assert m.covers(LAT, there, NOON) == m.covers(LAT, LON)
+
+
+def test_a_later_map_makes_the_births_from_when_it_is_used_and_the_earlier_ones_go_on():
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    shares = {(i, j): 0.5 for i in range(-1, 2) for j in range(-1, 2)}
+    frame = LocalFrame(LAT, LON)
+    first = f.ThermalField(c, frame, spots=cm.CloudMap(lattice(shares), MEDIUM))
+    first.update(NOON, LAT, LON)
+    alive = {id(th): th for key, ts in first._tiles.items() if key[0] == f.SPOT_KEY for th in ts
+             if th.birth <= NOON < th.death}
+    assert alive
+    later = cm.CloudMap(lattice(shares, lon0=LON + 0.01), MEDIUM)  # another sweep: the clouds moved
+    later.t_from = NOON
+    assert all(b >= NOON for i in range(len(later.hotspots)) for s in range(40, 50)
+               for _, _, b, _ in later._births(c, i, s))
+    second = f.ThermalField(c, frame, spots=later)
+    second.update(NOON, LAT, LON)
+    second.inherit(first, NOON)
+    kept = second._tiles[f.INHERIT_KEY]
+    assert {id(th) for th in kept} == set(alive)  # every one alive, none born later
+    th = max(kept, key=lambda t: t.wgain)
+    assert second.lift_at(th.e, th.n, 800.0, NOON, 3.0, 2000.0) > 0.5
+    last = max(t.death for t in kept)
+    second.update(last + 1.0, LAT, LON)
+    assert f.INHERIT_KEY not in second._tiles and all(id(t) not in alive for t in second.thermals())
+    # A sky rebuilt with the same map keeps what it had inherited, and makes the rest itself.
+    third = f.ThermalField(c, frame, spots=later)
+    third.update(NOON, LAT, LON)
+    third.inherit(second_again := f.ThermalField(c, frame, spots=later), NOON)
+    assert f.INHERIT_KEY not in third._tiles
+    second_again.update(NOON, LAT, LON)
+    second_again.inherit(first, NOON)
+    third.inherit(second_again, NOON)
+    assert {id(t) for t in third._tiles[f.INHERIT_KEY]} == set(alive)
+
+
+def test_in_wind_a_new_map_does_not_take_an_earlier_ones_places():
+    shares = {(0, 0): 0.5}
+    old = cm.CloudMap(lattice(shares), ONE, probe_m=2600.0)
+    old._resolved[(7, DAY, next(iter(old.keys())), 0, 0)] = (LAT, LON)
+    new = drifting(cm.CloudMap(lattice(shares), ONE, probe_m=2600.0), 5.0, 0.0, 0.0, 3.0)
+    new.adopt(old)
+    assert not new._resolved
+    calm = cm.CloudMap(lattice(shares), ONE, probe_m=2600.0)
+    calm.adopt(old)
+    assert calm._resolved

@@ -569,6 +569,7 @@ class Injector:
             self._field_key = key
         elif key != self._field_key and self._built(s, lat, lon, key, areas, hotspots, spots):
             new_sky = True
+            self.pending.inherit(self.field, s.sky_t_s)  # an earlier cloud map's thermals go on
             self.field, self.pending = self.pending, None
             self.frame = self.field.frame
             self._field_key, self._pending_key = key, None

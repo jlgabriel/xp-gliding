@@ -22,7 +22,7 @@ import pytest
 from xp_gliding.engine.areas import factors as area_factors
 from xp_gliding.engine.airstart import pick_cloud
 from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps
-from xp_gliding.engine.field import SPOT_KEY, sky_named
+from xp_gliding.engine.field import INHERIT_KEY, SPOT_KEY, sky_named
 from xp_gliding.engine.geo import LocalFrame
 
 DATA = {
@@ -3652,3 +3652,46 @@ def test_no_cloud_in_the_box_is_a_map_too_and_again_keeps_the_sky(cloud_map):
     pi.start_sweep(pi.state, env.clock.t)
     assert until(env, lambda: not pi.radar.busy)
     assert pi.injector.spots is spots and pi.pending_map is None
+
+
+def test_in_wind_the_map_drifts_with_x_planes_clouds_and_is_read_again_every_few_minutes(cloud_map):
+    """15 kt from the west at every height: X-Plane's clouds drift east at 1.75 times it (E8)."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    plugin_mod = sys.modules["xp_gliding.adapter.plugin"]
+    e, n = pi.cloud_wind
+    assert e == pytest.approx(1.75 * 15.0 * 0.514444, rel=1e-3) and n == pytest.approx(0.0, abs=1e-9)
+    la, lo = pi.state.lat, pi.state.lon
+    lat0, lon0 = spots.drift.to_ground(la, lo)
+    for _ in range(40):
+        tick(env, seconds=0.5)
+    lat1, lon1 = spots.drift.to_ground(la, lo)
+    east_m = (lon1 - lon0) * 111320.0 * math.cos(math.radians(la))
+    assert east_m == pytest.approx(e * 20.0, rel=0.05) and abs(lat1 - lat0) < 1e-6
+    count = len(env.sockets)
+    env.clock.t += plugin_mod.SWEEP_IN_WIND_S
+    tick(env, slow=True)
+    assert len(env.sockets) == count + 1  # read again: the clouds have moved and changed
+    pi.stop_radar()
+
+
+def test_in_wind_a_new_map_hands_the_thermals_alive_over(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    first = map_in_use(env)
+    field = pi.injector.field
+    t = pi.state.sky_t_s
+    alive = {id(th): th for key, ts in field._tiles.items() if key[0] == SPOT_KEY for th in ts
+             if th.birth <= t < th.death}
+    assert alive
+    env.clock.t += sys.modules["xp_gliding.adapter.plugin"].SWEEP_IN_WIND_S
+    env.points = radr_points(lambda i, j: 0.5 if abs(i) <= 1 and abs(j - 2) <= 1 else 0.0)  # two cells east
+    tick(env, slow=True)
+    assert until(env, lambda: pi.injector.spots is not first)
+    later = pi.injector.spots
+    assert later.t_from is not None
+    assert until(env, lambda: pi.injector.field is not field, slow=True)
+    now = pi.state.sky_t_s
+    kept = {id(th) for th in pi.injector.field._tiles.get(INHERIT_KEY, ())}
+    assert kept and kept == {i for i, th in alive.items() if th.death > now and th.birth < later.t_from}

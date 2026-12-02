@@ -1,7 +1,7 @@
 """Check X-Plane's sky, stage 4 in calm: are the thermals of the cloud spots under X-Plane's clouds?
 
 Usage (X-Plane running, xp-gliding and the weather lab `tools/wxlab/PI_xpg_wxlab.py` installed):
-    python tools/testpilot/check_xpsky_clouds.py [--level 2] [--base 2500] [--top 3500] [--cover 0.4] [--out DIR]
+    python tools/testpilot/check_xpsky_clouds.py [--level 2] [--base 2500] [--top 3500] [--cover 0.4] [--wind KT] [--wait S] [--out DIR]
 
 The ASK 21 started over Hobbs at 14:00 local under cumulus 0.4 at 2500-3500 m MSL (or as given), calm, X-Plane's
 sky at the level, held still with time running (as E2). It waits for the plugin's cloud map
@@ -92,13 +92,16 @@ def main():
     p.add_argument("--base", type=float, default=BASE, help="cumulus base, m MSL")
     p.add_argument("--top", type=float, default=TOP, help="cumulus top, m MSL")
     p.add_argument("--cover", type=float, default=0.4, help="cumulus coverage, 0-1")
+    p.add_argument("--wind", type=float, default=0.0, help="kt from 250 at 1500, 3000 and 5000 m MSL; 0: calm")
+    p.add_argument("--wait", type=float, default=0.0, help="seconds more before the thermals and the picture")
     p.add_argument("--out", default=os.path.join(OUTPUT, "check-xpsky-clouds"))
     args = p.parse_args()
     base, top = args.base, args.top
     os.makedirs(args.out, exist_ok=True)
     api = XPlaneWebAPI(timeout=30.0)
     lat, lon, elev = KHOB
-    wx = weather(lat, lon, elev, clouds=(("cumulus", args.cover, base / FT, top / FT),))
+    wind = tuple((alt / FT, args.wind, 250.0, 0.0) for alt in (1500.0, 3000.0, 5000.0)) if args.wind > 0.0 else ()
+    wx = weather(lat, lon, elev, wind=wind, clouds=(("cumulus", args.cover, base / FT, top / FT),))
     result = {}
     fov_before = level_before = None
     try:
@@ -143,6 +146,12 @@ def main():
               f"{costs['xpsky/probe_calls']:.0f} times ahead, {costs['xpsky/probe_calls_loading']:.0f} while "
               f"loading; slowest slow update {costs['slow_us_max'] / 1000:.1f} ms; {costs['field_builds']:.0f} skies "
               f"loaded over several frames; slowest floors {costs['floors_us_max'] / 1000:.1f} ms", flush=True)
+        if args.wait > 0.0:
+            api.set(G + "frame_us_max", 0.0)
+            time.sleep(args.wait)
+            print(f"after {args.wait:.0f} s more: slowest plugin frame {api.get(G + 'frame_us_max') / 1000:.1f} ms; "
+                  f"plugin active {api.get(G + 'active'):.0f}; sweeps {api.get(G + 'xpsky/map_sweeps') - sweeps0:.0f}",
+                  flush=True)
         api.command(G + "debug/write_thermals")
         time.sleep(2.0)
         with open(os.path.join(OUTPUT, "thermals.json"), encoding="utf-8") as f:
