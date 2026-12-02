@@ -1,0 +1,106 @@
+"""The thermals on the view from above (`engine/overview.py`)."""
+
+import math
+
+import pytest
+
+from xp_gliding.engine import overview
+from xp_gliding.engine.field import FieldConfig, ThermalField
+from xp_gliding.engine.geo import LocalFrame
+from xp_gliding.engine.markers import strength_class
+from xp_gliding.engine.wind import AirDrift
+
+TOBALABA = (-33.4558, -70.5469)
+T = 45000.0  # 16:30 UTC, early afternoon at Tobalaba
+WSTAR = 3.0
+ZI = 1800.0
+
+
+def field_here(range_m=6000.0):
+    lat, lon = TOBALABA
+    field = ThermalField(FieldConfig(seed=1, day=180, zi_m=ZI, range_m=range_m), LocalFrame(lat, lon))
+    field.update(T, lat, lon)
+    return field
+
+
+def test_pixels_per_metre_follow_the_field_of_view_and_the_depth():
+    assert overview.px_per_m(2000.0, 90.0, 1000.0) == pytest.approx(1.0)  # tan 45 = 1
+    assert overview.px_per_m(2000.0, 90.0, 20000.0) == pytest.approx(0.05)
+    assert overview.px_per_m(2560.0, 60.0, 20000.0) == pytest.approx(1280.0 / math.tan(math.radians(30.0)) / 20000.0)
+    for bad in ((0.0, 60.0, 1000.0), (2000.0, 0.0, 1000.0), (2000.0, 180.0, 1000.0), (2000.0, 60.0, 0.0),
+                (2000.0, 60.0, -5.0), (2000.0, float("nan"), 1000.0)):
+        assert overview.px_per_m(*bad) is None
+
+
+def test_the_screen_top_is_the_heading():
+    # Heading north: east is right, north is up.
+    assert overview.screen_offset(100.0, 0.0, 0.0, 2.0) == pytest.approx((200.0, 0.0))
+    assert overview.screen_offset(0.0, 100.0, 0.0, 2.0) == pytest.approx((0.0, 200.0))
+    # Heading east: east is up, north is to the left, south to the right.
+    assert overview.screen_offset(100.0, 0.0, 90.0, 1.0) == pytest.approx((0.0, 100.0))
+    assert overview.screen_offset(0.0, 100.0, 90.0, 1.0) == pytest.approx((-100.0, 0.0))
+    # Heading south-west: north-east is straight down.
+    x, y = overview.screen_offset(100.0, 100.0, 225.0, 1.0)
+    assert x == pytest.approx(0.0, abs=1e-9) and y == pytest.approx(-100.0 * math.sqrt(2.0))
+
+
+def test_a_circle_is_wound_clockwise_round_its_centre():
+    points = overview.circle(10.0, -5.0, 7.0, 24)
+    assert len(points) == 24
+    assert all(math.hypot(x - 10.0, y + 5.0) == pytest.approx(7.0) for x, y in points)
+    area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
+    assert area < 0.0  # clockwise, y up: what Panel Graphics fills
+
+
+def test_the_marks_are_the_climbable_thermals_within_the_fields_range_where_they_are():
+    field = field_here()
+    lat, lon = TOBALABA
+    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, 650.0, T, WSTAR, ZI)
+    assert 0 < len(marks) <= overview.MAX_MARKS
+    assert not any(m.spot for m in marks)
+    for m in marks:
+        assert math.hypot(m.de_m, m.dn_m) <= 6000.0 + 1.0
+        assert 0 < m.r1_m < 500.0 and m.strength >= strength_class(1.5)
+    # Each is where its thermal is over the ground, from the glider.
+    here = LocalFrame(lat, lon)
+    alive = {(round(th.lat, 9), round(th.lon, 9)) for th in field.alive(T)}
+    for m in marks[:20]:
+        mlat, mlon = here.to_latlon(m.de_m, m.dn_m)
+        assert (round(mlat, 9), round(mlon, 9)) in alive
+
+
+def test_the_marks_say_which_thermals_a_cloud_spot_fired():
+    field = field_here()
+    lat, lon = TOBALABA
+    every_other = {id(th) for i, th in enumerate(field.thermals()) if i % 2}
+    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, 650.0, T, WSTAR, ZI,
+                            lambda th: id(th) in every_other)
+    assert any(m.spot for m in marks) and not all(m.spot for m in marks)
+
+
+def test_in_wind_a_mark_is_where_its_thermal_has_drifted_to():
+    field = field_here()
+    lat, lon = TOBALABA
+    drift = AirDrift()
+    drift.dlat_deg, drift.dlon_deg = 0.0, 1000.0 / (111320.0 * math.cos(math.radians(lat)))  # 1 km east
+    marks = overview.choose(field, field.frame, drift, lat, lon, 1700.0, 650.0, T, WSTAR, ZI)
+    assert marks, "the glider is in the air's frame too: thermals stay around it"
+    here = LocalFrame(lat, lon)
+    drifted = {tuple(round(v, 1) for v in here.to_enu(*drift.to_ground(th.lat, th.lon))) for th in field.alive(T)}
+    assert all((round(m.de_m, 1), round(m.dn_m, 1)) in drifted for m in marks)
+    # They are chosen around the glider's place in the air: within the range of it, over the ground.
+    assert all(math.hypot(m.de_m, m.dn_m) <= 6000.0 + 1.0 for m in marks)
+
+
+def test_the_marks_are_read_halfway_up_whatever_the_glider_s_height():
+    field = field_here()
+    lat, lon = TOBALABA
+    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, 650.0, T, WSTAR, ZI)
+    from xp_gliding.engine.markers import MarkerParams, select_markers
+    e, n = field.frame.to_enu(lat, lon)
+    p = MarkerParams(range_m=6000.0, keep_range_m=6000.0, max_count=overview.MAX_MARKS)
+    assert len(marks) == len(select_markers(field, e, n, 850.0, T, WSTAR, ZI, params=p, ground_m=650.0))
+
+
+def test_without_a_field_there_is_nothing_to_mark():
+    assert overview.choose(None, None, AirDrift(), *TOBALABA, 1700.0, 650.0, T, WSTAR, ZI) == []

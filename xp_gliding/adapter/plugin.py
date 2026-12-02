@@ -93,7 +93,8 @@ from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather
 from ..engine.cloudmap import LEVEL_SPOTS, MapBuild, cloud_drift
 from ..engine.wind import AirDrift
 from ..engine.field import INHERIT_KEY, SPOT_KEY, hotspot_keys
-from ..engine.geo import wrap_lon_deg
+from ..engine.geo import LocalFrame, wrap_lon_deg
+from ..engine import overview as sky_overview
 from .radar import CloudRadar
 from .clouds import CumulusClouds
 from .hud import Hud
@@ -309,6 +310,15 @@ DATAREFS = (
     ("xpsky/probe_calls", "xpsky", "probe_calls", "i", 0),  # X-Plane's cloud asked ahead, a few a frame
     ("xpsky/probe_calls_loading", "xpsky", "probe_calls_loading", "i", 0),  # and while thermals loaded
     ("view/from_above_on", "sky_view", "on", "i", 0),  # 1 while the view from above holds the camera
+    # The thermals on it, with the training markers on (`xpio.ThermalOverview`).
+    ("view/thermals_shown", "sky_view", "overview.shown", "i", 0),
+    ("view/thermals_count", "sky_view", "overview.count", "i", 0),
+    ("view/thermals_spots", "sky_view", "overview.spots", "i", 0),
+    ("view/thermals_px_per_km", "sky_view", "overview.px_per_km", "f", 0),
+    ("view/thermals_draw_us", "sky_view", "overview.draw_us", "f", 0),
+    ("view/thermals_record_us", "sky_view", "overview.record_us", "f", 0),
+    ("view/thermals_choose_us", "sky_view", "overview.choose_us", "f", 0),
+    ("view/thermals_check", "sky_view", "overview.check", "i", 1),  # 1: the first one drawn straight too
     # X-Plane's sky, the third kind of flight: 0 not chosen, 1-3 low, medium, high (a setting).
     ("xpsky_level", "settings", "xpsky_level", "i", 1),
     ("span_m", "injector", "geometry.span_m", "f", 0),
@@ -530,6 +540,7 @@ class PythonInterface:
         self.placing = False  # and X-Plane's new-flight message for that move is still to come
         self.next_slow = 0.0
         self.next_markers = 0.0
+        self.next_overview = 0.0
         self.next_clouds = 0.0
         self.next_lean = 0.0
         self.sky_zi_m = None  # the zi the clouds were made for: a new one starts them over
@@ -1083,6 +1094,7 @@ class PythonInterface:
                         xp.speakString(f"XP-Gliding: view from above, {why}")
                     else:
                         print(f"{TAG} view from above: {self.sky_view.alt_m:.0f} m MSL")
+                        self.next_overview = 0.0  # its thermals at the next frame
                 self.refresh_menu()
             except Exception:
                 print(f"{TAG} error in the view from above, ignored:\n" + traceback.format_exc())
@@ -1550,6 +1562,22 @@ class PythonInterface:
         ids = {id(t) for key, ts in field._tiles.items() if key[0] == SPOT_KEY or key == INHERIT_KEY for t in ts}
         return (lambda th: id(th) in ids) if ids else None
 
+    def update_overview(self, s):
+        """The thermals on the view from above, chosen again (`engine/overview.py`), halfway up the
+        layer, and drawn on a plane at the field's top over the glider's ground, where their clouds are."""
+        injector = self.injector
+        field = injector.field
+        view = self.sky_view.overview
+        t0 = time.perf_counter()
+        ground_m = s.msl_m - s.agl_m
+        top_m = field.config.sky.cloud_base_zzi * injector.zi_now_m
+        marks = sky_overview.choose(field, injector.frame, injector.drift, s.lat, s.lon, top_m, ground_m,
+                                    s.sky_t_s, injector.wstar_ms, self.sky_zi_m, self.spot_test(field))
+        plane_m = ground_m + top_m
+        view.set_marks(marks, LocalFrame(s.lat, s.lon), plane_m, field.config.range_m)
+        view.choose_us = (time.perf_counter() - t0) * 1e6
+        view.show()
+
     def write_cloud_map(self, found):
         """The spots of the map in use in Output/xp-gliding/xpsky-clouds.csv, for checks and tools."""
         path = os.path.join(self.output_folder, "xpsky-clouds.csv")
@@ -1650,6 +1678,10 @@ class PythonInterface:
         markers = active and st.thermals_enabled and st.markers_enabled
         if not markers and self.markers.shown:
             self.markers.clear()
+        overview = markers and self.sky_view.on  # the thermals on the view from above
+        if not overview and self.sky_view.overview.marks is not None:
+            self.sky_view.overview.hide()
+            self.next_overview = 0.0  # drawn at once when back
         # X-Plane's sky draws none of ours: the clouds are X-Plane's.
         clouds = active and st.thermals_enabled and st.clouds_enabled and not st.blue_day and not st.xpsky_level
         if not clouds and self.clouds.holding:
@@ -1720,6 +1752,9 @@ class PythonInterface:
             self.markers.update(self.injector.field, self.injector.frame, s, s.msl_m,
                                 self.io.local_position(), self.injector.wstar_ms, self.sky_zi_m, now,
                                 self.injector.drift, self.injector.lean_e_m, self.injector.lean_n_m)
+        elif overview and now >= self.next_overview and self.injector.field is not None:
+            self.next_overview = now + sky_overview.PERIOD_S
+            self.update_overview(s)
         self.injector.step(s, self.out)
         self.io.apply(self.out)
         self.status.active = 1

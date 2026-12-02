@@ -3201,6 +3201,95 @@ def test_the_view_from_above_marks_the_glider_at_the_middle_of_the_screen(plugin
     assert windows == {}
 
 
+def overview_frame(pi, data):
+    """A frame where the thermals on the view from above are due (the slow path's and the
+    markers' held back, as `markers_tick` does)."""
+    frame(pi, data)
+    pi.next_slow = pi.next_clouds = pi.next_markers = float("inf")
+    pi.next_overview = 0.0
+    frame(pi, data)
+    pi.next_slow = pi.next_markers = 0.0
+
+
+def test_with_markers_on_the_view_from_above_shows_the_thermals_under_it(plugin):
+    """Juan Luis, 2026-12-02, flying X-Plane's sky: the thermals on the view from above, to see
+    at a look whether they sit under the clouds."""
+    pi, xp, data = plugin
+    narrow_sky(pi)
+    windows = fake_windows(xp)
+    data["sim/graphics/view/field_of_view_deg"] = 60.0
+    calls = []
+    xp.CursorDefault = "cursor"
+    xp.transformPush = lambda: calls.append(("push",))
+    xp.transformPop = lambda: calls.append(("pop",))
+    xp.transformTranslate = lambda x, y: calls.append(("translate", x, y))
+    xp.transformRotate = lambda x, y, angle: calls.append(("rotate", x, y, angle))
+    xp.transformScale = lambda kx, ky: calls.append(("scale", kx, ky))
+    xp.polygon = lambda color, points: calls.append(("polygon", color, points))
+    xp.lineLoopWithWidth = lambda color, width, points: calls.append(("loop", color, width, points))
+    xp.linesWithWidth = lambda color, width, points: calls.append(("lines", color, width, points))
+    xp.bringWindowToFront = lambda wid: calls.append(("front", wid))
+    drawings = []
+    xp.beginRetainedDrawing = lambda: calls.append(("begin",))
+    xp.endRetainedDrawing = lambda: drawings.append(len(drawings) + 1) or drawings[-1]
+    xp.drawRetained = lambda d: calls.append(("draw", d))
+    xp.destroyRetainedDrawing = lambda d: calls.append(("destroy", d))
+
+    view(xp)
+    overview_frame(pi, data)
+    assert len(windows) == 1, "markers off: the glider's mark only"
+    assert dataref(xp, "view/thermals_shown") == 0
+
+    dataref(xp, "markers_enabled", 1)
+    overview_frame(pi, data)
+    assert len(windows) == 2 and dataref(xp, "view/thermals_shown") == 1
+    count = dataref(xp, "view/thermals_count")
+    assert 20 < count <= 400  # the whole field's range, not the markers' 20 within 3 km
+    wid, ((left, top, right, bottom), kw, draw) = max(windows.items())
+    assert (left, top, right, bottom) == (0, 1440, 2560, 0)  # the whole screen
+    assert kw["layer"] == xp.WindowLayerFlightOverlay and kw["contentType"] == "panel"
+    # Every click goes through to X-Plane.
+    assert kw["click"](wid, 5, 5, 1, None) == 0 and kw["rightClick"](wid, 5, 5, 1, None) == 0
+    assert kw["wheel"](wid, 5, 5, 0, 1, None) == 0 and kw["cursor"](wid, 5, 5, None) == "cursor"
+    assert ("front", 1) in calls  # the glider's mark stays over its thermals
+
+    calls.clear()
+    draw(wid, None)
+    assert not pi.sky_view.overview.failed
+    shapes = [c for c in calls if c[0] in ("polygon", "loop")]
+    rings = [c for c in shapes if c[0] == "loop" and c[2] == 2.0]
+    discs = [c for c in shapes if c[0] == "polygon"]
+    assert len(rings) + len(discs) // 2 == count  # a ring, or a disc on its rim
+    psi = data["sim/flightmodel/position/psi"]
+    # The camera is 20 km over the tops; the plane of the thermals under it.
+    scale = dataref(xp, "view/thermals_px_per_km") / 1000.0
+    depth = pi.sky_view.alt_m - pi.sky_view.overview.marks[2]
+    assert scale == pytest.approx(1280.0 / math.tan(math.radians(30.0)) / depth)
+    translate = next(c for c in calls if c[0] == "translate")
+    assert translate[1:] == pytest.approx((1280.0, 720.0))  # the glider has not moved from the anchor
+    assert ("rotate", 0.0, 0.0, psi) in calls and calls[-2:] == [("draw", 1), ("pop",)]
+
+    calls.clear()
+    draw(wid, None)  # nothing changed: the same drawing, not recorded again
+    assert ("begin",) not in calls and ("draw", 1) in calls
+
+    data["sim/flightmodel/position/latitude"] += 1000.0 / 111320.0  # 1 km north
+    calls.clear()
+    draw(wid, None)
+    x, y = next(c for c in calls if c[0] == "translate")[1:]
+    ex, ey = 1280.0 + scale * 1000.0 * math.sin(math.radians(psi)), 720.0 - scale * 1000.0 * math.cos(math.radians(psi))
+    assert (x, y) == pytest.approx((ex, ey), abs=0.5)  # the anchor is now 1 km south of the glider
+
+    dataref(xp, "markers_enabled", 0)
+    overview_frame(pi, data)
+    assert len(windows) == 1 and dataref(xp, "view/thermals_shown") == 0  # the mark stays
+    dataref(xp, "markers_enabled", 1)
+    overview_frame(pi, data)
+    assert len(windows) == 2
+    view(xp)  # the view off: both go
+    assert windows == {}
+
+
 def test_the_glider_mark_points_its_nose_up_inside_its_window(plugin):
     from xp_gliding.adapter.xpio import MARK_SIZE, glider_shapes  # needs the fake `xp`
 

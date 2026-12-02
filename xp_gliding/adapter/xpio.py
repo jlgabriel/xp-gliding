@@ -13,10 +13,12 @@ which keeps any other plugin's force written earlier in the same frame.
 
 import math
 import os
+import time
 import traceback
 
 import xp
 
+from ..engine import overview
 from ..engine.field import sky_time
 from .hud import clockwise, panel_graphics_available
 from .tow import LineReading
@@ -238,7 +240,9 @@ class SkyView:
     The glider is under the camera, so it is always at the middle of the screen, its nose up:
     a mark is drawn there while the view is held (`GliderMark`; Juan Luis, 2026-11-30, flying
     under X-Plane's sky: "un marcador del avion en esta vista"). The mark goes when the view is
-    given back, or within a second (`sync_mark`) when the pilot chose another view.
+    given back, or within a second (`sync_mark`) when the pilot chose another view. With the
+    training markers on, the thermals under it are drawn too (`ThermalOverview`), put there by the
+    plugin.
     """
 
     ABOVE_TOPS_M = 20000.0
@@ -248,6 +252,7 @@ class SkyView:
         self.io = io
         self.clock = clock
         self.mark = GliderMark(log)
+        self.overview = ThermalOverview(self, log)
         self._lat = xp.findDataRef("sim/flightmodel/position/latitude")
         self._lon = xp.findDataRef("sim/flightmodel/position/longitude")
         self._psi = xp.findDataRef("sim/flightmodel/position/psi")
@@ -286,6 +291,7 @@ class SkyView:
         self._next = 0.0
 
     def hide(self, back_to_cockpit=False):
+        self.overview.hide()
         self.mark.hide()
         if self.on:
             self.alt_m = None
@@ -297,6 +303,7 @@ class SkyView:
         """Once a second: the camera callback cannot touch a window, so a view the pilot left by
         choosing another one loses its mark here."""
         if not self.on:
+            self.overview.hide()
             self.mark.hide()
 
     def _height(self):
@@ -423,6 +430,186 @@ class GliderMark:
                         GL.glEnd()
         except Exception:
             self._fail("drawing it")  # never raise from a draw callback: XPPython3 stops calling it
+
+
+# The thermals on the view from above (`ThermalOverview`), by strength class (`engine.markers`):
+# weak, climbing, good, strong. Light blue where the markers have pale, to read over white cloud.
+OVERVIEW_COLORS = ((0.55, 0.85, 1.0, 1.0), (1.0, 0.84, 0.08, 1.0), (1.0, 0.49, 0.04, 1.0), (1.0, 0.1, 0.27, 1.0))
+OVERVIEW_RIM = (0.0, 0.0, 0.0, 0.8)
+OVERVIEW_RANGE = (1.0, 1.0, 1.0, 0.5)  # the field's range: no thermal is loaded beyond it
+OVERVIEW_MIN_PX = 5.0  # a core drawn at least this wide (radius): at 20 km up one is a pixel or two
+
+
+class ThermalOverview:
+    """The thermals under the view from above (`SkyView`), over the whole screen, while the training
+    markers are on (`engine/overview.py` says which and where).
+
+    A window of its own in the flight overlay layer, the size of the screen, that lets every click
+    through; Panel Graphics only (X-Plane 12.4.4 and XPPython3 4.8.0), else nothing, said once in
+    the log. Its marks are recorded into a retained drawing, to scale and north up around the
+    place the glider was when they were chosen, again when they change or the camera's height
+    does; each frame only moves that drawing to where that place is now and turns it with the
+    heading: four reads and a few sums however many thermals. A cloud spot's thermal is a disc,
+    one of the field's a ring, both in their strength's colour; the field's range a faint circle.
+
+    A failure only loses the thermals on the view, said once in the log."""
+
+    def __init__(self, view, log=print):
+        self.view = view  # the SkyView: its camera's height, and the aircraft's datarefs
+        self.log = log
+        self.window = None
+        self.failed = False
+        self.marks = None  # what to draw: marks, the anchor's LocalFrame, the plane's height, range
+        self._version = 0
+        self._drawn = None  # (version, scale) of the retained drawing
+        self._drawing = None
+        self._colors = None
+        self._fov = xp.findDataRef("sim/graphics/view/field_of_view_deg")
+        self.scale = 0.0  # px per m on the plane at the last frame (a dataref, for checks)
+        self.draw_us = 0.0
+        self.record_us = 0.0
+        self.choose_us = 0.0  # the plugin's choice of them, the last
+        self.count = self.spots = 0  # thermals drawn, and of them a cloud spot's
+        self.check = 0  # 1: the first mark also drawn straight, a white cross (dataref, for checks)
+
+    @property
+    def shown(self):
+        return self.window is not None
+
+    def set_marks(self, marks, anchor, plane_msl_m, range_m):
+        """New marks, metres from `anchor` (a `geo.LocalFrame` at the glider when chosen), on a
+        level plane at plane_msl_m; range_m: the field's, around the anchor."""
+        self.marks = (marks, anchor, plane_msl_m, range_m)
+        self._version += 1
+        self.count = len(marks)
+        self.spots = sum(1 for m in marks if m.spot)
+
+    def show(self):
+        if self.window is not None or self.failed:
+            return
+        try:
+            if not panel_graphics_available():
+                self.failed = True
+                self.log("view from above: no thermals drawn, they need X-Plane 12.4.4 and XPPython3 4.8.0")
+                return
+            self._colors = ([xp.makeColor(*c) for c in OVERVIEW_COLORS], xp.makeColor(*OVERVIEW_RIM),
+                            xp.makeColor(*OVERVIEW_RANGE))
+            left, top, right, bottom = xp.getScreenBoundsGlobal()
+            self.window = xp.createWindowEx(left, top, right, bottom, 1, self.on_draw,
+                                            click=self._pass, rightClick=self._pass, wheel=self._pass_wheel,
+                                            cursor=self._cursor, decoration=xp.WindowDecorationNone,
+                                            layer=xp.WindowLayerFlightOverlay,
+                                            contentType=xp.WindowContentTypePanelGraphics)
+            mark = self.view.mark.window
+            if mark is not None:
+                xp.bringWindowToFront(mark)  # the glider over its thermals
+        except Exception:
+            self._fail("making it")
+
+    @property
+    def px_per_km(self):
+        return 1000.0 * self.scale
+
+    def hide(self):
+        self.marks = None
+        self._version += 1
+        self.count = self.spots = 0
+        if self.window is not None:
+            window, self.window = self.window, None
+            try:
+                if self._drawing is not None:
+                    xp.destroyRetainedDrawing(self._drawing)
+                xp.destroyWindow(window)
+            except Exception:
+                self._fail("removing it")
+            finally:
+                self._drawing = None
+                self._drawn = None
+
+    def _pass(self, windowID, x, y, mouseStatus, refCon):
+        return 0
+
+    def _pass_wheel(self, windowID, x, y, wheel, clicks, refCon):
+        return 0
+
+    def _cursor(self, windowID, x, y, refCon):
+        return xp.CursorDefault
+
+    def _fail(self, where):
+        self.failed = True
+        self.log(f"view from above: the thermals stopped, error {where}:\n" + traceback.format_exc())
+
+    def _record(self, scale):
+        t0 = time.perf_counter()
+        if self._drawing is not None:
+            xp.destroyRetainedDrawing(self._drawing)
+            self._drawing = None
+        colors, rim, ring = self._colors
+        marks, _, _, range_m = self.marks
+        xp.beginRetainedDrawing()
+        try:
+            xp.lineLoopWithWidth(ring, 1.5, overview.circle(0.0, 0.0, range_m * scale, 96))
+            for m in sorted(marks, key=lambda m: (m.spot, m.strength)):  # discs and strong ones on top
+                x, y = m.de_m * scale, m.dn_m * scale
+                r = max(OVERVIEW_MIN_PX, m.r1_m * scale)
+                if m.spot:
+                    xp.polygon(rim, overview.circle(x, y, r + 1.5))
+                    xp.polygon(colors[m.strength], overview.circle(x, y, r))
+                else:
+                    points = overview.circle(x, y, r)
+                    xp.lineLoopWithWidth(rim, 4.0, points)
+                    xp.lineLoopWithWidth(colors[m.strength], 2.0, points)
+        finally:
+            self._drawing = xp.endRetainedDrawing()
+        self.record_us = (time.perf_counter() - t0) * 1e6
+
+    def on_draw(self, windowID, refCon):
+        if self.failed or self.marks is None or self.view.alt_m is None:
+            return
+        try:
+            t0 = time.perf_counter()
+            marks, anchor, plane_m, _ = self.marks
+            left, top, right, bottom = xp.getWindowGeometry(windowID)
+            v = self.view
+            scale = overview.px_per_m(right - left, xp.getDataf(self._fov), v.alt_m - plane_m)
+            if scale is None:
+                return
+            self.scale = scale
+            # Recorded again when the marks change, or the scale by more than 1 %.
+            if (self._drawing is None or self._drawn[0] != self._version
+                    or abs(self._drawn[1] - scale) > 0.01 * scale):
+                self._record(scale)
+                self._drawn = (self._version, scale)
+                scale_drawn = scale
+            else:
+                scale_drawn = self._drawn[1]
+            heading = xp.getDataf(v._psi)
+            de, dn = anchor.to_enu(xp.getDatad(v._lat), xp.getDatad(v._lon))  # the glider from the anchor
+            x, y = overview.screen_offset(-de, -dn, heading, scale)
+            xp.transformPush()
+            try:
+                xp.transformTranslate(0.5 * (left + right) + x, 0.5 * (top + bottom) + y)
+                xp.transformRotate(0.0, 0.0, OVERVIEW_TURN * heading)
+                k = scale / scale_drawn
+                if k != 1.0:
+                    xp.transformScale(k, k)
+                xp.drawRetained(self._drawing)
+            finally:
+                xp.transformPop()
+            if self.check and marks:
+                m = marks[0]  # where the drawing's turn should have put it
+                cx, cy = overview.screen_offset(m.de_m - de, m.dn_m - dn, heading, scale)
+                cx += 0.5 * (left + right)
+                cy += 0.5 * (top + bottom)
+                xp.linesWithWidth(self._colors[2], 2.0, [(cx - 12, cy), (cx + 12, cy), (cx, cy - 12), (cx, cy + 12)])
+            self.draw_us += 0.05 * ((time.perf_counter() - t0) * 1e6 - self.draw_us)
+        except Exception:
+            self._fail("drawing it")  # never raise from a draw callback: XPPython3 stops calling it
+
+
+# Panel Graphics' turn for a heading: the drawing is north up, and the screen's top is the heading,
+# so the world turns the other way. Its sign is Panel Graphics' (checked in X-Plane 12.4.4).
+OVERVIEW_TURN = 1.0
 
 
 class TowIO:
