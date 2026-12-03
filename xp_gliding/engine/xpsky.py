@@ -247,6 +247,33 @@ class Day:
         ground = "not read" if w.ground_m is None else f"{w.ground_m:.0f} m"
         return "; ".join(parts) + f" (ground {ground})"
 
+    def brief(self):
+        """The day for the menu, in under 80 characters (an X-Plane menu item does not wrap):
+        the cumulus or the blue, the wind, the rate. The whole of it is `describe`'s, in the log."""
+        w = self.weather
+        if self.blue:
+            parts = ["Blue day" if self.espy_agl_m is None
+                     else f"Blue day, condensation {self.espy_agl_m:.0f} m AGL"]
+        elif self.base_agl_m is None:
+            parts = [f"Cumulus {self.cumulus.cover * 100:.0f}%, base not known: ground not read"]
+        else:
+            parts = [f"Cumulus {self.cumulus.cover * 100:.0f}%, base {self.base_agl_m:.0f} m AGL"]
+        others = sum(1 for layer in w.layers if layer is not self.cumulus)
+        if others:
+            parts.append(f"{others} more layer{'s' if others > 1 else ''}")
+        wind = self.wind_base or self.wind_low
+        if not w.winds_read:
+            parts.append("wind not read")
+        elif wind is None or wind[0] < 1.0:
+            parts.append("calm")
+        else:
+            parts.append(f"wind {wind[0]:.0f} kt from {wind[1]:03.0f}")
+        parts.append("rate not set" if self.thermal_rate_ms is None
+                     else f"rate {self.thermal_rate_ms / FPM:.0f} ft/min")
+        if w.rain > EPS:
+            parts.append(f"rain {w.rain * 100:.0f}%")
+        return "; ".join(parts)
+
 
 def espy_base_agl_m(ground_m, air):
     """Where a parcel from the ground would condense, m above it (Espy's rule), None without data.
@@ -355,3 +382,15 @@ class SkyPlan:
         why = "the pilot's rate" if self.rate_ms is not None else f"chosen for {self.level}"
         return (f"X-Plane's sky, {self.level}: {top}; cores near {core_ms:.1f} m/s "
                 f"(w* {wstar_ms:.1f}, {why})")
+
+    def brief(self, base_agl_m, zi_m, xplane_base_agl_m=None):
+        """The plan for the menu, short: the top and the cores. With the base held inside what the
+        engine flies (xplane_base_agl_m given), X-Plane's own base in brackets."""
+        core_ms = self.wstar_for(zi_m) * self.core_per_wstar(zi_m)
+        if base_agl_m is None:
+            top = "no top yet"
+        elif xplane_base_agl_m is not None:
+            top = f"thermals up to {base_agl_m:.0f} m (base {xplane_base_agl_m:.0f} m)"
+        else:
+            top = "thermals up to the base"
+        return f"{self.level.capitalize()}: {top}, cores near {core_ms:.1f} m/s"

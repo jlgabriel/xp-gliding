@@ -146,6 +146,10 @@ XPSKY_LABELS = tuple(f"X-Plane's sky, {level} difficulty (under study)" for leve
 READ_SKY_LABEL = "Read X-Plane's weather (X-Plane's sky, first step)"
 SKY_VIEW_LABEL = "Look at the clouds from above"
 SKY_LINES = ("X-Plane's weather: not read yet", " ")  # the two lines above the status line
+# An X-Plane menu item does not wrap: a longer one widens the whole menu and spills over the item
+# under it (seen in X-Plane 12.4.4, 2026-12-02). The menu's lines are kept under this; the log
+# has them whole.
+MENU_TEXT_MAX = 80
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLOUD_STYLES = os.path.join(PACKAGE_DIR, "assets", "clouds")
 # CUP files put in an empty tasks folder, so that the Flight Computer has a task to fly at once.
@@ -363,7 +367,7 @@ class Status:
 class SkyReading:
     """The last reading of the pilot's weather for X-Plane's sky, for the menu and datarefs."""
     __slots__ = ("reads", "base_agl_m", "cover", "thermal_rate_ms", "issues", "text", "check", "plan",
-                 "spots", "map_points", "map_sweeps", "map_us", "probe_calls", "probe_calls_loading")
+                 "brief", "plan_brief", "cells", "spots", "map_points", "map_sweeps", "map_us", "probe_calls", "probe_calls_loading")
 
     def __init__(self):
         self.reads = 0
@@ -374,6 +378,9 @@ class SkyReading:
         self.text = ""
         self.check = ""
         self.plan = ""  # how X-Plane's sky lays its thermals out, while that kind of flight is chosen
+        self.brief = ""  # `text` and `plan` short, for the menu
+        self.plan_brief = ""
+        self.cells = 0  # the cells with cloud of the map in use
         self.spots = 0  # X-Plane's cloud map: its cloud spots (cells with cloud) in use
         self.map_points = 0  # and the points of its last sweep
         self.map_sweeps = 0  # sweeps that ended with a map
@@ -431,6 +438,18 @@ def probe_height_m(plan):
     cumulus layer's base, or halfway up it if it is thinner than twice that."""
     thickness = plan.day.cumulus.top_m - plan.base_msl_m
     return plan.base_msl_m + min(CLOUD_PROBE_ABOVE_BASE_M, 0.5 * thickness)
+
+
+def menu_text(text, limit=MENU_TEXT_MAX):
+    """text for one menu item: whole if it fits, else cut at its last "; " that fits, with "...";
+    without one, at a word."""
+    if len(text) <= limit:
+        return text
+    room = limit - 4
+    cut = text.rfind("; ", 0, room)
+    if cut < 0:
+        cut = text.rfind(" ", 0, room)
+    return (text[:cut] if cut > 0 else text[:room]) + " ..."
 
 
 def base_limits_note():
@@ -1141,6 +1160,7 @@ class PythonInterface:
         r.thermal_rate_ms = day.thermal_rate_ms or 0.0
         r.issues = len(issues)
         r.text = day.describe()
+        r.brief = day.brief()
         r.check = ("Fits X-Plane's sky as it starts" if not issues
                    else "To change: " + "; ".join(issues))
         print(f"{TAG} X-Plane's weather: {r.text}")
@@ -1150,11 +1170,13 @@ class PythonInterface:
 
     def show_sky_lines(self):
         r = self.xpsky
-        lines = (r.text, r.check)
-        if self.injector.plan is not None and r.plan:
-            lines = (r.text, r.plan if not r.issues else f"{r.plan}. {r.check}")
-        for item, text in zip(self.sky_items, lines):
-            xp.setMenuItemName(self.menu, item, text)
+        line = r.check
+        if self.injector.plan is not None and r.plan_brief and not r.issues:
+            line = r.plan_brief
+            if self.injector.spots is not None:
+                line += f"; {r.cells} cells of cloud"
+        for item, text in zip(self.sky_items, (r.brief, line)):
+            xp.setMenuItemName(self.menu, item, menu_text(text))
 
     def just_placed(self, now):
         """Was the glider put near a cloud a moment ago? Then the sky, and the weather it was made
@@ -1379,8 +1401,13 @@ class PythonInterface:
         injector.plan = plan
         r = self.xpsky
         base = weather.base_m
+        # Said only when X-Plane's base is outside what the engine flies: a reading a few metres
+        # off the base kept (the ground under the glider changes) is not news (seen 2026-12-02).
+        held = (base is not None and day.base_agl_m is not None
+                and not BASE_MIN_M <= day.base_agl_m <= BASE_MAX_M)
         r.plan = plan.describe(base, injector.zi_m)
-        if base is not None and day.base_agl_m is not None and abs(base - day.base_agl_m) > 1.0:
+        r.plan_brief = plan.brief(base, injector.zi_m, day.base_agl_m if held else None)
+        if held:
             r.plan += f" (X-Plane's base {day.base_agl_m:.0f} m: the thermals fly {base_limits_note()})"
         if day.blue:
             self.forget_cloud_map()  # no cumulus: nothing to put thermals under
@@ -1553,6 +1580,7 @@ class PythonInterface:
         injector.spots = found
         self.ahead_keys = set()
         r.spots = len(found)
+        r.cells = found.cells
         r.plan = r.plan.split("; under ")[0] + f"; under {found.cells} cells of X-Plane's clouds"
         print(f"{TAG} X-Plane's cloud map in use: {found.cells} cells, {len(found)} cloud spots")
         self.show_sky_lines()

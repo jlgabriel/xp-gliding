@@ -64,7 +64,9 @@ cloud map (`Injector.spots`, an `engine.cloudmap.CloudMap` the plugin makes from
 random field loses its cloud carriers over the ground the map covers and the map's spots fire
 thermals under X-Plane's clouds, none over water.
 Each thermal is also as deep as the day was at its birth
-(`FieldConfig.depth_cycle`): zi above is the afternoon's, and `Injector.zi_now_m` the moment's. None is born over
+(`FieldConfig.depth_cycle`): zi above is the afternoon's, and `Injector.zi_now_m` the moment's; in
+X-Plane's sky every thermal is as deep as its weather, since X-Plane's clouds stand at their base
+all day. None is born over
 water (`Injector.accept_thermal`). A thermal keeps its place in the air,
 so what counts is the ground under it at its birth, worked out in the present wind: the field and
 the clouds load the same thermal at different times, and in a steady wind must agree about it.
@@ -630,9 +632,12 @@ class Injector:
         sky = sky_named(self.sky_name)
         if spots is not None:
             sky = sky.without_carriers()  # the clouds are X-Plane's, and its spots carry them
+        # In X-Plane's sky the depth is its weather's, whole from the start: X-Plane draws its clouds
+        # at their base all day, and a thermal ending far under them would be a lie (Juan Luis,
+        # 2026-12-02). The daily cycle still gives the strength and the sun's cutoff.
         config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
                              sky=sky, sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
-                             depth_cycle=st.sun_enabled, areas=areas)
+                             depth_cycle=st.sun_enabled and self.plan is None, areas=areas)
         return ThermalField(config, LocalFrame(lat, lon), self.accept_thermal if self.is_wet else None,
                             hotspots=hotspots, air_at=self.drift.to_air_at,
                             ground_at=self.drift.to_ground_at, spots=spots)

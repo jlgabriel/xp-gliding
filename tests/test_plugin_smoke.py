@@ -3013,14 +3013,19 @@ def test_reading_xplanes_weather_says_it_back_and_checks_it(plugin):
     assert dataref(xp, "xpsky/thermal_rate_ms") == pytest.approx(0.62)
     assert dataref(xp, "xpsky/issues") == 0
     text, check = sky_lines(xp)
-    assert text.startswith("Cumulus 40%, base 8202 ft MSL (1384 m above the ground)")
-    assert "wind 15 kt from 270 at the base" in text and "thermal rate 122 ft/min" in text
+    # Short in the menu (an X-Plane menu item does not wrap), whole in the log.
+    assert text == "Cumulus 40%, base 1384 m AGL; wind 15 kt from 270; rate 122 ft/min"
+    assert pi.xpsky.text.startswith("Cumulus 40%, base 8202 ft MSL (1384 m above the ground)")
+    assert "wind 15 kt from 270 at the base" in pi.xpsky.text and "thermal rate 122 ft/min" in pi.xpsky.text
     assert check == "Fits X-Plane's sky as it starts" and spoken[-1] == "XP-Gliding: weather read, it fits"
     data["sim/weather/aircraft/cloud_coverage_percent"] = [0.8, 0.0, 0.0]
     data["sim/weather/region/rain_percent"] = 0.3
     read_sky(xp)
     assert dataref(xp, "xpsky/issues") == 2
-    assert sky_lines(xp)[1].startswith("To change: rain 30%: set none (thermals stop above 5%); cumulus cover 80%")
+    check = sky_lines(xp)[1]
+    assert check == "To change: rain 30%: set none (thermals stop above 5%) ..." and len(check) <= 80
+    assert pi.xpsky.check.startswith("To change: rain 30%: set none (thermals stop above 5%); cumulus cover 80%")
+    assert sky_lines(xp)[0] == "Cumulus 80%, base 1384 m AGL; wind 15 kt from 270; rate 122 ft/min; rain 30%"
     assert "2 things to change" in spoken[-1]
 
 
@@ -3327,7 +3332,9 @@ def test_xplanes_sky_reads_the_weather_and_lays_the_sky_out_in_it(plugin):
     # The pilot's rate (0.62 m/s, the guard's) gives the strength: clamped to the flyable least.
     assert inj.plan.wstar_for(inj.zi_m) == pytest.approx(1.5)
     assert status_line(xp).startswith("X-Plane's sky, medium")
-    assert sky_lines(xp)[1].startswith("X-Plane's sky, medium: thermals up to the base, 1384 m above the ground")
+    assert sky_lines(xp)[1] == "Medium: thermals up to the base, cores near 1.4 m/s"
+    assert inj.field is not None and pi.xpsky.plan.startswith(
+        "X-Plane's sky, medium: thermals up to the base, 1384 m above the ground")
     # None of our clouds.
     for _ in range(20):
         clouds_tick(pi, data)
@@ -3355,6 +3362,30 @@ def test_xplanes_sky_on_a_blue_day_takes_espys_base_and_without_a_rate_the_level
     assert inj.plan.wstar_for(inj.zi_m) > 3.0  # low, chosen with no rate
 
 
+def test_xplanes_sky_in_the_morning_keeps_the_depth_and_cycles_the_strength(plugin):
+    # 10:00 local at Hobbs, when our own sky is under half its afternoon's depth: X-Plane draws
+    # its cumulus at their base, so the thermals reach it; only the strength is the morning's.
+    pi, xp, data = plugin
+    data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"] = 61200.0, 36000.0
+    cumulus_weather(data)
+    dataref(xp, "xpsky_level", 2)
+    slow_frame(pi, data)
+    inj = pi.injector
+    zi = (2500.0 - 1116.0) / 0.75
+    assert inj.plan is not None and not inj.field.config.depth_cycle
+    assert dataref(xp, "day/depth_share") == 1.0
+    assert inj.zi_now_m == pytest.approx(zi) and dataref(xp, "day/zi_now_m") == pytest.approx(zi)
+    assert all(th.depth == 1.0 for th in inj.field.thermals())
+    assert 0.0 < inj.day_share < 0.9  # the morning's strength
+    assert status_line(xp).endswith(f"zi {zi:.0f} m")
+    hud_samples(pi, xp, data, count=3)
+    assert pi.hud.zi_m == pytest.approx(zi)
+    # Back to a normal flight, the same morning: its depth is the morning's again.
+    dataref(xp, "xpsky_level", 0)
+    slow_frame(pi, data)
+    assert inj.plan is None and inj.field.config.depth_cycle and inj.depth_share < 0.7
+
+
 def test_a_cumulus_base_lower_than_the_engine_flies_is_said(plugin):
     pi, xp, data = plugin
     cumulus_weather(data, base_msl=1116.0 + 600.0)
@@ -3362,6 +3393,23 @@ def test_a_cumulus_base_lower_than_the_engine_flies_is_said(plugin):
     slow_frame(pi, data)
     assert pi.injector.weather.base_m == pytest.approx(1000.0)
     assert "X-Plane's base 600 m: the thermals fly 1000-3500 m above the ground only" in pi.xpsky.plan
+    assert sky_lines(xp)[1].startswith("Medium: thermals up to 1000 m (base 600 m), cores near ")
+
+
+def test_a_second_reading_a_few_metres_off_the_base_kept_is_not_news(plugin):
+    # Seen in Namibia, 2026-12-02: base kept 1185 m, read again 1183 m (the ground under the glider
+    # 2 m higher), and the menu said the thermals were held to 1000-3500 m.
+    pi, xp, data = plugin
+    cumulus_weather(data)
+    dataref(xp, "xpsky_level", 2)
+    slow_frame(pi, data)
+    data["sim/flightmodel/position/y_agl"] -= 2.0
+    pi.injector.weather.next_s = 0.0  # the second reading due
+    slow_frame(pi, data)
+    assert pi.injector.weather.reads == 2
+    assert "X-Plane's base" not in pi.xpsky.plan
+    line = sky_lines(xp)[1]
+    assert line.startswith("Medium: thermals up to the base, cores near ") and len(line) <= 80
 
 
 def test_xplanes_sky_does_not_put_the_glider_near_a_cloud_of_ours(plugin):
@@ -4025,3 +4073,13 @@ def test_the_weather_read_with_the_ground_not_a_number_says_so(plugin):
     text, check = sky_lines(xp)
     assert "nan" not in text and "ground not read" in text and "could not read ground" in check
     assert not pi.failed
+
+
+def test_a_menu_line_too_long_is_cut_at_a_part_that_fits(plugin):
+    # An X-Plane menu item does not wrap: a long one spilled over the status line (2026-12-02).
+    menu_text = importlib.import_module("xp_gliding.adapter.plugin").menu_text
+    assert menu_text("short; enough") == "short; enough"
+    cut = menu_text("; ".join(f"part {k} of a long line" for k in range(10)))
+    assert len(cut) <= 80 and cut.endswith("of a long line ...") and "; " in cut
+    words = menu_text("word " * 40)
+    assert len(words) <= 80 and words.endswith("word ...")
