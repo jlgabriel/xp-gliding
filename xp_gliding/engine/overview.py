@@ -10,7 +10,11 @@ Which: the same choice as the markers' (`markers.select_markers`): every thermal
 field's range whose core can be climbed, the best `MAX_MARKS`, read halfway up the layer (`SHARE`)
 whatever the glider's height, since the view is for seeing where the thermals are: near the top only
 a few can still be climbed (11 of them within 10 km at 150 m under the top, checked in X-Plane
-2026-12-02). Beyond the field's range there are no thermals loaded, so the range is drawn as a circle.
+2026-12-02). Halfway up each thermal's own layer, from its floor, whatever the ground under the
+glider: read over the glider's ground, a thermal whose floor was lower was read above its cloud base
+once the glider flew over higher ground, and none was drawn over ground 784 m higher than where the
+sky was read, still 600 m under X-Plane's base (Gemini's audit, 2026-12-03). Beyond the field's
+range there are no thermals loaded, so the range is drawn as a circle.
 
 Where: the camera looks straight down, the nose up, so a level plane under it is drawn to scale, turned
 by the heading: a point `de` m east and `dn` m north of the glider, on a plane `depth_m` under the
@@ -50,9 +54,9 @@ class Mark:
         self.spot = spot
 
 
-def choose(field, frame, drift, lat, lon, top_m, ground_m, t, wstar, zi, is_spot=None):
-    """The marks around the glider at (lat, lon) over ground_m (m MSL), at sky time t, read at
-    `SHARE` of top_m (the field's top over that ground, m).
+def choose(field, frame, drift, lat, lon, top_m, t, wstar, zi, is_spot=None):
+    """The marks around the glider at (lat, lon), at sky time t, each thermal read at `SHARE` of
+    top_m (the field's top, m) over its own floor (`field.height_in_thermal`), or the flat ground's.
 
     frame: the field's `LocalFrame`; drift: the air's (`wind.AirDrift`); is_spot(thermal): whether a
     cloud spot fired it (None: none did). Best first, as the markers rank them."""
@@ -61,7 +65,7 @@ def choose(field, frame, drift, lat, lon, top_m, ground_m, t, wstar, zi, is_spot
     r = field.config.range_m
     e, n = frame.to_enu(*drift.to_air(lat, lon))
     params = MarkerParams(range_m=r, keep_range_m=r, max_count=MAX_MARKS)
-    chosen = select_markers(field, e, n, SHARE * top_m, t, wstar, zi, params=params, ground_m=ground_m)
+    chosen = select_markers(field, e, n, SHARE * top_m, t, wstar, zi, params=params)
     here = LocalFrame(lat, lon)
     marks = []
     for m in chosen:

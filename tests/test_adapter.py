@@ -337,11 +337,16 @@ def test_native_thermals_are_held_at_zero_and_restored():
     assert store["v"] == 1.0 and not guard.engaged
 
 
+def real_drift(before, after):
+    """Real weather changing by itself, in the fake fingerprints of these tests."""
+    return before.startswith("real") and after.startswith("real")
+
+
 def guarded(rate, weather="custom A"):
     """A guard over a fake X-Plane rate and a fake weather fingerprint, engaged at t=0."""
     store = {"v": rate, "weather": weather}
     guard = NativeThermalGuard(lambda: store["v"], lambda v: store.update(v=v), period_s=5.0,
-                               weather_key=lambda: store["weather"])
+                               weather_key=lambda: store["weather"], drifts=real_drift, settle_s=120.0)
     guard.want(True, 0.0)
     assert guard.saved == pytest.approx(rate) and store["v"] == 0.0
     return guard, store
@@ -414,6 +419,88 @@ def test_a_zero_the_guard_wrote_keeps_the_rate_and_real_weather_drift_is_followe
     guard.renew()  # a new flight soon after, same weather as at the last look
     guard.want(True, 10.0)
     assert guard.saved == 0.62
+
+
+def test_a_new_weather_after_real_weather_moved_brings_its_own_zero():
+    # Gemini's audit, 2026-12-03: real weather updated itself, then the pilot chose a weather with
+    # no rate; the rate had been kept under the first real fingerprint and was not taken for the
+    # old weather's, and 0.62 m/s stayed.
+    guard, store = guarded(0.62, weather="real 1")
+    store["weather"] = "real 2"
+    guard.want(True, 5.0)
+    assert guard.saved == 0.62 and not guard.waiting
+    store["weather"] = "custom B"  # the pilot's, rate 0
+    guard.want(True, 10.0)
+    assert guard.saved == 0.62 and guard.waiting  # X-Plane may still write its rate
+    guard.weather_settled()
+    assert guard.saved == 0.0 and not guard.waiting
+
+
+def test_a_new_weather_seen_by_the_guard_alone_settles_to_zero_after_a_while():
+    # Gemini's audit, 2026-12-03: a weather changed in a normal flight, or while X-Plane's sky was
+    # interrupted (a level changed, a jump), was never settled, and kept the last weather's rate.
+    guard, store = guarded(2.032)
+    store["weather"] = "custom B"
+    guard.want(True, 5.0)
+    assert guard.saved == 2.032 and guard.waiting
+    guard.want(True, 120.0)
+    assert guard.saved == 2.032  # 115 s since it was seen
+    guard.want(True, 125.0)
+    assert guard.saved == 0.0 and not guard.waiting
+    guard.want(False, 126.0)
+    assert store["v"] == 0.0
+
+
+def test_a_rate_that_comes_after_the_new_weather_is_taken():
+    guard, store = guarded(2.032)
+    store["weather"] = "custom B"
+    guard.want(True, 5.0)
+    store["v"] = 1.5  # X-Plane writes the new weather's rate at its next update
+    guard.want(True, 40.0)
+    assert guard.saved == 1.5 and store["v"] == 0.0 and not guard.waiting
+    guard.weather_settled()
+    assert guard.saved == 1.5
+
+
+def test_given_back_while_a_new_weather_waits_for_its_rate_gives_zero():
+    # Gemini's audit, 2026-12-03: Enabled unticked during the change wrote the old weather's rate
+    # over the new one's.
+    guard, store = guarded(0.62)
+    store["weather"] = "custom B"
+    guard.want(True, 5.0)
+    guard.want(False, 6.0)
+    assert store["v"] == 0.0 and not guard.engaged
+    guard.want(True, 7.0)  # ticked again: X-Plane's value for the new weather
+    assert guard.saved == 0.0
+
+
+def test_a_second_change_before_the_first_settled_brings_its_own_rate():
+    # Gemini's audit, 2026-12-03: W1 -> W2 (1.5) -> W3 (0) kept 1.5 on W3; W1 -> W2 -> W1 with a
+    # new 3.0 lost it to 0, its fingerprint being the one before the first change.
+    guard, store = guarded(0.62, weather="custom 1")
+    store["weather"], store["v"] = "custom 2", 1.5
+    guard.want(True, 5.0)
+    assert guard.saved == 1.5
+    store["weather"] = "custom 3"
+    guard.want(True, 10.0)
+    guard.weather_settled()
+    assert guard.saved == 0.0
+    guard, store = guarded(0.62, weather="custom 1")
+    store["weather"] = "custom 2"
+    guard.want(True, 5.0)
+    store["weather"], store["v"] = "custom 1", 3.0
+    guard.want(True, 10.0)
+    guard.weather_settled()
+    assert guard.saved == 3.0
+
+
+def test_turning_real_weather_on_is_a_new_weather():
+    guard, store = guarded(2.032, weather="custom A")
+    store["weather"] = "real 1"
+    guard.want(True, 5.0)
+    assert guard.waiting
+    guard.weather_settled()
+    assert guard.saved == 0.0
 
 
 @pytest.mark.parametrize("bad", [math.nan, -1.0, math.inf])

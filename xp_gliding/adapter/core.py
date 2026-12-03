@@ -195,47 +195,54 @@ class NativeThermalGuard:
     (X-Plane's sky reads it, `rate`), and it is written back when our thermals stop.
 
     Who wrote X-Plane's rate is never known from the dataref alone: a 0 may be the guard's own,
-    or X-Plane's or the pilot's. So:
+    or X-Plane's or the pilot's. So, at each check (every `period_s`, not every frame, and also
+    whenever the rate is asked for or given back, so that a value set a moment ago is never
+    reported stale or overwritten), the rate is read with the weather's fingerprint
+    (`weather_key`, the pilot's settings):
 
     - A positive value read while engaged was written by someone else (real weather, a new
       flight, the pilot in the weather window): it is the new one to save, and 0 is written again.
-      Checked every `period_s`, not every frame, and also whenever the rate is asked for or given
-      back, so that a value set a moment ago is never reported stale or overwritten.
-    - A 0 read while engaged is the guard's own, and the saved value stays, except after a new
-      flight (`renew`) when the weather is no longer the one the value was saved under
-      (`weather_key`, a fingerprint of the pilot's settings): then X-Plane put a new weather
-      whose rate is 0, and 0 is saved. A new flight with the same weather (another airport, the
-      plugin putting the glider near a cloud) keeps the value. Without this a flight set to 0
-      after one set to 400 ft/min kept 2.032 m/s (found 2026-11-29); and before it was fixed
-      for that, a new airport with the same weather lost the 2.032 m/s (audit, 2026-11-29).
-    - The pilot changing X-Plane's weather in flight (`new_weather`, given the fingerprint before
-      the change, then `weather_settled` once X-Plane has moved it to the aircraft): a positive
-      value read under another fingerprint than that one is the new weather's, even one read a
-      moment before the change was seen; if none came, it brought 0. The fingerprint the value
-      was saved under could not tell, as it is followed every check: by the time the new weather
-      was read it already matched, and the old rate stayed (ChatGPT's audit, 2026-12-03).
+    - A 0 read while engaged is the guard's own, and the saved value stays while the weather is
+      the one it was saved under. Real weather changing by itself (`drifts`, given the fingerprints
+      before and after) is still that weather: followed, the value kept.
+    - Another weather, seen by the guard itself at a check (the pilot's in flight, in any kind of
+      flight), brings its own rate, or none: X-Plane may write it a while after the settings,
+      so the value stays until a positive one comes, or 0 is saved when the change has settled
+      at the aircraft (`weather_settled`, X-Plane's sky), after `settle_s`, or when given back.
+      The guard once learnt of such a change only from the plugin, in X-Plane's sky, and lost it
+      to a level changed, a jump, a second change before the first settled or real weather that
+      had moved before: the old rate stayed on a weather with none (Gemini's audit, 2026-12-03).
+    - After a new flight (`renew`), any other fingerprint, real weather's too, is a new weather,
+      at once: X-Plane put it with the flight, and a rate it has with it. Without this a flight
+      set to 0 after one set to 400 ft/min kept 2.032 m/s (found 2026-11-29); a new flight with
+      the same weather (another airport, the plugin putting the glider near a cloud) keeps the
+      value (audit, 2026-11-29).
     - Left: the pilot setting 0 by hand in flight, over a rate the guard holds at 0, without
       changing anything else, cannot be told from the guard's own 0, and keeps the old rate.
     """
 
-    def __init__(self, read, write, period_s=5.0, weather_key=None):
+    def __init__(self, read, write, period_s=5.0, weather_key=None, drifts=None, settle_s=120.0):
         self.read = read
         self.write = write
         self.period_s = period_s
+        self.settle_s = settle_s
         self.weather_key = weather_key or (lambda: None)
+        self.drifts = drifts or (lambda before, after: False)
         self.engaged = False
         self.saved = 0.0
         self._next = 0.0
-        self._key = None  # the weather's fingerprint the saved value belongs to
+        self._now = 0.0  # the last time given (`want`)
+        self._key = None  # the weather's fingerprint at the last check
         self._renewing = False  # a new flight since the last check
-        self._rate_key = None  # the fingerprint when the saved positive value was read
-        self._before = None  # while the pilot's change in flight settles: the fingerprint before it
-        self._changing = False
+        self._waiting = None  # since when another weather's rate is waited for; None: not
 
     def want(self, active, now):
+        self._now = now
         if active and not self.engaged:
             value = self.read()
-            self._take(value if _positive(value) else 0.0)
+            self.saved = value if _positive(value) else 0.0
+            self._key = self.weather_key()
+            self._waiting = None
             self.write(0.0)
             self.engaged = True
             self._renewing = False
@@ -257,6 +264,7 @@ class NativeThermalGuard:
     def release(self):
         if self.engaged:
             self._check(hold=False)
+            self._stop_waiting()  # nothing came with the new weather: X-Plane writes it if it has one
             self.write(self.saved)
             self.engaged = False
 
@@ -266,38 +274,43 @@ class NativeThermalGuard:
         if self.engaged:
             self._renewing = True
 
-    def new_weather(self, before_key):
-        """The pilot changed X-Plane's weather in flight; `before_key` is its fingerprint before."""
-        self._changing = True
-        self._before = before_key
-
     def weather_settled(self):
-        """The changed weather in place at the aircraft: after a last look, its rate is the one
-        saved if that was read under the new weather, else 0."""
+        """The pilot's changed weather in place at the aircraft: after a last look, its rate is
+        the one saved if a positive one came since the change, else 0."""
         if self.engaged:
             self._check()
-            if self._changing and (self.saved <= 0.0 or self._rate_key == self._before):
-                self._take(0.0)
-        self._changing = False
-        self._before = None
+            self._stop_waiting()
 
-    def _take(self, value):
-        self.saved = value
-        self._key = self.weather_key()
-        self._rate_key = self._key if value > 0.0 else None
+    @property
+    def waiting(self):
+        """Is another weather's rate waited for?"""
+        return self._waiting is not None
+
+    def _stop_waiting(self):
+        if self._waiting is not None:
+            self.saved = 0.0
+            self._waiting = None
 
     def _check(self, hold=True):
+        key = self.weather_key()
         value = self.read()
+        new_flight = False
+        if key != self._key:
+            if self._renewing:
+                new_flight = True
+                self._waiting = None
+            elif not self.drifts(self._key, key):
+                self._waiting = self._now  # a second change waits from its own start
+            self._key = key
         if _positive(value):
-            self._take(value)
+            self.saved = value
+            self._waiting = None
             if hold:
                 self.write(0.0)
-        elif self._renewing:
-            key = self.weather_key()
-            if key != self._key:
-                self._take(0.0)
-        else:
-            self._key = self.weather_key()  # follows real weather's slow changes between flights
+        elif new_flight:
+            self.saved = 0.0
+        elif self._waiting is not None and self._now - self._waiting >= self.settle_s:
+            self._stop_waiting()
         self._renewing = False
 
 

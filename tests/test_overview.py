@@ -55,7 +55,7 @@ def test_a_circle_is_wound_clockwise_round_its_centre():
 def test_the_marks_are_the_climbable_thermals_within_the_fields_range_where_they_are():
     field = field_here()
     lat, lon = TOBALABA
-    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, 650.0, T, WSTAR, ZI)
+    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, T, WSTAR, ZI)
     assert 0 < len(marks) <= overview.MAX_MARKS
     assert not any(m.spot for m in marks)
     for m in marks:
@@ -73,7 +73,7 @@ def test_the_marks_say_which_thermals_a_cloud_spot_fired():
     field = field_here()
     lat, lon = TOBALABA
     every_other = {id(th) for i, th in enumerate(field.thermals()) if i % 2}
-    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, 650.0, T, WSTAR, ZI,
+    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, T, WSTAR, ZI,
                             lambda th: id(th) in every_other)
     assert any(m.spot for m in marks) and not all(m.spot for m in marks)
 
@@ -83,7 +83,7 @@ def test_in_wind_a_mark_is_where_its_thermal_has_drifted_to():
     lat, lon = TOBALABA
     drift = AirDrift()
     drift.dlat_deg, drift.dlon_deg = 0.0, 1000.0 / (111320.0 * math.cos(math.radians(lat)))  # 1 km east
-    marks = overview.choose(field, field.frame, drift, lat, lon, 1700.0, 650.0, T, WSTAR, ZI)
+    marks = overview.choose(field, field.frame, drift, lat, lon, 1700.0, T, WSTAR, ZI)
     assert marks, "the glider is in the air's frame too: thermals stay around it"
     here = LocalFrame(lat, lon)
     drifted = {tuple(round(v, 1) for v in here.to_enu(*drift.to_ground(th.lat, th.lon))) for th in field.alive(T)}
@@ -95,12 +95,24 @@ def test_in_wind_a_mark_is_where_its_thermal_has_drifted_to():
 def test_the_marks_are_read_halfway_up_whatever_the_glider_s_height():
     field = field_here()
     lat, lon = TOBALABA
-    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, 650.0, T, WSTAR, ZI)
+    marks = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, T, WSTAR, ZI)
     from xp_gliding.engine.markers import MarkerParams, select_markers
     e, n = field.frame.to_enu(lat, lon)
     p = MarkerParams(range_m=6000.0, keep_range_m=6000.0, max_count=overview.MAX_MARKS)
-    assert len(marks) == len(select_markers(field, e, n, 850.0, T, WSTAR, ZI, params=p, ground_m=650.0))
+    assert len(marks) == len(select_markers(field, e, n, 850.0, T, WSTAR, ZI, params=p))
+
+
+def test_each_thermal_is_read_halfway_up_its_own_layer_over_any_ground():
+    # Gemini's audit, 2026-12-03: read over the glider's ground, thermals whose floor was 784 m
+    # lower were read above their cloud base, and none was drawn.
+    field = field_here()
+    lat, lon = TOBALABA
+    flat = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, T, WSTAR, ZI)
+    for th in field.thermals():
+        th.floor_m = 1116.0
+    floored = overview.choose(field, field.frame, AirDrift(), lat, lon, 1700.0, T, WSTAR, ZI)
+    assert flat and [(m.de_m, m.dn_m, m.strength) for m in floored] == [(m.de_m, m.dn_m, m.strength) for m in flat]
 
 
 def test_without_a_field_there_is_nothing_to_mark():
-    assert overview.choose(None, None, AirDrift(), *TOBALABA, 1700.0, 650.0, T, WSTAR, ZI) == []
+    assert overview.choose(None, None, AirDrift(), *TOBALABA, 1700.0, T, WSTAR, ZI) == []
