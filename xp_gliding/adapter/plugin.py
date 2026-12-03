@@ -89,7 +89,7 @@ from ..engine.airstart import SPEED_MS, clouds_from, pick_cloud, place_near, sta
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
-from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather
+from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather, cumulus_layer
 from ..engine.cloudmap import LEVEL_SPOTS, MapBuild, cloud_drift
 from ..engine.wind import AirDrift
 from ..engine.field import INHERIT_KEY, SPOT_KEY, hotspot_keys
@@ -135,6 +135,11 @@ PLACED_GRACE_S = 15.0  # after putting the glider near a cloud, a new flight's m
 WEATHER_KEY_PERIOD_S = 5.0
 # After a change, read again once X-Plane has moved its weather to it (about a minute), or this late.
 WEATHER_SETTLE_MAX_S = 120.0
+# The clouds at the aircraft are the pilot's setting within these (`clouds_reached`). X-Plane 12.4.4
+# reaches it exactly, about 40 m a look on the way for a base moved 500 m: 50 m read the base 45 m
+# short, which no later reading moves (seen 2026-12-03).
+CLOUD_REACHED_M = 10.0
+CLOUD_REACHED_COVER = 0.01
 REAL_WEATHER_SOURCE = 1  # `sim/weather/region/weather_source`: 0 preset, 1 real weather, 2 control pad, 3 plugin
 ENABLED_LABEL = "Enabled"
 CLOUD_STYLE_TITLE = "Cloud style"
@@ -402,13 +407,32 @@ def real_weather_drift(before, after):
             and before[0] == REAL_WEATHER_SOURCE and after[0] == REAL_WEATHER_SOURCE)
 
 
-def comparable(values):
-    """Readings to compare with earlier ones: a number not finite as None, since NaN equals
-    nothing, not even itself, so a reading that stayed NaN looked changed at every look (ChatGPT's
-    audit, 2026-12-03). Lists of readings as tuples, the same way."""
-    if isinstance(values, (list, tuple)):
-        return tuple(comparable(v) for v in values)
-    return values if isinstance(values, (int, float)) and math.isfinite(values) else None
+def clouds_reached(at, setting):
+    """Are the cloud layers at the aircraft (`XPlaneIO.cloud_layers`) the pilot's setting
+    (`XPlaneIO.cloud_layers_set`) yet: each layer's cover within `CLOUD_REACHED_COVER` and, if the
+    setting has some, its kind the same and its base and top within `CLOUD_REACHED_M`? A layer not
+    in use differs in kind: 2 in the setting, 0 at the aircraft (12.4.4, seen 2026-12-03, where the
+    test waited for the cap). X-Plane moves the weather at
+    the aircraft to a new setting over about a minute, and may start only at its next weather update,
+    so clouds holding still between two looks could still be the old weather's (ChatGPT's review,
+    2026-12-03). False when a number is missing or not finite."""
+    if len(at) != 4 or len(setting) != 4:
+        return False
+    for i in range(max(len(v) for v in setting)):
+        try:
+            t, c, b, top = (v[i] for v in at)
+            st, sc, sb, stop = (v[i] for v in setting)
+        except IndexError:
+            return False
+        if not all(math.isfinite(x) for x in (t, c, st, sc)):
+            return False
+        if abs(c - sc) > CLOUD_REACHED_COVER:
+            return False
+        if sc > CLOUD_REACHED_COVER and not (
+                round(t) == round(st) and all(math.isfinite(x) for x in (b, top, sb, stop))
+                and abs(b - sb) <= CLOUD_REACHED_M and abs(top - stop) <= CLOUD_REACHED_M):
+            return False
+    return True
 
 
 def drift_apart_m(old, new):
@@ -468,11 +492,10 @@ def box_points(box):
     return (2.0 * box[2] * 111320.0 / LATTICE_M) ** 2
 
 
-def probe_height_m(plan):
+def probe_height_m(cumulus):
     """Where X-Plane's cloud at a point is asked (m MSL): `CLOUD_PROBE_ABOVE_BASE_M` over the
     cumulus layer's base, or halfway up it if it is thinner than twice that."""
-    thickness = plan.day.cumulus.top_m - plan.base_msl_m
-    return plan.base_msl_m + min(CLOUD_PROBE_ABOVE_BASE_M, 0.5 * thickness)
+    return cumulus.base_m + min(CLOUD_PROBE_ABOVE_BASE_M, 0.5 * (cumulus.top_m - cumulus.base_m))
 
 
 def menu_text(text, limit=MENU_TEXT_MAX):
@@ -569,12 +592,13 @@ class PythonInterface:
         self.next_sweep_s = None  # when a sweep is wanted again (a failed or interrupted one); None: not
         self.sweep_failures = 0  # in a row, for the wait before the next
         self.last_sweep_s = None  # when the last sweep was asked for
+        self.sweep_reading = False  # was it asked by a reading of the weather (`use_built_map`)
         self.sweep_drift = None  # the clouds' drift since the last sweep began (`AirDrift`), for its map
         self.cloud_wind = (0.0, 0.0)  # how X-Plane's clouds drift, m/s east and north (`cloudmap.cloud_drift`)
         self.ahead_keys = set()  # the spots' slots last asked ahead (`ask_ahead`)
         self.sky_key = None  # the fingerprint of the pilot's weather X-Plane's sky was last read from
         self.next_sky_key = 0.0  # when it is looked at again (`weather_changed`)
-        self.sky_change = None  # a change seen: (when, the clouds at the aircraft at the last look)
+        self.sky_change = None  # when the pilot's last change of the weather was seen, until acted on
         self.output_folder = folder
         self.sky_items = None  # the menu's two lines for the last reading of the weather
         self.markers = TrainingMarkers(SkyObjects(), lambda text: print(f"{TAG} {text}"))
@@ -1445,7 +1469,7 @@ class PythonInterface:
         if day.blue:
             self.forget_cloud_map()  # no cumulus: nothing to put thermals under
         else:
-            self.start_sweep(s, now)  # each reading asks for X-Plane's clouds again
+            self.start_sweep(s, now, reading=True)  # each reading asks for X-Plane's clouds again
         self.describe_plan()
         print(f"{TAG} X-Plane's sky: {self.xpsky.plan} (reading {weather.reads})")
         self.show_sky_lines()
@@ -1502,10 +1526,12 @@ class PythonInterface:
     # in use has the places of the thermals it will load soon asked the same way. A new flight, or
     # a jump, forgets it; the plugin's own move near a cloud keeps it.
 
-    def start_sweep(self, s, now):
-        """Ask X-Plane for its cloud map around the aircraft: the points in a box around it."""
+    def start_sweep(self, s, now, reading=False):
+        """Ask X-Plane for its cloud map around the aircraft: the points in a box around it.
+        `reading`: asked by a reading of the weather, whose map is taken even with no cloud."""
         self.next_sweep_s = None
         self.last_sweep_s = now
+        self.sweep_reading = reading
         self.sweep_box = map_box(s.lat, s.lon)
         self.sweep_drift = AirDrift()  # the map's frame: where the clouds are as it is swept (`carry_clouds`)
         # A map being made from the last sweep is dropped: this one is newer, and the frame the old
@@ -1562,7 +1588,7 @@ class PythonInterface:
             return
         if self.next_sweep_s is not None:
             if now >= self.next_sweep_s:
-                self.start_sweep(s, now)
+                self.start_sweep(s, now, reading=self.sweep_reading)  # a reading's sweep again is its
             return
         m = self.pending_map or self.injector.spots
         if m is not None and m.box is not None and box_distance_m(m.box, (s.lat, s.lon)) > CLOUD_MAP_REFRESH_M:
@@ -1590,17 +1616,24 @@ class PythonInterface:
             self.sweep_failed(now, f"{radar.why}, {cover:.0%} of its box, too little")
             return
         self.sweep_failures = 0
-        probe_m = probe_height_m(plan)
         io = self.io
+        # Asked in X-Plane's cumulus layer as it is now at the aircraft, not as the sky's reading
+        # left it: real weather updating itself moves the layer, the sky's base stays (on purpose),
+        # and a sweep asked 600 m under a risen layer found no cloud at all, so no thermals
+        # (ChatGPT's review, 2026-12-03). The reading's layer if there is none now.
+        layer = cumulus_layer(io.cloud_layers())
+        probe_m = probe_height_m(layer or plan.day.cumulus)
         self.map_build = MapBuild(radar.result, LEVEL_SPOTS.get(plan.level, LEVEL_SPOTS["medium"]),
                                   cloud_at=lambda lat, lon: io.cloud_at(lat, lon, probe_m), probe_m=probe_m,
                                   box=box, drift=self.sweep_drift)
         self.map_note = f"{radar.why}, {cover:.0%} of its box"
+        if layer is None:
+            self.map_note += "; no cumulus layer at the aircraft now, asked in the reading's"
         r.map_sweeps += 1
         r.map_points = len(radar.result)
         r.map_us = 0.0
 
-    def build_cloud_map(self):
+    def build_cloud_map(self, now):
         """Every frame while a sweep's map is being made, a part of it; once made, kept as the map
         waiting for its thermals' places (`resolve_cloud_map`), unless it holds the same clouds as
         the one in use. A new flight or another kind of flight drops it (`forget_cloud_map`).
@@ -1610,16 +1643,25 @@ class PythonInterface:
         found = self.map_build.step(MAP_BUILD_BUDGET_S)
         if found is not None:
             self.map_build = None
-            self.use_built_map(found)
+            self.use_built_map(found, now)
         r.map_us = max(r.map_us, (time.perf_counter() - t0) * 1e6)
         return found is not None
 
-    def use_built_map(self, found):
-        """A map just made: waiting for its thermals' places, or dropped as the same clouds."""
+    def use_built_map(self, found, now):
+        """A map just made: waiting for its thermals' places, or dropped as the same clouds, or as
+        no cloud at all from a sweep no reading asked for while the map in use has some."""
         injector, plan = self.injector, self.injector.plan
         if plan is None:
             return
         old = self.pending_map or injector.spots
+        if not self.sweep_reading and not len(found) and old is not None and len(old):
+            # An empty map puts no thermal anywhere under it. From a sweep near the map's edge or in
+            # wind it is more likely asked at the wrong height than a sky gone clear: the map in use
+            # stays and another sweep is asked later, as after a failed one (ChatGPT's review,
+            # 2026-12-03). A reading's empty map is taken: the weather was just read.
+            self.sweep_failed(now, f"{self.map_note}; no cloud at {found.probe_m:.0f} m MSL "
+                                   f"where the map in use has {len(old)} cloud spots")
+            return
         if old is not None and same_spots(old, found):
             # The same clouds: the sky stays, with no new load.
             print(f"{TAG} X-Plane's cloud map: {self.map_note}; the same clouds as before "
@@ -1744,30 +1786,33 @@ class PythonInterface:
         the base read again (Juan Luis, 2026-12-02: "Yes, build it"). Not at once: X-Plane moves
         the weather at the aircraft to the new setting over about a minute (12.4.4, measured
         2026-12-02), and a reading then took the old weather's clouds. So once the clouds at the
-        aircraft hold still between two looks, or after `WEATHER_SETTLE_MAX_S`; the old sky flies
-        on meanwhile, under X-Plane's clouds as they change. Without a change the base stays after
-        its two readings, on purpose. Real weather changing by itself (X-Plane's own updates, the
-        source real before and after) is not the pilot's change: followed, not acted on; turning
-        real weather on or off is. True in the update it is acted on."""
+        aircraft are the pilot's setting (`clouds_reached`), at the earliest at the look after the
+        one that saw the change, or after `WEATHER_SETTLE_MAX_S`; the old sky flies on meanwhile,
+        under X-Plane's clouds as they change. A second change before then waits from its own
+        start, as the guard's rate does. Without a change the base stays after its two readings,
+        on purpose. Real weather changing by itself (X-Plane's own updates, the source real before
+        and after) is not the pilot's change: followed, not acted on; turning real weather on or
+        off is. True in the update it is acted on."""
         if self.sky_key is None or now < self.next_sky_key:
             return False
         self.next_sky_key = now + WEATHER_KEY_PERIOD_S
         key = self.io.weather_key()
         old, self.sky_key = self.sky_key, key
-        clouds = comparable(self.io.cloud_layers())
-        if self.sky_change is None:
-            if key == old or real_weather_drift(old, key):
+        changed = key != old and not real_weather_drift(old, key)
+        if self.sky_change is None or changed:
+            if not changed:
                 return False
-            print(f"{TAG} X-Plane's sky: the pilot changed X-Plane's weather; read again once it "
-                  f"holds at the aircraft")
-            self.sky_change = (now, clouds)  # the guard sees the change itself, for its rate
+            again = "" if self.sky_change is None else " again"
+            print(f"{TAG} X-Plane's sky: the pilot changed X-Plane's weather{again}; read again once "
+                  f"it reaches the aircraft")
+            self.sky_change = now  # the guard sees the change itself, for its rate
             return False
-        since, last = self.sky_change
-        if clouds != last and now - since < WEATHER_SETTLE_MAX_S:
-            self.sky_change = (since, clouds)  # still moving to the new setting
-            return False
-        held = "held" if clouds == last else "still moving"
-        print(f"{TAG} X-Plane's sky: X-Plane's weather {held} at the aircraft after {now - since:.0f} s; "
+        since = self.sky_change
+        reached = clouds_reached(self.io.cloud_layers(), self.io.cloud_layers_set())
+        if not reached and now - since < WEATHER_SETTLE_MAX_S:
+            return False  # still on its way to the new setting
+        how = "reached the aircraft" if reached else "not yet at the aircraft"
+        print(f"{TAG} X-Plane's sky: X-Plane's weather {how} after {now - since:.0f} s; "
               f"read again, a new sky")
         self.forget_cloud_map()  # its clouds are another weather's
         self.injector.weather.reset(now)  # read now, not kept from the old weather
@@ -1860,7 +1905,7 @@ class PythonInterface:
             elif self.radar.poll(now):
                 self.take_cloud_map(now)
         elif active and self.map_build is not None:
-            made = self.build_cloud_map()
+            made = self.build_cloud_map(now)
         if active and not made and (self.pending_map is not None or self.injector.spots is not None):
             self.resolve_cloud_map()
         self.guard.want(active and st.thermals_enabled, now)

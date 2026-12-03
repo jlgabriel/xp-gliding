@@ -90,6 +90,7 @@ class XPlaneIO:
             ("wind_altitude_msl_m", WIND_LAYERS), ("wind_speed_msc", WIND_LAYERS),
             ("wind_direction_degt", WIND_LAYERS), ("sealevel_temperature_c", 0),
             ("sealevel_pressure_pas", 0), ("rain_percent", 0), ("variability_pct", 0)))
+        self._region_clouds = tuple(ref for ref, _ in self._region[:4])  # as `cloud_layers`'
         self._source = xp.findDataRef("sim/weather/region/weather_source")
         # X-Plane's own audio vario, on total energy, so it hears our lift (flown 2026-11-07): the
         # AUDIO switch on the ASK 21's panel. Gliders without one get it from the menu.
@@ -194,6 +195,11 @@ class XPlaneIO:
         for ref, values in zip((self._cloud_type, self._cloud_cover, self._cloud_base, self._cloud_tops), layers):
             xp.getDatavf(ref, values, 0, CLOUD_LAYERS)
         return layers
+
+    def cloud_layers_set(self):
+        """The pilot's three cloud layers, the region's setting, as `cloud_layers`: what those at
+        the aircraft move to after a change. Only when asked for."""
+        return tuple(self._vector(ref, CLOUD_LAYERS) for ref in self._region_clouds)
 
     def ground_m(self):
         """The ground under the aircraft, m MSL, whether or not the plugin is active."""

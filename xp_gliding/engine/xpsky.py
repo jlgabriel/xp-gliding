@@ -76,6 +76,45 @@ def _nth(values, i):
     return values[i] if i < len(values) else math.nan
 
 
+def cloud_layers(clouds, problems):
+    """X-Plane's three cloud layers, (types, covers, bases, tops) as the adapter reads them, as
+    (layers in use, thin layers), each by base; what is wrong with them added to `problems`. A layer
+    whose numbers are missing, not numbers or outside what the SDK documents is left out."""
+    layers, thin = [], []
+    lengths = [len(values) for values in clouds]
+    if len(lengths) != 4 or min(lengths) == 0:
+        problems.append("cloud layers")
+        return layers, thin
+    if len(set(lengths)) > 1:
+        problems.append("cloud layers (values missing)")
+    whole = min(lengths)  # layers beyond are padding of a shorter list, said just above
+    for i in range(max(lengths)):
+        t, c, b, top = (_nth(values, i) for values in clouds)
+        if not finite(c) or not -EPS <= c <= 1.0 + EPS:
+            # A layer all NaN is a problem too, never a blue day (Gemini's audit, 2026-12-02).
+            if i < whole or finite(c) or finite(t, b, top):
+                problems.append(f"cloud layer {i + 1} cover")
+            continue
+        if c <= EPS:
+            continue  # not in use
+        bad = [name for name, ok in (
+            ("type", kind_name(t) != "unknown"),
+            ("base", finite(b) and b > LOWEST_M),
+            ("top", finite(top) and (not finite(b) or top > b))) if not ok]
+        if bad:
+            problems.append(f"cloud layer {i + 1} {' and '.join(bad)}")
+            continue
+        (layers if c >= MIN_COVER - EPS else thin).append(Layer(t, c, b, top))
+    layers.sort(key=lambda layer: layer.base_m)
+    thin.sort(key=lambda layer: layer.base_m)
+    return layers, thin
+
+
+def cumulus_layer(clouds):
+    """The cumulus layer of X-Plane's three cloud layers, as a `Day` takes it; None without one."""
+    return next((layer for layer in cloud_layers(clouds, [])[0] if layer.is_cumulus), None)
+
+
 class Weather:
     """What X-Plane's weather says at the aircraft, as the adapter reads it.
 
@@ -96,7 +135,7 @@ class Weather:
             self.problems.append("ground")  # a scene still loading, or the command while paused
             ground_m = None
         self.ground_m = ground_m
-        self.layers, self.thin = self._clouds(clouds)
+        self.layers, self.thin = cloud_layers(clouds, self.problems)
         self.air = air
         self.winds = winds
         self.wind_layers, self.winds_read = self._winds(winds)
@@ -108,36 +147,6 @@ class Weather:
             self.problems.append("thermal rate")
             thermal_rate_ms = 0.0
         self.thermal_rate_ms = thermal_rate_ms
-
-    def _clouds(self, clouds):
-        layers, thin = [], []
-        lengths = [len(values) for values in clouds]
-        if len(lengths) != 4 or min(lengths) == 0:
-            self.problems.append("cloud layers")
-            return layers, thin
-        if len(set(lengths)) > 1:
-            self.problems.append("cloud layers (values missing)")
-        whole = min(lengths)  # layers beyond are padding of a shorter list, said just above
-        for i in range(max(lengths)):
-            t, c, b, top = (_nth(values, i) for values in clouds)
-            if not finite(c) or not -EPS <= c <= 1.0 + EPS:
-                # A layer all NaN is a problem too, never a blue day (Gemini's audit, 2026-12-02).
-                if i < whole or finite(c) or finite(t, b, top):
-                    self.problems.append(f"cloud layer {i + 1} cover")
-                continue
-            if c <= EPS:
-                continue  # not in use
-            bad = [name for name, ok in (
-                ("type", kind_name(t) != "unknown"),
-                ("base", finite(b) and b > LOWEST_M),
-                ("top", finite(top) and (not finite(b) or top > b))) if not ok]
-            if bad:
-                self.problems.append(f"cloud layer {i + 1} {' and '.join(bad)}")
-                continue
-            (layers if c >= MIN_COVER - EPS else thin).append(Layer(t, c, b, top))
-        layers.sort(key=lambda layer: layer.base_m)
-        thin.sort(key=lambda layer: layer.base_m)
-        return layers, thin
 
     def _winds(self, winds):
         """The valid layers in use, by height, [(m MSL, kt, from deg)]; and whether the winds were
