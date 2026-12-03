@@ -4083,3 +4083,127 @@ def test_a_menu_line_too_long_is_cut_at_a_part_that_fits(plugin):
     assert len(cut) <= 80 and cut.endswith("of a long line ...") and "; " in cut
     words = menu_text("word " * 40)
     assert len(words) <= 80 and words.endswith("word ...")
+
+
+# ChatGPT's audit of X-Plane's sky (2026-12-03).
+
+def test_a_weather_changed_just_before_the_second_reading_is_not_lost(cloud_map, capsys):
+    """The second reading, 90 s after the first, took the pilot's new setting as the weather read
+    while X-Plane still had the old one at the aircraft: the change was never acted on, and the
+    sky stayed at the old base."""
+    env = cloud_map
+    pi = env.pi
+    map_in_use(env)
+    weather = pi.injector.weather
+    region = env.data["sim/weather/region/cloud_base_msl_m"]
+    env.data["sim/weather/region/cloud_base_msl_m"] = [3000.0] + region[1:]  # at the aircraft still 2500
+    env.clock.t = weather.next_s
+    pi.next_sky_key = env.clock.t + 1.0  # the second reading comes before the next look
+    tick(env, slow=True)
+    assert weather.with_data == 2 and weather.base_m == pytest.approx(2500.0 - 1116.0)
+    capsys.readouterr()
+    weather_looked_at(env)
+    assert "the pilot changed X-Plane's weather" in capsys.readouterr().out
+    cumulus_weather(env.data, base_msl=3000.0)  # X-Plane moves it to the aircraft
+    weather_looked_at(env, times=2)
+    assert "read again, a new sky" in capsys.readouterr().out
+    tick(env)
+    assert weather.base_m == pytest.approx(3000.0 - 1116.0)
+    pi.stop_radar()
+
+
+def test_a_thermal_rate_set_in_flight_is_flown_at_once_without_a_new_sky(cloud_map, capsys):
+    """Only the rate changed: nothing else in X-Plane's weather, so no new sky; the plan kept the
+    rate of its reading."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    inj = pi.injector
+    assert inj.plan.rate_ms == pytest.approx(0.62)
+    wstar = inj.wstar_ms
+    sweeps = len(env.sockets)
+    env.data["sim/weather/region/thermal_rate_ms"] = 2.032  # 400 ft/min in the weather window
+    weather_looked_at(env, times=2)
+    assert inj.plan.rate_ms == pytest.approx(2.032) and inj.plan.day.thermal_rate_ms == pytest.approx(2.032)
+    assert env.data["sim/weather/region/thermal_rate_ms"] == 0.0  # held at 0 under ours
+    assert dataref(env.xp, "xpsky/thermal_rate_ms") == pytest.approx(2.032)
+    assert inj.wstar_ms > wstar and "400 ft/min" in sky_lines(env.xp)[0]
+    assert "the pilot's thermal rate is now 2.03 m/s" in capsys.readouterr().out
+    assert inj.spots is spots and len(env.sockets) == sweeps  # the same sky
+    assert "the pilot changed" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("brings, when", [(0.0, None), (1.5, "with"), (1.5, "later")])
+def test_a_new_weather_in_flight_brings_its_own_rate_or_none(cloud_map, brings, when):
+    """A new weather with no rate kept the last weather's: the guard's fingerprint followed the
+    change before the new weather was read. X-Plane writes a rate the new weather has as the pilot
+    puts it in ("with", maybe before the change is seen) or a while after ("later")."""
+    env = cloud_map
+    pi = env.pi
+    map_in_use(env)
+    assert pi.injector.plan.rate_ms == pytest.approx(0.62)
+    region = env.data["sim/weather/region/cloud_base_msl_m"]
+    env.data["sim/weather/region/cloud_base_msl_m"] = [3000.0] + region[1:]
+    if when == "with":
+        env.data["sim/weather/region/thermal_rate_ms"] = brings
+        tick(env, seconds=pi.guard.period_s + 0.5)  # the guard sees it before the change is seen
+    weather_looked_at(env)
+    assert pi.sky_change is not None
+    if when == "later":
+        env.data["sim/weather/region/thermal_rate_ms"] = brings
+    cumulus_weather(env.data, base_msl=3000.0)
+    weather_looked_at(env, times=2)
+    tick(env)  # read: a new sky
+    assert pi.sky_change is None and pi.injector.weather.base_m == pytest.approx(3000.0 - 1116.0)
+    want = None if not brings else pytest.approx(brings)
+    assert pi.injector.plan.rate_ms == want
+    assert dataref(env.xp, "xpsky/thermal_rate_ms") == pytest.approx(brings)
+    pi.stop_radar()
+
+
+def test_a_setting_that_stays_not_a_number_is_not_a_change_every_look(cloud_map, capsys):
+    """NaN equals nothing: a region wind that stayed NaN made every look a change of weather, and
+    a new sky every two minutes."""
+    env = cloud_map
+    pi = env.pi
+    env.data["sim/weather/region/wind_speed_msc"] = [7.7, math.nan] + [7.7] * 11
+    env.data["sim/weather/aircraft/cloud_tops_msl_m"] = [3500.0, math.nan, 8534.4]
+    spots = map_in_use(env)
+    weather_looked_at(env, times=4)
+    assert "the pilot changed" not in capsys.readouterr().out
+    assert pi.injector.spots is spots
+    # A real change is still one, and a cloud reading that stays NaN still holds still.
+    pilot_sets_cumulus(env, 3000.0)
+    env.data["sim/weather/aircraft/cloud_tops_msl_m"] = [4000.0, math.nan, 8534.4]
+    weather_looked_at(env, times=2)
+    assert "held at the aircraft after 6 s" in capsys.readouterr().out
+    pi.stop_radar()
+
+
+def test_in_wind_the_same_cells_from_a_map_that_drifted_are_a_new_map(cloud_map):
+    """The map in use had drifted 1.1 km since its sweep; a new sweep with the same cells was
+    taken as the same clouds and the drifted map kept, away from X-Plane's clouds."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    spots.drift.dlat_deg += 1100.0 / 111320.0  # carried 1.1 km north since its sweep
+    pi.start_sweep(pi.state, env.clock.t)
+    assert until(env, lambda: pi.injector.spots is not spots)
+    assert pi.injector.spots.cells == spots.cells
+
+
+def test_the_view_from_above_draws_the_thermals_at_x_planes_cloud_base_over_any_ground(cloud_map, monkeypatch):
+    """The plane of the marks rose with the ground under the glider (1116 m to 1900 m: 784 m
+    higher), while X-Plane's clouds stay at their base: the marks moved against the clouds."""
+    env = cloud_map
+    pi = env.pi
+    map_in_use(env)
+    planes = []
+    overview = pi.sky_view.overview
+    monkeypatch.setattr(type(overview), "set_marks", lambda self, marks, anchor, plane_m, range_m: planes.append(plane_m))
+    monkeypatch.setattr(type(overview), "show", lambda self: None)
+    s = pi.state
+    for ground in (1116.0, 1900.0):
+        state = types.SimpleNamespace(lat=s.lat, lon=s.lon, sky_t_s=s.sky_t_s, agl_m=600.0, msl_m=ground + 600.0)
+        pi.update_overview(state)
+    assert planes == [pytest.approx(2500.0), pytest.approx(2500.0)]

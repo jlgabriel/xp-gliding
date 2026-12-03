@@ -391,16 +391,43 @@ class SkyReading:
 
 SAME_SPOTS = 0.02  # a new map whose spots differ from the last by less than this share is the same
 SAME_BOX_M = 5000.0  # if its box's middle is this near the last one's
+SAME_DRIFT_M = 900.0  # and the two have drifted with the clouds within this of each other: half a cell
+
+
+def comparable(values):
+    """Readings to compare with earlier ones: a number not finite as None, since NaN equals
+    nothing, not even itself, so a reading that stayed NaN looked changed at every look (ChatGPT's
+    audit, 2026-12-03). Lists of readings as tuples, the same way."""
+    if isinstance(values, (list, tuple)):
+        return tuple(comparable(v) for v in values)
+    return values if isinstance(values, (int, float)) and math.isfinite(values) else None
+
+
+def drift_apart_m(old, new):
+    """How far apart two cloud maps' frames have drifted with X-Plane's clouds (m): a map's
+    spots are its sweep's cells carried by its drift, so two maps with the same cells are the same
+    clouds only if they have drifted alike."""
+    def offset(m):
+        d = m.drift
+        return (0.0, 0.0) if d is None else (d.dlat_deg, d.dlon_deg)
+
+    (lat_a, lon_a), (lat_b, lon_b) = offset(old), offset(new)
+    lat = new.box[0] if new.box is not None else 0.0
+    return math.hypot(lat_a - lat_b, wrap_lon_deg(lon_a - lon_b) * math.cos(math.radians(lat))) * 111320.0
 
 
 def same_spots(old, new):
     """Do two cloud maps hold nearly the same spots (by their cells), at the same level, asked at
-    nearly the same height, over nearly the same ground?"""
+    nearly the same height, over nearly the same ground, drifted alike? In wind the map in use has
+    drifted since its sweep: the same cells in a new sweep are then clouds that did not move as it
+    says, and the new map, where they are now, is the one to keep (ChatGPT's audit, 2026-12-03)."""
     if old.probe_m is None or new.probe_m is None or not new.same_height(old):
         return False
     if (old.box is None) != (new.box is None) or (
             old.box is not None and box_distance_m(old.box, new.box) > SAME_BOX_M):
         return False  # the old one's box would stay, away from the aircraft
+    if drift_apart_m(old, new) > SAME_DRIFT_M:
+        return False
     a, b = old.duty_of, new.duty_of
     if not a and not b:
         return True  # no cloud, again
@@ -1385,12 +1412,16 @@ class PythonInterface:
         later, for real weather that arrives late, and a new sky only for a base that moved."""
         injector = self.injector
         weather = injector.weather
-        self.sky_key = self.io.weather_key()  # what `weather_changed` compares with
-        self.next_sky_key = now + WEATHER_KEY_PERIOD_S
         if weather.reads == 0:
-            # A first reading (a new flight, a jump) reads whatever change there was; the second,
-            # in the middle of X-Plane moving its weather to the pilot's, leaves it waiting.
+            # A first reading (a new flight, a jump, the pilot's change acted on) reads whatever
+            # change there was, and takes the fingerprint `weather_changed` compares with. Not the
+            # second, 90 s later: one the pilot made just before it was taken as the weather read,
+            # while X-Plane still had the old one at the aircraft, and never acted on (ChatGPT's
+            # audit, 2026-12-03). A second in the middle of X-Plane moving its weather to the
+            # pilot's leaves that waiting.
             self.sky_change = None
+            self.sky_key = self.io.weather_key()
+            self.next_sky_key = now + WEATHER_KEY_PERIOD_S
         day = self.read_day()
         plan = SkyPlan(day, XPSKY_LEVELS[self.settings.xpsky_level - 1])
         ground_m = s.msl_m - s.agl_m
@@ -1399,8 +1430,21 @@ class PythonInterface:
         else:
             weather.read(ground_m, *self.io.air_layers(), now)
         injector.plan = plan
-        r = self.xpsky
-        base = weather.base_m
+        if day.blue:
+            self.forget_cloud_map()  # no cumulus: nothing to put thermals under
+        else:
+            self.start_sweep(s, now)  # each reading asks for X-Plane's clouds again
+        self.describe_plan()
+        print(f"{TAG} X-Plane's sky: {self.xpsky.plan} (reading {weather.reads})")
+        self.show_sky_lines()
+
+    def describe_plan(self):
+        """The plan of X-Plane's sky in use, in the menu's line and its dataref's long text."""
+        injector, r = self.injector, self.xpsky
+        plan = injector.plan
+        if plan is None:
+            return
+        day, base = plan.day, injector.weather.base_m
         # Said only when X-Plane's base is outside what the engine flies: a reading a few metres
         # off the base kept (the ground under the glider changes) is not news (seen 2026-12-02).
         held = (base is not None and day.base_agl_m is not None
@@ -1409,13 +1453,29 @@ class PythonInterface:
         r.plan_brief = plan.brief(base, injector.zi_m, day.base_agl_m if held else None)
         if held:
             r.plan += f" (X-Plane's base {day.base_agl_m:.0f} m: the thermals fly {base_limits_note()})"
-        if day.blue:
-            self.forget_cloud_map()  # no cumulus: nothing to put thermals under
-        else:
-            self.start_sweep(s, now)  # each reading asks for X-Plane's clouds again
-            if injector.spots is not None:
-                r.plan += f"; under {injector.spots.cells} cells of X-Plane's clouds"
-        print(f"{TAG} X-Plane's sky: {r.plan} (reading {weather.reads})")
+        if injector.spots is not None:
+            r.plan += f"; under {injector.spots.cells} cells of X-Plane's clouds"
+
+    def follow_rate(self):
+        """Once a slow update in X-Plane's sky: the pilot's thermal rate as the guard holds it now,
+        in the plan. A rate set in the weather window in flight changes nothing else in X-Plane's
+        weather, so no new sky follows it; the strength is worked out from the plan every frame
+        (`Injector.wstar_ms`), so the thermals take it at once (ChatGPT's audit, 2026-12-03: the
+        plan kept the rate of its reading)."""
+        plan, guard = self.injector.plan, self.guard
+        if plan is None or not guard.engaged:
+            return
+        rate = guard.saved if guard.saved > 0.0 else None
+        if rate == plan.rate_ms:
+            return
+        plan.rate_ms = plan.day.thermal_rate_ms = rate
+        r = self.xpsky
+        r.thermal_rate_ms = rate or 0.0
+        r.text = plan.day.describe()
+        r.brief = plan.day.brief()
+        self.describe_plan()
+        print(f"{TAG} X-Plane's sky: the pilot's thermal rate is now "
+              f"{'not set' if rate is None else f'{rate:.2f} m/s'}: {r.plan}")
         self.show_sky_lines()
 
     # --- X-Plane's cloud map (X-Plane's sky, stage 4) ------------------------------
@@ -1581,7 +1641,7 @@ class PythonInterface:
         self.ahead_keys = set()
         r.spots = len(found)
         r.cells = found.cells
-        r.plan = r.plan.split("; under ")[0] + f"; under {found.cells} cells of X-Plane's clouds"
+        self.describe_plan()
         print(f"{TAG} X-Plane's cloud map in use: {found.cells} cells, {len(found)} cloud spots")
         self.show_sky_lines()
         self.next_slow = 0.0  # its sky at once
@@ -1623,7 +1683,10 @@ class PythonInterface:
 
     def update_overview(self, s):
         """The thermals on the view from above, chosen again (`engine/overview.py`), halfway up the
-        layer, and drawn on a plane at the field's top over the glider's ground, where their clouds are."""
+        layer, and drawn on a plane where their clouds are: in X-Plane's sky under cumulus, at
+        X-Plane's cloud base, which stays at its height over any ground (a plane that rose with the
+        ground under the glider moved the marks against the clouds on the screen: ChatGPT's audit,
+        2026-12-03); else at the field's top over the glider's ground."""
         injector = self.injector
         field = injector.field
         view = self.sky_view.overview
@@ -1632,7 +1695,8 @@ class PythonInterface:
         top_m = field.config.sky.cloud_base_zzi * injector.zi_now_m
         marks = sky_overview.choose(field, injector.frame, injector.drift, s.lat, s.lon, top_m, ground_m,
                                     s.sky_t_s, injector.wstar_ms, self.sky_zi_m, self.spot_test(field))
-        plane_m = ground_m + top_m
+        base_m = None if injector.plan is None else injector.plan.base_msl_m
+        plane_m = ground_m + top_m if base_m is None else base_m
         view.set_marks(marks, LocalFrame(s.lat, s.lon), plane_m, field.config.range_m)
         view.choose_us = (time.perf_counter() - t0) * 1e6
         view.show()
@@ -1665,13 +1729,14 @@ class PythonInterface:
         self.next_sky_key = now + WEATHER_KEY_PERIOD_S
         key = self.io.weather_key()
         old, self.sky_key = self.sky_key, key
-        clouds = self.io.cloud_layers()
+        clouds = comparable(self.io.cloud_layers())
         if self.sky_change is None:
             if key == old or (key[0] == REAL_WEATHER_SOURCE and old[0] == REAL_WEATHER_SOURCE):
                 return False
             print(f"{TAG} X-Plane's sky: the pilot changed X-Plane's weather; read again once it "
                   f"holds at the aircraft")
             self.sky_change = (now, clouds)
+            self.guard.new_weather(old)  # a rate it brings is read under its own fingerprint
             return False
         since, last = self.sky_change
         if clouds != last and now - since < WEATHER_SETTLE_MAX_S:
@@ -1682,7 +1747,7 @@ class PythonInterface:
               f"read again, a new sky")
         self.forget_cloud_map()  # its clouds are another weather's
         self.injector.weather.reset(now)  # read now, not kept from the old weather
-        self.guard.renew()  # maybe its own thermal rate
+        self.guard.weather_settled()  # its own thermal rate, 0 if it brought none
         self.new_wind()
         self.sky_key = None  # until it is read
         self.next_slow = 0.0  # read at the next frame, so the old weather's depth goes at once
@@ -1834,6 +1899,7 @@ class PythonInterface:
                 self.hud.reset_instruments()  # and the vario's average starts over
                 self.new_wind()
             elif st.xpsky_level and not self.weather_changed(now):
+                self.follow_rate()
                 self.want_sweep(s, now)
                 self.ask_ahead(s)
             zi = self.injector.zi_m

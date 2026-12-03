@@ -203,8 +203,45 @@ class Trickle(FakeSocket):
 def test_too_few_points_by_the_time_limit_is_a_failed_sweep():
     radar, logs = radar_with(Trickle([packet([(-103.0, 32.0, 0.3)])], repeat=True))
     radar.start(0.0)
-    assert sweep(radar) and radar.result is None and not radar.taken
+    assert sweep(radar, limit_s=rd.LIMIT_S + 1.0) and radar.result is None and not radar.taken
     assert any(f"only 1 points in {rd.LIMIT_S:.0f} s" in line for line in logs)
+
+
+def run_at(radar, fps, limit_s):
+    """Polled at `fps`, X-Plane sending one datagram of 100 points a frame; the time it ended."""
+    t = 0.0
+    while t < limit_s:
+        t += 1.0 / fps
+        if radar.poll(t):
+            return t
+    return None
+
+
+@pytest.mark.parametrize("fps", [60, 15, 10])
+def test_a_sweep_at_a_low_frame_rate_still_gets_its_box(fps):
+    """Gemini's (2026-12-02) and ChatGPT's (2026-12-03) audits: X-Plane sends a number of points a
+    frame, so at 15 fps a sweep was cut at 40 s with half its box. The box here comes late in
+    X-Plane's walk, as it does when X-Plane starts far from it: 40 000 points first."""
+    box = [packet(lattice(k, k + 100)) for k in range(0, 10000, 100)]
+    before = [packet([(-120.0 + (k % 100) / 60.0, 10.0 + (k // 100) / 60.0, 0.0) for k in range(j, j + 100)])
+              for j in range(0, 40000, 100)]
+    radar, logs = radar_with(Trickle(before + box, repeat=True))
+    radar.start(0.0, keep=lambda lat, lon: lat >= 32.0, settle_points=9000)
+    ended = run_at(radar, fps, rd.LIMIT_S + 1.0)
+    assert ended is not None and radar.result is not None and len(radar.result) == 10000
+    assert "cut" not in radar.why and "whole lattice" not in radar.why  # it settled
+    assert ended == pytest.approx(500 / fps + rd.SETTLED_S, abs=0.5)  # 500 datagrams, then still
+
+
+def test_x_planes_whole_lattice_sent_ends_a_sweep_short_of_the_points_wanted():
+    """Nothing new can come once X-Plane has walked its whole lattice: the sweep ends there, with
+    what it holds, not at the time limit."""
+    radar, logs = radar_with(Trickle([packet(lattice(k, k + 100)) for k in range(0, 2000, 100)], repeat=True))
+    radar.start(0.0, settle_points=5000)  # more than X-Plane has, at an edge of its lattice
+    ended = run_at(radar, 30, rd.LIMIT_S + 1.0)
+    assert radar.points_sent >= rd.LATTICE_POINTS
+    assert ended == pytest.approx(rd.LATTICE_POINTS / 100 / 30, abs=0.1) and ended < rd.LIMIT_S
+    assert radar.result is not None and len(radar.result) == 2000 and "whole lattice sent" in radar.why
 
 
 def test_the_radar_taken_before_the_points_wanted_fails_at_once_and_says_so():
@@ -223,7 +260,7 @@ def test_x_plane_answering_outside_the_box_for_long_is_not_silence():
     """Gemini's audit (2026-12-02): X-Plane walked 20 000 points and more before the box kept; with
     no point kept by then, the sweep failed as "no answer". Packets are the answer."""
     outside = [packet([(-104.0 + (k % 100) / 60.0, 30.0 + (k // 100) / 600.0, 0.5) for k in range(j, j + 100)])
-               for j in range(0, 90000, 100)]  # 900 packets, 15 s at a packet a frame
+               for j in range(0, 60000, 100)]  # 600 packets, 10 s at a packet a frame, within a lattice
     inside = [packet(lattice(k, k + 100)) for k in range(0, 1200, 100)]
     sock = Trickle(outside + inside * 40)
     radar, logs = radar_with(sock)
@@ -233,8 +270,8 @@ def test_x_plane_answering_outside_the_box_for_long_is_not_silence():
         t += 1 / 60
         ended = radar.poll(t)
     assert ended and t > rd.QUIET_S and radar.result is not None and not logs
-    assert len(radar.result) == 1200 and radar.packets_before == 900
-    assert "the first kept in packet 901" in radar.why
+    assert len(radar.result) == 1200 and radar.packets_before == 600
+    assert "the first kept in packet 601" in radar.why
 
 
 def test_a_sweep_settles_only_with_the_points_wanted():

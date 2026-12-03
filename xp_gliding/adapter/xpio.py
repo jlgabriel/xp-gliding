@@ -48,6 +48,11 @@ CLOUD_LAYERS = 3  # sim/weather/aircraft/cloud_*: float[3]
 AIR_LAYERS = 13  # temperatures and dew points aloft, at region/temperature_altitude_msl_m: float[13]
 
 
+def _steady(value):
+    """A setting as `XPlaneIO.weather_key` compares it: to two decimals, None if not finite."""
+    return round(value, 2) if math.isfinite(value) else None
+
+
 class XPlaneIO:
     def __init__(self):
         get = {"f": xp.getDataf, "d": xp.getDatad, "i": xp.getDatai}
@@ -113,13 +118,15 @@ class XPlaneIO:
     def weather_key(self):
         """A fingerprint of the pilot's weather settings (the region's, not the values at the
         aircraft, which change with the place): what tells `NativeThermalGuard` whether a new
-        flight brought a new weather. Every few seconds at most, never per frame."""
+        flight brought a new weather. Every few seconds at most, never per frame. A value not
+        finite is None: NaN equals nothing, so one that stayed NaN made every look a change and
+        a new sky every two minutes (ChatGPT's audit, 2026-12-03)."""
         values = []
         for ref, count in self._region:
             if count:
-                values.extend(round(v, 2) for v in self._vector(ref, count))
+                values.extend(_steady(v) for v in self._vector(ref, count))
             elif ref is not None:
-                values.append(round(xp.getDataf(ref), 2))
+                values.append(_steady(xp.getDataf(ref)))
         source = -1 if self._source is None else xp.getDatai(self._source)
         return source, tuple(values)
 

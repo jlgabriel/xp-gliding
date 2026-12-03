@@ -18,7 +18,11 @@ read and stopped, never left on.
 whole points after its header, or from another address than X-Plane's, is left aside; so is a point
 off the globe or with a number that is not finite. A sweep ends when no new point has come for
 `SETTLED_S` after the points it wants (`start`'s `settle_points`: the plugin wants most of its box),
-or at `LIMIT_S` (with fewer than `MIN_POINTS` it failed). With no packet from X-Plane within
+or once X-Plane has sent its whole lattice (`LATTICE_POINTS`: nothing new can come after), or at
+`LIMIT_S` (with fewer than `MIN_POINTS` it failed). X-Plane sends `PER_FRAME` points a frame of its
+own, so a sweep takes longer at a lower frame rate: a limit of 40 s cut it at half its box under
+about 18 fps (Gemini's audit, 2026-12-02; ChatGPT's, 2026-12-03), so the lattice ends it and the
+limit is only for a stream that never does. With no packet from X-Plane within
 `QUIET_S`, or any error, it failed. X-Plane answering is its packets, not the points kept: it walks
 its lattice row by row, south to north and west to east along a row, and goes on from where it
 stands when asked, not from a corner (seen 2026-12-02), so up to some 40 000 points can come before
@@ -44,7 +48,8 @@ MAX_PACKETS = 8  # read a frame, at most: 800 points, well over what X-Plane sen
 QUIET_S = 10.0  # no packet within this: X-Plane is not listening there, or answers someone else
 SETTLED_S = 3.0  # no new point for this long, with the points wanted: the sweep is whole
 MIN_POINTS = 1000  # fewer is no sweep; and the points wanted when none are given
-LIMIT_S = 40.0
+LIMIT_S = 180.0
+LATTICE_POINTS = 72720  # X-Plane 12.4.4's whole lattice (E7)
 RECV_BUFFER = 1 << 20  # a megabyte, room for a few seconds of packets between polls
 HEADER = 5  # "RADR" and X-Plane's own byte
 POINT = struct.Struct("<6f")
@@ -81,6 +86,7 @@ class CloudRadar:
         self.why = "not asked yet"
         self.sweeps = 0
         self.packets = 0
+        self.points_sent = 0  # points in X-Plane's packets this sweep, kept or not: how far it walked
         self.dropped = 0  # datagrams and points left aside in this sweep
         self.sender = None  # (host, port) of the first answer, for the log
         self.packets_before = None  # packets that came before the first point kept: how X-Plane walks
@@ -97,7 +103,7 @@ class CloudRadar:
         self._points = {}
         self._keep = keep
         self._want = max(MIN_POINTS, int(math.ceil(settle_points)))
-        self.packets = self.dropped = 0
+        self.packets = self.dropped = self.points_sent = 0
         self.taken = False
         self.sender = None
         self.packets_before = None
@@ -150,16 +156,18 @@ class CloudRadar:
             self._fail(f"only {kept} points of the {self._want} wanted, the radar taken by another program")
             return True
         settled = kept >= self._want and now - self._t_new > SETTLED_S
-        if settled or now - self._t0 > LIMIT_S:
+        walked = self.points_sent >= LATTICE_POINTS
+        if settled or walked or now - self._t0 > LIMIT_S:
             if kept < MIN_POINTS:
-                self._fail(f"only {kept} points in {LIMIT_S:.0f} s")
+                self._fail(f"only {kept} points in {now - self._t0:.0f} s")
                 return True
             self.result = list(self._points.values())
             self.why = (f"{len(self.result)} points kept from {self.packets} packets of "
                         f"{self.sender[0]}:{self.sender[1]}, {now - self._t0:.0f} s"
                         + ("" if not self.packets_before else
                            f", the first kept in packet {self.packets_before + 1}")
-                        + ("" if settled else ", cut at the time limit")
+                        + ("" if settled else ", X-Plane's whole lattice sent" if walked
+                           else ", cut at the time limit")
                         + (f", {self.dropped} left aside" if self.dropped else "")
                         + (", then taken by another program: its stream left on" if self.taken else ""))
             self.sweeps += 1
@@ -181,6 +189,7 @@ class CloudRadar:
         if self.sender is None:
             self.sender = sender
         self.packets += 1
+        self.points_sent += (len(data) - HEADER) // POINT.size
         self._t_packet = now
         new = False
         keep = self._keep

@@ -208,6 +208,12 @@ class NativeThermalGuard:
       plugin putting the glider near a cloud) keeps the value. Without this a flight set to 0
       after one set to 400 ft/min kept 2.032 m/s (found 2026-11-29); and before it was fixed
       for that, a new airport with the same weather lost the 2.032 m/s (audit, 2026-11-29).
+    - The pilot changing X-Plane's weather in flight (`new_weather`, given the fingerprint before
+      the change, then `weather_settled` once X-Plane has moved it to the aircraft): a positive
+      value read under another fingerprint than that one is the new weather's, even one read a
+      moment before the change was seen; if none came, it brought 0. The fingerprint the value
+      was saved under could not tell, as it is followed every check: by the time the new weather
+      was read it already matched, and the old rate stayed (ChatGPT's audit, 2026-12-03).
     - Left: the pilot setting 0 by hand in flight, over a rate the guard holds at 0, without
       changing anything else, cannot be told from the guard's own 0, and keeps the old rate.
     """
@@ -222,6 +228,9 @@ class NativeThermalGuard:
         self._next = 0.0
         self._key = None  # the weather's fingerprint the saved value belongs to
         self._renewing = False  # a new flight since the last check
+        self._rate_key = None  # the fingerprint when the saved positive value was read
+        self._before = None  # while the pilot's change in flight settles: the fingerprint before it
+        self._changing = False
 
     def want(self, active, now):
         if active and not self.engaged:
@@ -257,9 +266,25 @@ class NativeThermalGuard:
         if self.engaged:
             self._renewing = True
 
+    def new_weather(self, before_key):
+        """The pilot changed X-Plane's weather in flight; `before_key` is its fingerprint before."""
+        self._changing = True
+        self._before = before_key
+
+    def weather_settled(self):
+        """The changed weather in place at the aircraft: after a last look, its rate is the one
+        saved if that was read under the new weather, else 0."""
+        if self.engaged:
+            self._check()
+            if self._changing and (self.saved <= 0.0 or self._rate_key == self._before):
+                self._take(0.0)
+        self._changing = False
+        self._before = None
+
     def _take(self, value):
         self.saved = value
         self._key = self.weather_key()
+        self._rate_key = self._key if value > 0.0 else None
 
     def _check(self, hold=True):
         value = self.read()
