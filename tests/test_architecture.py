@@ -14,7 +14,8 @@ import pathlib
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "xp_gliding"
 ADAPTER_WITH_XP = {"xpio.py", "plugin.py", "hud.py", "computer.py"}
 # The engine's modules that know where the thermals are, or what they look like.
-ENGINE_KNOWS_THERMALS = {"field", "updraft", "clouds", "markers", "hotspots", "areas", "airstart"}
+ENGINE_KNOWS_THERMALS = {"field", "updraft", "clouds", "markers", "hotspots", "areas", "airstart", "cloudmap",
+                         "overview"}
 
 
 def imports_xp(path):

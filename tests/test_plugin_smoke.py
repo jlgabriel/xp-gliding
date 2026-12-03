@@ -3784,3 +3784,244 @@ def test_in_wind_a_new_map_hands_the_thermals_alive_over(cloud_map):
     now = pi.state.sky_t_s
     kept = {id(th) for th in pi.injector.field._tiles.get(INHERIT_KEY, ())}
     assert kept and kept == {i for i, th in alive.items() if th.death > now and th.birth < later.t_from}
+
+
+# Gemini's second audit of X-Plane's sky (2026-12-02).
+
+def test_a_sweep_settles_only_once_it_holds_the_share_of_its_box_a_map_needs(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    mod = sys.modules["xp_gliding.adapter.plugin"]
+    tick(env, slow=True)
+    assert pi.radar.busy
+    assert pi.radar._want == math.ceil(mod.CLOUD_MAP_COVER_MIN * mod.box_points(pi.sweep_box))
+    assert 9000 < pi.radar._want < 9500  # about 0.8 of 11 600 points
+    pi.stop_radar()
+
+
+def test_asked_ahead_in_a_slots_second_half_keeps_the_slot_before(cloud_map):
+    """A time's keys are its slot's and the one before's: asked only half a slot ahead, the second
+    half of a slot lost the slot before, whose thermals still live, and loading them asked X-Plane."""
+    from xp_gliding.engine.field import hotspot_keys
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    inj = pi.injector
+    c = inj.field.config
+    slot = math.floor(pi.state.sky_t_s / c.slot_s)
+    for part in (0.25, 0.75):
+        state = types.SimpleNamespace(lat=pi.state.lat, lon=pi.state.lon, sky_t_s=(slot + part) * c.slot_s)
+        pi.ahead_keys = set()
+        pi.ask_ahead(state)
+        lat, lon = inj.drift.to_air(state.lat, state.lon)
+        now = hotspot_keys(spots, c, c.range_m, state.sky_t_s, lat, lon, inj.drift.to_ground_at, SPOT_KEY)
+        assert now and now <= pi.ahead_keys
+        assert any(key[2] == slot - 1 for key in pi.ahead_keys)
+
+
+@pytest.mark.parametrize("jump", ["map", "clock"])
+def test_a_jump_forgets_the_cloud_map_before_loading_anything_of_it(cloud_map, jump):
+    """The old map's thermals were loaded, and X-Plane asked where they are, at the new place or
+    time, in the slow update just before it was forgotten."""
+    env = cloud_map
+    pi, data = env.pi, env.data
+    map_in_use(env)
+    assert pi.injector.field.spots is not None
+    count = len(env.sockets)
+    if jump == "map":
+        data["sim/flightmodel/position/longitude"] += 0.08  # 7.5 km: its clouds within reach
+    else:
+        data["sim/time/zulu_time_sec"] += 3 * 3600.0
+    asked = len(env.asked)
+    tick(env, slow=True)
+    assert len(env.asked) == asked  # nothing asked of the old map
+    assert pi.injector.spots is None and pi.injector.field.spots is None
+    tick(env, slow=True)  # its weather read again, and its clouds
+    assert len(env.sockets) == count + 1 and pi.radar.busy
+    assert not pi.failed
+    pi.stop_radar()
+
+
+def test_a_thin_cumulus_layer_is_asked_inside_it(plugin):
+    mod = sys.modules["xp_gliding.adapter.plugin"]
+
+    def plan(base, top):
+        return types.SimpleNamespace(base_msl_m=base, day=types.SimpleNamespace(cumulus=types.SimpleNamespace(top_m=top)))
+
+    assert mod.probe_height_m(plan(2500.0, 3500.0)) == 2500.0 + mod.CLOUD_PROBE_ABOVE_BASE_M
+    assert mod.probe_height_m(plan(2500.0, 2560.0)) == 2530.0  # halfway up, under its top
+
+
+def test_a_thin_layers_map_is_probed_inside_it(cloud_map):
+    env = cloud_map
+    env.data["sim/weather/aircraft/cloud_tops_msl_m"] = [2560.0, 6096.0, 8534.4]
+    spots = map_in_use(env)
+    assert spots.probe_m == pytest.approx(2530.0)
+    assert all(alt == pytest.approx(2530.0) for _, _, alt in env.asked)
+
+
+def pilot_sets_cumulus(env, base_msl):
+    """The pilot moves the cumulus layer's base in X-Plane's weather: the region's setting, and
+    the weather at the aircraft that follows it."""
+    region = env.data["sim/weather/region/cloud_base_msl_m"]
+    env.data["sim/weather/region/cloud_base_msl_m"] = [base_msl] + region[1:]
+    cumulus_weather(env.data, base_msl=base_msl)
+
+
+def weather_looked_at(env, times=1):
+    """Past `weather_changed`'s next look at the pilot's weather, `times` over."""
+    period = sys.modules["xp_gliding.adapter.plugin"].WEATHER_KEY_PERIOD_S
+    for _ in range(times):
+        tick(env, seconds=period + 0.5, slow=True)
+
+
+def test_a_weather_changed_in_flight_is_read_again_and_makes_a_new_sky(cloud_map, capsys):
+    """Juan Luis, 2026-12-02: the pilot changing X-Plane's weather in flight gets a sky for it,
+    as a new flight does, not the old weather's thermals until he starts one."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    weather = pi.injector.weather
+    assert weather.reads == 1 and weather.base_m == pytest.approx(2500.0 - 1116.0)
+    sweeps = len(env.sockets)
+    capsys.readouterr()
+    pilot_sets_cumulus(env, 3000.0)
+    weather_looked_at(env)
+    assert "the pilot changed X-Plane's weather; read again once it holds" in capsys.readouterr().out
+    assert pi.injector.spots is spots  # until X-Plane's weather at the aircraft holds still
+    weather_looked_at(env)
+    assert "X-Plane's weather held at the aircraft after 6 s; read again, a new sky" in capsys.readouterr().out
+    assert pi.injector.spots is None and pi.pending_map is None  # the old weather's clouds forgotten
+    tick(env)  # read at the next frame
+    assert weather.reads == 1 and weather.base_m == pytest.approx(3000.0 - 1116.0)
+    assert "(reading 1)" in capsys.readouterr().out
+    assert len(env.sockets) == sweeps + 1  # its clouds asked of X-Plane
+    assert until(env, lambda: pi.injector.spots is not None)
+    tick(env, slow=True)
+    assert pi.injector.spots is not spots and pi.injector.field.spots is pi.injector.spots
+    assert pi.injector.field.config.zi_m == pytest.approx((3000.0 - 1116.0) / 0.75)
+    assert not pi.failed
+
+
+def test_the_same_weather_keeps_the_sky_and_its_two_readings(cloud_map, capsys):
+    """Looked at every few seconds, the weather unchanged changes nothing; nor does the guard's
+    write of 0 to the pilot's thermal rate, which is not part of what is compared."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    assert env.data["sim/weather/region/thermal_rate_ms"] == 0.0  # the guard's, under our thermals
+    sweeps = len(env.sockets)
+    weather_looked_at(env, times=4)
+    assert "the pilot changed" not in capsys.readouterr().out
+    assert pi.injector.spots is spots and pi.injector.weather.reads == 1
+    assert len(env.sockets) == sweeps
+
+
+def test_real_weather_changing_by_itself_is_not_the_pilots_change(cloud_map, capsys):
+    """X-Plane's own real-weather updates, the source real before and after, are followed, not
+    acted on: the base stays as its two readings left it."""
+    env = cloud_map
+    pi = env.pi
+    env.data["sim/weather/region/weather_source"] = 1
+    spots = map_in_use(env)
+    pilot_sets_cumulus(env, 3000.0)
+    weather_looked_at(env, times=2)
+    assert "the pilot changed" not in capsys.readouterr().out
+    assert pi.injector.spots is spots and pi.injector.weather.reads == 1
+    assert pi.sky_key[1] == pi.io.weather_key()[1]  # followed: switching it off now compares with this
+
+
+@pytest.mark.parametrize("before, after", [(1, 2), (2, 1), (0, 2)])
+def test_switching_real_weather_on_or_off_or_another_source_is_the_pilots_change(cloud_map, capsys,
+                                                                                  before, after):
+    env = cloud_map
+    pi = env.pi
+    env.data["sim/weather/region/weather_source"] = before
+    map_in_use(env)
+    env.data["sim/weather/region/weather_source"] = after
+    weather_looked_at(env, times=2)
+    assert "the pilot changed X-Plane's weather" in capsys.readouterr().out
+    assert pi.injector.spots is None
+    tick(env)
+    assert pi.injector.weather.reads == 1 and pi.radar.busy
+    pi.stop_radar()
+
+
+def test_a_weather_change_waits_for_the_next_look(cloud_map):
+    """Not per frame: the pilot's weather is looked at every `WEATHER_KEY_PERIOD_S`."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    weather_looked_at(env)  # a look just done
+    pilot_sets_cumulus(env, 3000.0)
+    tick(env, seconds=1.0, slow=True)
+    assert pi.injector.spots is spots and pi.sky_change is None
+    weather_looked_at(env, times=2)
+    assert pi.injector.spots is None
+
+
+def test_a_changed_weather_is_read_once_x_plane_has_moved_it_to_the_aircraft(cloud_map, capsys):
+    """X-Plane 12.4.4 moves the weather at the aircraft to the pilot's new setting over about a
+    minute (measured 2026-12-02): a reading at once took the old weather's clouds."""
+    env = cloud_map
+    pi = env.pi
+    spots = map_in_use(env)
+    region = env.data["sim/weather/region/cloud_base_msl_m"]
+    env.data["sim/weather/region/cloud_base_msl_m"] = [3000.0] + region[1:]
+    for base in (2600.0, 2700.0, 2800.0, 2900.0, 3000.0):  # 100 m a look on the way
+        cumulus_weather(env.data, base_msl=base)
+        weather_looked_at(env)
+        assert pi.injector.spots is spots
+    weather_looked_at(env)  # held
+    assert "held at the aircraft after 28 s" in capsys.readouterr().out
+    tick(env)
+    assert pi.injector.weather.base_m == pytest.approx(3000.0 - 1116.0)  # the new weather's
+    pi.stop_radar()
+
+
+def test_a_weather_still_moving_at_the_aircraft_is_read_after_two_minutes(cloud_map, capsys):
+    env = cloud_map
+    pi = env.pi
+    mod = sys.modules["xp_gliding.adapter.plugin"]
+    map_in_use(env)
+    pilot_sets_cumulus(env, 3000.0)
+    base = 3000.0
+    looks = 0
+    while pi.injector.spots is not None and looks < 40:
+        base += 10.0
+        cumulus_weather(env.data, base_msl=base)
+        weather_looked_at(env)
+        looks += 1
+    # The weather's second reading, 90 s after the first, came in the middle and left it waiting.
+    assert pi.xpsky.reads == 2 and pi.injector.spots is None
+    assert "still moving at the aircraft" in capsys.readouterr().out
+    period = mod.WEATHER_KEY_PERIOD_S + 0.5
+    assert (looks - 1) * period >= mod.WEATHER_SETTLE_MAX_S > (looks - 2) * period
+
+
+def test_the_frame_a_map_is_made_asks_x_plane_nothing(cloud_map, monkeypatch):
+    """Making a map's last part and its queue, then asking, in one frame, added the two."""
+    env = cloud_map
+    pi = env.pi
+    monkeypatch.setattr(sys.modules["xp_gliding.adapter.plugin"], "MAP_BUILD_BUDGET_S", 0.0)
+    tick(env, slow=True)
+    assert until(env, lambda: pi.map_build is not None)
+    while pi.map_build is not None:
+        asked = len(env.asked)
+        tick(env)
+    assert pi.pending_map is not None and pi.pending_map.queued > 0
+    assert len(env.asked) == asked  # the frame it was made
+    tick(env)
+    assert len(env.asked) > asked  # and from the next on
+
+
+def test_the_weather_read_with_the_ground_not_a_number_says_so(plugin):
+    pi, xp, data = plugin
+    cumulus_weather(data)
+    frame(pi, data)
+    data["sim/flightmodel/position/y_agl"] = math.nan
+    read_sky(xp)
+    assert dataref(xp, "xpsky/base_agl_m") == -1.0 and dataref(xp, "xpsky/issues") == 1
+    text, check = sky_lines(xp)
+    assert "nan" not in text and "ground not read" in text and "could not read ground" in check
+    assert not pi.failed

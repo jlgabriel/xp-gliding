@@ -79,7 +79,8 @@ def _nth(values, i):
 class Weather:
     """What X-Plane's weather says at the aircraft, as the adapter reads it.
 
-    ground_m: the ground under the aircraft (m MSL). clouds: (types, covers, bases, tops) of the
+    ground_m: the ground under the aircraft (m MSL; not a number, or lower than `LOWEST_M`, is a
+    problem, and the heights over it are then not known: `ground_m` None). clouds: (types, covers, bases, tops) of the
     three layers, bases and tops m MSL. air: (heights m MSL, temperatures C, dew points C) of the
     13 layers, -100 for no data. winds: (heights m MSL, speeds kt, from deg) of the 13 layers, a
     negative speed for a layer not in use. rain 0-1. thermal_rate_ms: the pilot's setting (m/s).
@@ -90,8 +91,11 @@ class Weather:
     """
 
     def __init__(self, ground_m, clouds, air, winds, rain=0.0, thermal_rate_ms=0.0):
-        self.ground_m = ground_m
         self.problems = []
+        if not (finite(ground_m) and ground_m > LOWEST_M):
+            self.problems.append("ground")  # a scene still loading, or the command while paused
+            ground_m = None
+        self.ground_m = ground_m
         self.layers, self.thin = self._clouds(clouds)
         self.air = air
         self.winds = winds
@@ -113,10 +117,12 @@ class Weather:
             return layers, thin
         if len(set(lengths)) > 1:
             self.problems.append("cloud layers (values missing)")
+        whole = min(lengths)  # layers beyond are padding of a shorter list, said just above
         for i in range(max(lengths)):
             t, c, b, top = (_nth(values, i) for values in clouds)
             if not finite(c) or not -EPS <= c <= 1.0 + EPS:
-                if finite(c) or finite(t, b, top):
+                # A layer all NaN is a problem too, never a blue day (Gemini's audit, 2026-12-02).
+                if i < whole or finite(c) or finite(t, b, top):
                     self.problems.append(f"cloud layer {i + 1} cover")
                 continue
             if c <= EPS:
@@ -162,7 +168,8 @@ class Day:
         self.weather = w
         self.cumulus = next((layer for layer in w.layers if layer.is_cumulus), None)
         self.blue = self.cumulus is None
-        self.base_agl_m = None if self.blue else self.cumulus.base_m - w.ground_m
+        # None on a blue day, and without the ground (a problem of the weather's, said).
+        self.base_agl_m = None if self.blue or w.ground_m is None else self.cumulus.base_m - w.ground_m
         self.espy_agl_m = espy_base_agl_m(w.ground_m, w.air)
         self.rain = w.rain > RAIN_OFF + EPS  # as the thermals take it (engine/shade.py)
         self.storm = any(layer.kind == "cumulonimbus" for layer in w.layers)
@@ -193,7 +200,7 @@ class Day:
             elif cover > COVER_RANGE[1] + EPS:
                 out.append(f"cumulus cover {cover * 100:.0f}%: set at most {COVER_RANGE[1] * 100:.0f}% "
                            f"so single clouds stand apart")
-            if not BASE_RANGE_M[0] <= self.base_agl_m <= BASE_RANGE_M[1]:
+            if self.base_agl_m is not None and not BASE_RANGE_M[0] <= self.base_agl_m <= BASE_RANGE_M[1]:
                 out.append(f"cumulus base {self.base_agl_m:.0f} m above the ground: set it "
                            f"{BASE_RANGE_M[0]:.0f}-{BASE_RANGE_M[1]:.0f} m above it")
         others = [layer for layer in w.layers if layer is not self.cumulus and layer.kind != "cumulonimbus"]
@@ -211,8 +218,9 @@ class Day:
             parts.append("No cumulus layer: a blue day" + espy)
         else:
             c = self.cumulus
-            parts.append(f"Cumulus {c.cover * 100:.0f}%, base {c.base_m / FT:.0f} ft MSL "
-                         f"({self.base_agl_m:.0f} m above the ground), tops {c.top_m / FT:.0f} ft")
+            over = "" if self.base_agl_m is None else f" ({self.base_agl_m:.0f} m above the ground)"
+            parts.append(f"Cumulus {c.cover * 100:.0f}%, base {c.base_m / FT:.0f} ft MSL{over}, "
+                         f"tops {c.top_m / FT:.0f} ft")
         for layer in w.layers:
             if layer is not self.cumulus:
                 parts.append(f"{layer.kind} {layer.cover * 100:.0f}% at {layer.base_m / FT:.0f} ft")
@@ -236,7 +244,8 @@ class Day:
             parts.append(f"light rain {w.rain * 100:.0f}%")
         if w.problems:
             parts.append("not read: " + ", ".join(w.problems))
-        return "; ".join(parts) + f" (ground {w.ground_m:.0f} m)"
+        ground = "not read" if w.ground_m is None else f"{w.ground_m:.0f} m"
+        return "; ".join(parts) + f" (ground {ground})"
 
 
 def espy_base_agl_m(ground_m, air):
@@ -257,8 +266,9 @@ def wind_at(height_m, layers):
     gives them, [(m MSL, kt, from deg)] ascending: the lowest layer's below it and the highest's
     above. None without a height or a layer. Between two layers the wind is interpolated as a
     vector, east and north, as the drift will use it: two opposite winds of 15 kt give a calm
-    halfway, not a crosswind, and 350 deg to 10 deg passes through north."""
-    if height_m is None or not layers:
+    halfway, not a crosswind, and 350 deg to 10 deg passes through north. A height not a number
+    is no height: it once read as the highest layer's wind."""
+    if not finite(height_m) or not layers:
         return None
     if height_m <= layers[0][0]:
         return layers[0][1], layers[0][2]

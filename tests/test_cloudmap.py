@@ -331,6 +331,18 @@ def test_a_later_map_takes_over_what_was_found_only_at_the_same_height():
     higher = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.4)], ONE, cloud_at=lambda lat, lon: 0.0, probe_m=3350.0)
     higher.adopt(m)
     assert not higher._resolved
+    # Gemini's audit (2026-12-02): a base read half a metre off is the same height, as `same_spots` has it.
+    near = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.4)], ONE, cloud_at=lambda lat, lon: 0.0,
+                       probe_m=2850.0 + 0.5)
+    near.adopt(m)
+    assert near._resolved == m._resolved
+    edge = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.4)], ONE, cloud_at=lambda lat, lon: 0.0,
+                       probe_m=2850.0 + cm.PROBE_KEEP_M)
+    edge.adopt(m)
+    assert not edge._resolved
+    unknown = cm.CloudMap([cm.CloudPoint(LAT, LON, 2750.0, 3250.0, 0.4)], ONE)
+    unknown.adopt(m)
+    assert not unknown._resolved  # no height against one: not the same
 
 
 def test_a_spots_thermal_over_water_is_not_born():

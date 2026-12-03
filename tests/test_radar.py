@@ -181,10 +181,76 @@ def test_a_datagram_cut_short_is_left_aside_whole():
     assert sweep(radar) and radar.result is None and "no answer" in logs[0]
 
 
+class Trickle(FakeSocket):
+    """One datagram a frame, as X-Plane sends them, and over and over while asked if `repeat`."""
+
+    def __init__(self, packets=(), repeat=False):
+        super().__init__(packets)
+        self.repeat = repeat
+        self._given = False
+
+    def recvfrom(self, n):
+        if self._given or not self.queue or (self.sent and self.sent[-1] == STOP):
+            self._given = False
+            raise BlockingIOError()
+        self._given = True
+        item = self.queue.pop(0)
+        if self.repeat:
+            self.queue.append(item)
+        return item, XPLANE
+
+
 def test_too_few_points_by_the_time_limit_is_a_failed_sweep():
-    radar, logs = radar_with(FakeSocket([packet([(-103.0, 32.0, 0.3)])]))
+    radar, logs = radar_with(Trickle([packet([(-103.0, 32.0, 0.3)])], repeat=True))
     radar.start(0.0)
-    assert sweep(radar) and radar.result is None and any("only 1 points" in line for line in logs)
+    assert sweep(radar) and radar.result is None and not radar.taken
+    assert any(f"only 1 points in {rd.LIMIT_S:.0f} s" in line for line in logs)
+
+
+def test_the_radar_taken_before_the_points_wanted_fails_at_once_and_says_so():
+    """Gemini's audit (2026-12-02): it waited for `LIMIT_S` though nothing more would come."""
+    radar, logs = radar_with(FakeSocket([packet(lattice(k, k + 100)) for k in range(0, 1200, 100)]))
+    radar.start(0.0, settle_points=5000)
+    t = 0.0
+    while not radar.poll(t):
+        t += 1 / 60
+    assert t < rd.SETTLED_S + 0.5 and radar.result is None
+    assert "not stopping it" in logs[-2]  # closed first, then said
+    assert "only 1200 points of the 5000 wanted" in logs[-1] and "taken by another program" in logs[-1]
+
+
+def test_x_plane_answering_outside_the_box_for_long_is_not_silence():
+    """Gemini's audit (2026-12-02): X-Plane walked 20 000 points and more before the box kept; with
+    no point kept by then, the sweep failed as "no answer". Packets are the answer."""
+    outside = [packet([(-104.0 + (k % 100) / 60.0, 30.0 + (k // 100) / 600.0, 0.5) for k in range(j, j + 100)])
+               for j in range(0, 90000, 100)]  # 900 packets, 15 s at a packet a frame
+    inside = [packet(lattice(k, k + 100)) for k in range(0, 1200, 100)]
+    sock = Trickle(outside + inside * 40)
+    radar, logs = radar_with(sock)
+    radar.start(0.0, keep=lambda lat, lon: lat >= 32.0)
+    t, ended = 0.0, False
+    while not ended and t < 60.0:
+        t += 1 / 60
+        ended = radar.poll(t)
+    assert ended and t > rd.QUIET_S and radar.result is not None and not logs
+    assert len(radar.result) == 1200 and radar.packets_before == 900
+    assert "the first kept in packet 901" in radar.why
+
+
+def test_a_sweep_settles_only_with_the_points_wanted():
+    """The plugin wants most of its box (`CLOUD_MAP_COVER_MIN`): a pause in the new points before
+    that is not the end of the sweep."""
+    first = [packet(lattice(k, k + 100)) for k in range(0, 1200, 100)]
+    pause = [packet(lattice(0, 100))] * 300  # 5 s of points already kept
+    rest = [packet(lattice(k, k + 100)) for k in range(1200, 3000, 100)]
+    sock = Trickle(first + pause + rest, repeat=False)
+    sock.queue.extend(rest * 10)
+    radar, _ = radar_with(sock)
+    radar.start(0.0, settle_points=2500)
+    assert sweep(radar) and radar.result is not None and len(radar.result) == 3000
+    radar2, _ = radar_with(Trickle(first + pause + rest + rest * 10))
+    radar2.start(0.0)  # wanting only `MIN_POINTS`, the pause ended it
+    assert sweep(radar2) and len(radar2.result) == 1200
 
 
 def test_an_answer_from_another_address_is_left_aside():

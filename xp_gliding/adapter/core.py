@@ -299,9 +299,9 @@ class WeatherBase:
         return now >= self.next_s and self.with_data < WEATHER_READS
 
     def take(self, base_m, now):
-        """A reading (None: no data enough). True if the base in use changed."""
+        """A reading (None, or not a number: no data enough). True if the base in use changed."""
         self.reads += 1
-        if base_m is None:
+        if base_m is None or not math.isfinite(base_m):
             self.next_s = now + WEATHER_RETRY_S
             return False
         self.with_data += 1
@@ -314,7 +314,9 @@ class WeatherBase:
     def read(self, ground_m, heights_m, temperatures_c, dew_points_c, now):
         """A reading of X-Plane's layers over the ground under the aircraft (m MSL) now."""
         ground_m = ground_m if self.ground_m is None else self.ground_m
-        changed = self.take(weather_base_m(ground_m, heights_m, temperatures_c, dew_points_c), now)
+        base = (weather_base_m(ground_m, heights_m, temperatures_c, dew_points_c)
+                if math.isfinite(ground_m) else None)
+        changed = self.take(base, now)
         if self.with_data == 1 and self.ground_m is None:
             self.ground_m = ground_m
         return changed
@@ -322,9 +324,11 @@ class WeatherBase:
     def read_layer(self, ground_m, base_msl_m, now):
         """A reading of a cloud layer's base (m MSL; None: no layer to read) over the ground under
         the aircraft, kept, as `read`, within the heights the engine flies and over the ground of
-        the first reading. X-Plane's sky reads its cumulus layer so."""
+        the first reading. X-Plane's sky reads its cumulus layer so. A height not a number, or
+        infinite, gives no base (an infinite one would have been kept as the highest)."""
         ground_m = ground_m if self.ground_m is None else self.ground_m
-        base = None if base_msl_m is None else min(max(base_msl_m - ground_m, BASE_MIN_M), BASE_MAX_M)
+        usable = base_msl_m is not None and math.isfinite(base_msl_m) and math.isfinite(ground_m)
+        base = min(max(base_msl_m - ground_m, BASE_MIN_M), BASE_MAX_M) if usable else None
         changed = self.take(base, now)
         if self.with_data == 1 and self.ground_m is None:
             self.ground_m = ground_m
@@ -529,12 +533,18 @@ class Injector:
 
     # --- about once a second ----------------------------------------------
 
+    def will_jump(self, s):
+        """Will the next slow update, with this state, find a jump? Asked before it, changes nothing."""
+        last = self._last_place
+        return last is not None and (abs(s.sky_t_s - last[0]) > JUMP_S
+                                     or LocalFrame(last[1], last[2]).distance_to_origin(s.lat, s.lon) > JUMP_M)
+
     def _jumped(self, s):
         """Did the clock or the aircraft jump since the last slow update? That is how a new
         flight with the same aircraft, or a move on the map, shows up."""
-        last, self._last_place = self._last_place, (s.sky_t_s, s.lat, s.lon)
-        return last is not None and (abs(s.sky_t_s - last[0]) > JUMP_S
-                                     or LocalFrame(last[1], last[2]).distance_to_origin(s.lat, s.lon) > JUMP_M)
+        jumped = self.will_jump(s)
+        self._last_place = (s.sky_t_s, s.lat, s.lon)
+        return jumped
 
     def moved_to(self, lat, lon, sky_t_s):
         """The plugin moved the aircraft here itself (`engine/airstart.py`): the same sky, not a jump."""

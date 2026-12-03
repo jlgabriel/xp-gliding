@@ -77,6 +77,7 @@ CYCLE_STREAM = 1  # and of its cycle's, apart from its thermals'
 KEY_PER_DEG = 600.0  # a cell's key: its place to a tenth of a minute (185 m or less)
 MARGIN_M = 1400.0  # a spot's thermals are born within its cell: half its diagonal, 1312 m
 RESOLVED_MAX = 200000  # births whose place is kept, at most (a long flight keeps some thousands)
+PROBE_KEEP_M = 100.0  # two maps asked within this of each other's height ask at the same height
 
 # Per level: spots in a cell all cloud, and the share of the time each works (first guesses: "lift
 # under most clouds on low and about half on high", the spec's criterion), in a sky of this depth
@@ -342,10 +343,19 @@ class CloudMap(HotspotSet):
             self._place(config, h, chunk, k, places)
         return self.calls - calls
 
+    def same_height(self, other):
+        """Did the two maps ask X-Plane at the same height, within `PROBE_KEEP_M`? (Two maps without
+        a height did.) A cloud base read a little differently is the same height: the float to the
+        metre was too strict (Gemini's audit, 2026-12-02)."""
+        a, b = self.probe_m, other.probe_m
+        if a is None or b is None:
+            return a is None and b is None
+        return abs(a - b) < PROBE_KEEP_M
+
     def adopt(self, old):
         """Take over what an earlier map found for the spots this one keeps, so a thermal alive when
         the new map comes stays where it is. Only from a map that asked at the same height, in calm."""
-        if old is None or old.probe_m != self.probe_m or not (old.still() and self.still()):
+        if old is None or not self.same_height(old) or not (old.still() and self.still()):
             return  # in wind the same cell is another cloud in each map
         keys = self.keys()
         for key, found in old._resolved.items():

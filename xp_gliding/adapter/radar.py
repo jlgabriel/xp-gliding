@@ -17,12 +17,17 @@ read and stopped, never left on.
 `MAX_PACKETS` are read a frame, and an empty read ends the frame's reading. A datagram that is not
 whole points after its header, or from another address than X-Plane's, is left aside; so is a point
 off the globe or with a number that is not finite. A sweep ends when no new point has come for
-`SETTLED_S` after `MIN_POINTS`, or at `LIMIT_S` (with fewer than `MIN_POINTS` it failed); with no
-point within `QUIET_S`, or any error, it failed. A failed sweep leaves the sky as it was and the log
-says why. Whatever happens, the socket is closed and X-Plane told to stop, unless another program
+`SETTLED_S` after the points it wants (`start`'s `settle_points`: the plugin wants most of its box),
+or at `LIMIT_S` (with fewer than `MIN_POINTS` it failed). With no packet from X-Plane within
+`QUIET_S`, or any error, it failed. X-Plane answering is its packets, not the points kept: it walks
+its lattice row by row, south to north and west to east along a row, and goes on from where it
+stands when asked, not from a corner (seen 2026-12-02), so up to some 40 000 points can come before
+the box kept: 34 000, 17 s at 20 fps, in that check (Gemini's audit, the same day). A failed sweep
+leaves the sky as it was and the log says why. Whatever happens, the socket is closed and X-Plane told to stop, unless another program
 has taken the radar: X-Plane sends it to one address only, the last that asked (seen in X-Plane
 12.4.4, 2026-12-01: a second client's request moved the stream to it, and the first's stop ended it
-for both), so when its packets stop coming altogether the stream is someone else's, and is left on.
+for both), so when its packets stop coming altogether the stream is someone else's, and is left on;
+if that happens before the points wanted, the sweep has failed, at once.
 
 Not the engine: it talks to X-Plane, but through the network, not the SDK, so it has no `xp`.
 """
@@ -36,9 +41,9 @@ from ..engine.cloudmap import CloudPoint, cell_key
 PORT = 49000  # X-Plane's receive port by default
 PER_FRAME = 100
 MAX_PACKETS = 8  # read a frame, at most: 800 points, well over what X-Plane sends in one
-QUIET_S = 10.0  # no answer within this: X-Plane is not listening there, or answers someone else
-SETTLED_S = 3.0  # no new point for this long, with at least MIN_POINTS: the sweep is whole
-MIN_POINTS = 1000
+QUIET_S = 10.0  # no packet within this: X-Plane is not listening there, or answers someone else
+SETTLED_S = 3.0  # no new point for this long, with the points wanted: the sweep is whole
+MIN_POINTS = 1000  # fewer is no sweep; and the points wanted when none are given
 LIMIT_S = 40.0
 RECV_BUFFER = 1 << 20  # a megabyte, room for a few seconds of packets between polls
 HEADER = 5  # "RADR" and X-Plane's own byte
@@ -57,7 +62,8 @@ class CloudRadar:
 
     `start(now)`, then `poll(now)` every frame while `busy`; when it ends, `result` holds the
     `CloudPoint`s (latest of each place) or None if it failed, and `why` says how it ended.
-    keep(lat, lon), given to `start`: which points to keep; None: all.
+    keep(lat, lon), given to `start`: which points to keep; None: all. settle_points, given to
+    `start` too: the points kept it wants before it can settle (at least `MIN_POINTS`).
     """
 
     def __init__(self, host="127.0.0.1", port=PORT, log=print, sock_factory=None):
@@ -68,6 +74,7 @@ class CloudRadar:
         self._sock = None
         self._points = {}
         self._keep = None
+        self._want = MIN_POINTS
         self._from = None  # the address X-Plane's answers come from, resolved at start
         self.busy = False
         self.result = None
@@ -76,6 +83,7 @@ class CloudRadar:
         self.packets = 0
         self.dropped = 0  # datagrams and points left aside in this sweep
         self.sender = None  # (host, port) of the first answer, for the log
+        self.packets_before = None  # packets that came before the first point kept: how X-Plane walks
         self._t0 = self._t_new = self._t_packet = 0.0
         self.taken = False  # packets stopped coming altogether: another program asked for the radar
 
@@ -83,14 +91,16 @@ class CloudRadar:
     def endpoint(self):
         return f"{self.host}:{self.port}"
 
-    def start(self, now, keep=None):
+    def start(self, now, keep=None, settle_points=MIN_POINTS):
         """Ask X-Plane for a sweep. A sweep under way is dropped and asked again."""
         self._close(stop=True)
         self._points = {}
         self._keep = keep
+        self._want = max(MIN_POINTS, int(math.ceil(settle_points)))
         self.packets = self.dropped = 0
         self.taken = False
         self.sender = None
+        self.packets_before = None
         self.result = None
         try:
             sock = self._sock_factory()
@@ -131,18 +141,24 @@ class CloudRadar:
             self._fail(f"reading failed ({exc!r})")
             return True
         self.taken = self.packets > 0 and now - self._t_packet > SETTLED_S
-        if not self._points and now - self._t0 > QUIET_S:
+        if not self.packets and now - self._t0 > QUIET_S:
             self._fail(f"no answer from X-Plane at {self.endpoint} in {QUIET_S:.0f} s")
             return True
-        settled = len(self._points) >= MIN_POINTS and now - self._t_new > SETTLED_S
+        kept = len(self._points)
+        if self.taken and kept < self._want:
+            # Nothing more will come to it: another program has the stream.
+            self._fail(f"only {kept} points of the {self._want} wanted, the radar taken by another program")
+            return True
+        settled = kept >= self._want and now - self._t_new > SETTLED_S
         if settled or now - self._t0 > LIMIT_S:
-            if len(self._points) < MIN_POINTS:
-                self._fail(f"only {len(self._points)} points in {LIMIT_S:.0f} s"
-                       + (", the radar taken by another program" if self.taken else ""))
+            if kept < MIN_POINTS:
+                self._fail(f"only {kept} points in {LIMIT_S:.0f} s")
                 return True
             self.result = list(self._points.values())
             self.why = (f"{len(self.result)} points kept from {self.packets} packets of "
                         f"{self.sender[0]}:{self.sender[1]}, {now - self._t0:.0f} s"
+                        + ("" if not self.packets_before else
+                           f", the first kept in packet {self.packets_before + 1}")
                         + ("" if settled else ", cut at the time limit")
                         + (f", {self.dropped} left aside" if self.dropped else "")
                         + (", then taken by another program: its stream left on" if self.taken else ""))
@@ -177,6 +193,8 @@ class CloudRadar:
             key = cell_key(lat, lon)
             if key not in self._points:
                 new = True
+                if self.packets_before is None:
+                    self.packets_before = self.packets - 1
             self._points[key] = CloudPoint(lat, lon, base, top, share)
         if new:
             self._t_new = now

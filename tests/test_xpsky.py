@@ -221,3 +221,45 @@ def test_the_plan_takes_the_cumulus_base_or_none_on_a_blue_day():
     text = SkyPlan(Day(weather(CUMULUS, rate=400.0 * FPM)), "medium").describe(1388.0, 1388.0 / 0.75)
     assert text.startswith("X-Plane's sky, medium: thermals up to the base, 1388 m above the ground; cores near 2.0 m/s")
     assert "the pilot's rate" in text and text.isascii()
+
+
+# Gemini's audit of 2026-12-02: NaN where the first audit did not look.
+
+def test_a_layer_all_not_a_number_is_a_problem_not_a_blue_day():
+    nan = math.nan
+    day = Day(Weather(GROUND, ([nan] * 3, [nan] * 3, [nan] * 3, [nan] * 3), (HEIGHTS, TEMPS, DEWS), CALM))
+    assert day.weather.problems == ["cloud layer 1 cover", "cloud layer 2 cover", "cloud layer 3 cover"]
+    assert day.issues()[0].startswith("could not read cloud layer 1 cover")
+    # A shorter list's padding is said as values missing, and the layers read stay read.
+    types, covers, bases, tops = clouds(CUMULUS)
+    day = Day(Weather(GROUND, (types, covers[:1], bases, tops), (HEIGHTS, TEMPS, DEWS), CALM))
+    assert day.weather.problems[0] == "cloud layers (values missing)" and not day.blue
+
+
+@pytest.mark.parametrize("ground", [math.nan, math.inf, -5000.0])
+def test_a_ground_not_read_is_a_problem_and_no_height_over_it(ground):
+    day = Day(Weather(ground, clouds(CUMULUS), (HEIGHTS, TEMPS, DEWS), WIND))
+    assert "ground" in day.weather.problems and day.weather.ground_m is None
+    assert not day.blue and day.base_agl_m is None and day.wind_low is None and day.espy_agl_m is None
+    assert day.issues() == ["could not read ground: check the weather window"]
+    text = day.describe()
+    assert "nan" not in text and "(ground not read)" in text and "base 8202 ft MSL," in text
+
+
+def test_no_wind_at_a_height_not_a_number():
+    layers = [(1500.0, 15.0, 250.0), (3000.0, 25.0, 270.0)]
+    assert wind_at(math.nan, layers) is None and wind_at(math.inf, layers) is None
+    assert wind_at(3500.0, layers) == (25.0, 270.0)
+
+
+@pytest.mark.parametrize("ground, base", [(math.nan, 2500.0), (1000.0, math.nan), (1000.0, math.inf),
+                                          (-math.inf, 2500.0)])
+def test_the_weathers_base_takes_nothing_from_numbers_that_are_not(ground, base):
+    from xp_gliding.adapter.core import WEATHER_RETRY_S, WeatherBase
+    w = WeatherBase()
+    assert not w.read_layer(ground, base, 0.0)
+    assert w.base_m is None and w.ground_m is None and w.with_data == 0 and w.next_s == WEATHER_RETRY_S
+    assert w.read_layer(1000.0, 2500.0, WEATHER_RETRY_S) and w.base_m == 1500.0 and w.ground_m == 1000.0
+    if not math.isfinite(ground):  # the other mode's reading of the layers, over that ground
+        w = WeatherBase()
+        assert not w.read(ground, HEIGHTS, TEMPS, DEWS, 0.0) and w.base_m is None and w.with_data == 0
