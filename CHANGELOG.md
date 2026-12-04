@@ -2,7 +2,7 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.6.1 — 2026-12-04
 
 - **A winch launch that ended on the ground no longer starts again by itself.** With the glider stopped next to the cable's end, after a weak link broke on the ground run or a release there, the plugin took the same cable for a new launch: "release the wheel brake", "take up slack" and "all out!" again, with no cable on the glider.
 - **The wheel brake put on again while the slack is taken up holds the winch.** Before, the driver went to "all out!" and full power 10 s later anyway.
