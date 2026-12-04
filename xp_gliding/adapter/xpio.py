@@ -297,3 +297,147 @@ class SkyObjects:
     @staticmethod
     def auto_shift(instance):
         xp.instanceSetAutoShift(instance)
+
+
+class LaunchReading:
+    """One frame of what our tug pilot and winch driver read (`tug.py`, `winch.py`), reused.
+    Positions are X-Plane's local (x, y, z), lists of three."""
+
+    __slots__ = ("paused", "replay", "aircraft", "payload", "force", "towing", "glider", "agl_m",
+                 "ias_kmh", "wind_x", "wind_z", "rho", "brake", "tug", "tug_psi", "tug_theta", "tug_phi")
+
+    def __init__(self):
+        self.paused = self.replay = self.towing = False
+        self.aircraft, self.payload, self.force = [], [], []
+        self.glider, self.tug = [0.0] * 3, [0.0] * 3
+        self.agl_m = self.ias_kmh = self.wind_x = self.wind_z = self.brake = 0.0
+        self.rho = 1.2
+        self.tug_psi = self.tug_theta = self.tug_phi = 0.0
+
+
+class LaunchIO:
+    """The SDK calls behind our tug pilot and winch driver. Per frame: 25 reads; while our tug
+    flies, its pose and velocity written (9 writes); while our driver drives, the winch's speed
+    and power (2 writes); a terrain probe under the tug once a second."""
+
+    def __init__(self):
+        ref = xp.findDataRef
+        self._paused = ref("sim/time/paused")
+        self._replay = ref("sim/time/is_in_replay")
+        self._aircraft = ref("sim/flightmodel/misc/line_aircraft_xyz")
+        self._payload = ref("sim/flightmodel/misc/line_payload_xyz")
+        self._force = ref("sim/flightmodel/misc/line_force_xyz")
+        self._towing = ref("sim/flightmodel2/misc/tow_in_progress")
+        self._glider = tuple(ref("sim/flightmodel/position/local_" + c) for c in "xyz")
+        self._agl = ref("sim/flightmodel/position/y_agl")
+        self._ias = ref("sim/flightmodel/position/indicated_airspeed")  # knots
+        self._wind_x = ref("sim/weather/aircraft/wind_now_x_msc")
+        self._wind_z = ref("sim/weather/aircraft/wind_now_z_msc")
+        self._rho = ref("sim/weather/rho")
+        self._brake = ref("sim/flightmodel/controls/parkbrake")  # 0 off to 1 on; the cockpit2 one is replaced
+        self._mass = ref("sim/flightmodel/weight/m_total")
+        self._vs = ref("sim/aircraft/view/acf_Vs")  # knots (indicated)
+        self._tug = tuple(ref("sim/multiplayer/position/plane1_" + c) for c in "xyz")
+        self._tug_att = tuple(ref("sim/multiplayer/position/plane1_" + c) for c in ("psi", "the", "phi"))
+        self._tug_v = tuple(ref("sim/multiplayer/position/plane1_v_" + c) for c in "xyz")
+        self._override = ref("sim/operation/override/override_planepath")
+        self._winch = tuple(ref("sim/world/winch/" + n) for n in (
+            "winch_speed_knots", "winch_max_bhp", "winch_ramp_up_time_sec"))
+        self._winch_length = ref("sim/world/winch/winch_initial_length")
+        self._wake = ref("sim/flightmodel/forces/wake_turbulence_effect")  # 0 to 1, on the pilot's aircraft
+        self._tow_release = xp.findCommand("sim/flight_controls/glider_tow_release")
+        self._winch_release = xp.findCommand("sim/flight_controls/winch_release")
+        self._r = LaunchReading()
+        self._probe = None
+
+    def prepare(self):
+        """Before the flight model, where the probe is made (the SDK's advice)."""
+        if self._probe is None:
+            self._probe = xp.createProbe(xp.ProbeY)
+
+    def read(self):
+        r = self._r
+        getd, getf = xp.getDatad, xp.getDataf
+        r.paused = bool(xp.getDatai(self._paused))
+        r.replay = bool(xp.getDatai(self._replay))
+        del r.aircraft[:], r.payload[:], r.force[:]
+        xp.getDatavf(self._aircraft, r.aircraft, 0, 3)
+        xp.getDatavf(self._payload, r.payload, 0, 3)
+        xp.getDatavf(self._force, r.force, 0, 3)
+        r.towing = bool(xp.getDatai(self._towing))
+        for i in range(3):
+            r.glider[i] = getd(self._glider[i])
+            r.tug[i] = getd(self._tug[i])
+        r.agl_m = getf(self._agl)
+        r.ias_kmh = getf(self._ias) * 1.852
+        r.wind_x, r.wind_z = getf(self._wind_x), getf(self._wind_z)
+        r.rho = getf(self._rho)
+        r.brake = getf(self._brake)
+        r.tug_psi, r.tug_theta, r.tug_phi = (getf(ref) for ref in self._tug_att)
+        return r
+
+    def glider_numbers(self):
+        """(mass kg, stall speed km/h): read when a launch starts."""
+        return xp.getDataf(self._mass), xp.getDataf(self._vs) * 1.852
+
+    # --- the tug ---------------------------------------------------------------
+
+    def fly_tug(self, own):
+        """X-Plane stops moving AI plane 1 (the tug), or moves it again."""
+        xp.setDatavi(self._override, [1 if own else 0], 1, 1)
+
+    def place_tug(self, x, y, z, psi, theta, phi, vx, vy, vz):
+        for ref, value in zip(self._tug, (x, y, z)):
+            xp.setDatad(ref, value)
+        for ref, value in zip(self._tug_att, (psi, theta, phi)):
+            xp.setDataf(ref, value)
+        for ref, value in zip(self._tug_v, (vx, vy, vz)):
+            xp.setDataf(ref, value)
+
+    def release_tow(self):
+        xp.commandOnce(self._tow_release)
+
+    def ground_y(self, x, y, z):
+        """The terrain's height (local y) under a local point, None where there is none."""
+        if self._probe is None:
+            return None
+        info = xp.probeTerrainXYZ(self._probe, x, y, z)
+        return info.locationY if info.result == xp.ProbeHitTerrain else None
+
+    @staticmethod
+    def local_of(lat, lon, msl_m=0.0):
+        return xp.worldToLocal(lat, lon, msl_m)
+
+    # --- the winch -------------------------------------------------------------
+
+    def winch_settings(self):
+        """(speed kt, power bhp, ramp s), to put back after a launch."""
+        return tuple(xp.getDataf(ref) for ref in self._winch)
+
+    def set_winch(self, speed_kt, bhp, ramp_s=None):
+        xp.setDataf(self._winch[0], speed_kt)
+        xp.setDataf(self._winch[1], bhp)
+        if ramp_s is not None:
+            xp.setDataf(self._winch[2], ramp_s)
+
+    def cable_length(self):
+        return xp.getDataf(self._winch_length)
+
+    def set_cable_length(self, metres):
+        xp.setDataf(self._winch_length, metres)
+
+    def release_winch(self):
+        xp.commandOnce(self._winch_release)
+
+    # --- the tug's wake ----------------------------------------------------------
+
+    def wake_effect(self):
+        return xp.getDataf(self._wake)
+
+    def set_wake_effect(self, share):
+        xp.setDataf(self._wake, share)
+
+    def release(self):
+        if self._probe is not None:
+            xp.destroyProbe(self._probe)
+            self._probe = None

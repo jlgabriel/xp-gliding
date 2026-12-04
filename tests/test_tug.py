@@ -1,0 +1,216 @@
+"""Our tug pilot (engine/tug.py): a whole tow flown offline, every route, calm and windy."""
+
+import math
+
+import pytest
+
+from xp_gliding.engine import tug as T
+
+
+def fly(route="straight", wind=(0.0, 0.0), release_after_s=10.0, release_m=600.0, heading=13.0,
+        glider_flies=True, never_release=False, target=None, seconds=1500.0, dt=1 / 60):
+    """A tow with a stand-in glider: on the runway until the tug passes 20 m/s, then flying 1.5 m
+    over it; released release_after_s after the release height. Returns (pilot, trace, events)."""
+    p = T.TugPilot(route, (0.0, 0.0, 101.5), (heading, 11.0, 0.0), 100.0, tow_kmh=110.0, release_m=release_m)
+    inp = T.TugInputs()
+    inp.wind_e, inp.wind_n = wind
+    inp.ground_u = 100.0
+    inp.target = target
+    trace, events = [], []
+    t = 0.0
+    top_at = None
+    while t < seconds:
+        t += dt
+        inp.started = t > 2.0
+        inp.taut = p.phase == T.SLACK and p.t_phase > 3.0
+        if glider_flies and p.phase in (T.ROLL, T.TOWING) and (p.speed > 20.0 or p.flying):
+            inp.glider_agl_m = max(1.5, p.height_m - 3.0)
+        if T.RELEASE_HEIGHT in events and top_at is None:
+            top_at = t
+        if not never_release and top_at is not None and t - top_at > release_after_s:
+            inp.released = True
+        if T.TUG_RELEASES in events:
+            inp.released = True
+        for ev in p.step(dt, inp):
+            events.append(ev)
+        trace.append((t, p.phase, p.e, p.n, p.u, p.psi, p.theta, p.phi, p.speed, p.vz))
+        if p.phase == T.PARKED:
+            break
+    return p, trace, events
+
+
+def test_tow_speed_follows_the_glider():
+    assert T.tow_speed_kmh(80.0) == pytest.approx(116.0)
+    assert T.tow_speed_kmh(40.0) == 100.0
+    assert T.tow_speed_kmh(120.0) == 140.0
+    assert T.tow_speed_kmh(None) == T.DEFAULT_TOW_KMH
+    assert T.tow_speed_kmh(float("nan")) == T.DEFAULT_TOW_KMH
+
+
+def test_unknown_route():
+    with pytest.raises(ValueError):
+        T.TugPilot("loop the loop", (0, 0, 0), (0, 0, 0), 0.0)
+
+
+def test_waits_for_the_brake():
+    p = T.TugPilot("straight", (5.0, 7.0, 101.5), (13.0, 11.0, 0.0), 100.0)
+    inp = T.TugInputs()
+    for _ in range(600):
+        p.step(1 / 60, inp)
+    assert p.phase == T.WAITING and (p.e, p.n, p.u) == (5.0, 7.0, 101.5)
+
+
+@pytest.mark.parametrize("route", T.ROUTE_NAMES)
+@pytest.mark.parametrize("wind", [(0.0, 0.0), (6.0, -3.0)])
+def test_a_whole_tow(route, wind):
+    p, trace, events = fly(route, wind)
+    assert p.phase == T.PARKED, T.PHASE_NAMES[p.phase]
+    assert events == [T.RELEASE_HEIGHT, T.LANDED]
+    for row in trace:
+        assert all(math.isfinite(x) for x in row)
+    phases = [row[1] for row in trace]
+    # The tug lifts off after the glider and only once flying fast enough.
+    first_air = phases.index(T.TOWING)
+    assert trace[first_air][8] >= T.LIFTOFF_SHARE * 110.0 / 3.6 * 0.99
+    # It climbs gently and never above the release height on the tow.
+    towing = [row for row in trace if row[1] == T.TOWING]
+    assert max(row[9] for row in towing) <= T.CLIMB_MS + 1e-6
+    assert max(row[4] for row in towing) <= 101.5 + 600.0 + 1.0
+    # Its bank stays within a tug pilot's, and it stays clear of the ground in the air.
+    assert max(abs(row[7]) for row in trace) <= T.DEPART_BANK_DEG + 0.5
+    for row in trace:
+        if row[1] in (T.TOWING, T.DEPART, T.RETURN):
+            assert row[4] >= 101.5 - 0.01
+    # It lands on its runway, near where it touches down, heading along it.
+    along, right = p.runway_coords(p.e, p.n)
+    assert -200.0 < along < 1500.0 and abs(right) < 60.0
+    assert abs(T.wrap180(p.psi - 13.0)) < 15.0
+    assert p.u == pytest.approx(101.5)
+
+
+def test_no_turn_low_down():
+    p, trace, _ = fly("left_circuit")
+    for row in trace:
+        if row[1] == T.TOWING and row[4] - 101.5 < T.ROUTE_MIN_M - 1.0:
+            assert abs(row[7]) < 3.0  # wings level below the routes' height
+
+
+def test_circuit_stays_over_the_field():
+    p, trace, _ = fly("left_circuit", wind=(8.0, 0.0), release_after_s=200.0)
+    pts = [p.runway_coords(row[2], row[3]) for row in trace if row[1] == T.TOWING and row[4] > 300.0]
+    assert pts
+    assert max(a for a, _ in pts) < 3200.0 and min(a for a, _ in pts) > -2300.0
+    assert max(r for _, r in pts) < 600.0 and min(r for _, r in pts) > -2300.0
+    assert min(r for _, r in pts) < -1000.0  # it did go left
+
+
+def test_right_and_left_turn_their_way():
+    pl, tl, _ = fly("out_left", release_after_s=60.0)
+    pr, tr, _ = fly("out_right", release_after_s=60.0)
+    left_end = [pl.runway_coords(r[2], r[3]) for r in tl if r[1] == T.TOWING][-1]
+    right_end = [pr.runway_coords(r[2], r[3]) for r in tr if r[1] == T.TOWING][-1]
+    assert left_end[1] < -500.0 and right_end[1] > 500.0
+
+
+def test_lifts_off_at_its_own_speed_with_the_glider_still_down():
+    p, trace, _ = fly(glider_flies=False, seconds=60.0)
+    lift = next(row for row in trace if row[1] == T.TOWING)
+    assert lift[8] < 110.0 / 3.6  # at its lift-off speed, not waiting at tow speed
+
+
+def test_rocks_then_releases_the_glider():
+    p, trace, events = fly(never_release=True)
+    assert events[:3] == [T.RELEASE_HEIGHT, T.ROCKING, T.TUG_RELEASES]
+    top = next(k for k, row in enumerate(trace) if row[1] == T.TOWING and row[4] >= 701.4)
+    rocking = [row[7] for row in trace[top:] if row[1] == T.TOWING]
+    assert max(rocking) > 8.0 and min(rocking) < -8.0
+    assert p.phase == T.PARKED
+
+
+def test_circles_under_its_cloud():
+    cloud = (800.0, 3000.0)
+    p, trace, _ = fly("clouds", target=cloud, release_after_s=120.0)
+    after = [row for row in trace if row[1] == T.TOWING and row[4] > 650.0]
+    dist = [math.hypot(row[2] - cloud[0], row[3] - cloud[1]) for row in after]
+    assert dist and max(dist[-1000:]) < 2 * T.CIRCLE_AT_M
+    assert min(dist) < T.CIRCLE_R_M + 150.0
+
+
+def test_abandoned_take_off_stops_on_the_runway():
+    p = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0)
+    inp = T.TugInputs()
+    inp.started = True
+    inp.taut = True
+    for _ in range(400):
+        p.step(1 / 60, inp)
+    assert p.phase == T.ROLL and p.speed > 3.0
+    inp.released = True
+    for _ in range(600):
+        p.step(1 / 60, inp)
+    assert p.phase == T.PARKED and p.speed == 0.0
+
+
+def test_terrain_rising_under_the_tug():
+    # Raise the ground under it high in the climb: it never flies lower than MIN_CLEAR_M over it.
+    p2 = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0)
+    inp = T.TugInputs()
+    inp.started = inp.taut = True
+    inp.glider_agl_m = 5.0
+    inp.ground_u = 100.0
+    for _ in range(60 * 120):
+        p2.step(1 / 60, inp)
+    assert p2.height_m > 150.0
+    inp.ground_u = p2.u + 50.0
+    p2.step(1 / 60, inp)
+    assert p2.u - p2.gear_m - inp.ground_u >= T.MIN_CLEAR_M - 1e-6
+
+
+def test_taildragger_raises_its_tail():
+    p = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0)
+    inp = T.TugInputs()
+    inp.started = inp.taut = True
+    for _ in range(60 * 20):
+        p.step(1 / 60, inp)
+    assert p.phase == T.ROLL and p.speed > T.TAIL_UP_MS and abs(p.theta) < 0.5
+
+
+def test_stays_low_while_the_glider_is_on_the_runway():
+    """Lifting off before the glider, the tug holds a few metres up until the glider flies:
+    in X-Plane it climbed to 46 m with the glider still rolling (2026-12-03)."""
+    p, trace, _ = fly(glider_flies=False, seconds=90.0)
+    towing = [row for row in trace if row[1] == T.TOWING]
+    assert towing and max(row[4] for row in towing) - 101.5 <= T.GROUND_HOLD_M + 0.5
+
+
+@pytest.mark.parametrize("route", ["left_circuit", "right_circuit"])
+def test_lands_soon_after_a_release_over_the_field(route):
+    p, trace, _ = fly(route, release_m=400.0)
+    released = next(row[0] for row in trace if row[1] == T.DEPART)
+    assert p.phase == T.PARKED and trace[-1][0] - released < 300.0
+    downwind = [p.runway_coords(row[2], row[3])[1] for row in trace if row[1] == T.RETURN]
+    side = 1.0 if route == "right_circuit" else -1.0
+    assert side * sum(downwind) / len(downwind) > 300.0  # its circuit on the side it flew
+
+
+@pytest.mark.parametrize("route,side", [("left_circuit", -1.0), ("right_circuit", 1.0)])
+def test_leaves_the_runway_after_landing(route, side):
+    """Parked on the centreline, the tug sat where the glider lands (seen 2026-12-03): it now
+    leaves the runway to the side of its circuit and parks beside it, parallel to it."""
+    p, trace, events = fly(route, release_m=400.0)
+    assert p.phase == T.PARKED and events == [T.RELEASE_HEIGHT, T.LANDED]
+    assert T.CLEARING in [row[1] for row in trace]
+    along, right = p.runway_coords(p.e, p.n)
+    assert side * right >= T.CLEAR_M and side * right < T.CLEAR_M + 25.0
+    assert abs(T.wrap180(p.psi - p.runway_psi)) < 3.0
+
+
+def test_an_abandoned_take_off_does_not_leave_the_runway():
+    p = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0)
+    inp = T.TugInputs()
+    inp.started = inp.taut = True
+    for _ in range(400):
+        p.step(1 / 60, inp)
+    inp.released = True
+    for _ in range(600):
+        p.step(1 / 60, inp)
+    assert p.phase == T.PARKED and abs(p.runway_coords(p.e, p.n)[1]) < 1.0

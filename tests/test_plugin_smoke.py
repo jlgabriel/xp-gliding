@@ -66,6 +66,28 @@ DATA = {
     "sim/weather/aircraft/cloud_coverage_percent": [0.0] * 3,
     "sim/weather/region/rain_percent": 0.0,
     "sim/cockpit2/switches/total_energy_audio": 0,
+    # Launches (engine/tug.py, engine/winch.py): none set up, X-Plane's winch as it comes.
+    "sim/flightmodel/misc/line_aircraft_xyz": [0.0] * 3,
+    "sim/flightmodel/misc/line_payload_xyz": [0.0] * 3,
+    "sim/flightmodel/misc/line_force_xyz": [0.0] * 3,
+    "sim/flightmodel2/misc/tow_in_progress": 0,
+    "sim/flightmodel/controls/parkbrake": 1.0,
+    "sim/aircraft/view/acf_Vs": 35.0,
+    "sim/multiplayer/position/plane1_x": 0.0,
+    "sim/multiplayer/position/plane1_y": 0.0,
+    "sim/multiplayer/position/plane1_z": 0.0,
+    "sim/multiplayer/position/plane1_psi": 0.0,
+    "sim/multiplayer/position/plane1_the": 0.0,
+    "sim/multiplayer/position/plane1_phi": 0.0,
+    "sim/multiplayer/position/plane1_v_x": 0.0,
+    "sim/multiplayer/position/plane1_v_y": 0.0,
+    "sim/multiplayer/position/plane1_v_z": 0.0,
+    "sim/operation/override/override_planepath": [0] * 20,
+    "sim/world/winch/winch_speed_knots": 55.0,
+    "sim/world/winch/winch_max_bhp": 300.0,
+    "sim/world/winch/winch_ramp_up_time_sec": 10.0,
+    "sim/world/winch/winch_initial_length": 1425.0,
+    "sim/flightmodel/forces/wake_turbulence_effect": 1.0,
 }
 
 
@@ -89,6 +111,17 @@ def make_fake_xp(tmp_path, data):
     xp.getDatai = lambda ref: int(data[ref])
     xp.setDataf = lambda ref, v: data.__setitem__(ref, v)
     xp.setDatai = lambda ref, v: data.__setitem__(ref, int(v))
+    xp.setDatad = lambda ref, v: data.__setitem__(ref, float(v))
+
+    def set_vector_i(ref, values, offset, count):
+        data[ref][offset:offset + count] = [int(v) for v in values[:count]]
+
+    xp.setDatavi = set_vector_i
+    xp.commands_run = []
+    xp.findCommand = lambda name: name
+    xp.commandOnce = xp.commands_run.append
+    xp.spoken = []
+    xp.speakString = xp.spoken.append
 
     def get_vector(ref, values, offset, count):
         values.extend(data[ref][offset:offset + count])
@@ -1821,6 +1854,8 @@ MENU_SWITCHES = (
     ("Cumulus clouds", "xp_gliding/clouds/toggle", "clouds_enabled"),
     ("Cloud base from X-Plane's weather (experiment)", "xp_gliding/day/weather/toggle", "weather_base_enabled"),
     ("Our tow rope (experiment)", "xp_gliding/tow/rope/toggle", "tow_rope_enabled"),
+    ("Our winch driver", "xp_gliding/winch/driver/toggle", "winch_driver_enabled"),
+    ("Cable break practice", "xp_gliding/winch/break_practice/toggle", "winch_break_practice"),
 )
 MENU_SUBMENUS = (
     ("Sky", "sky", (("Wide thermals under the clouds (x2)", "wide_carriers"),
@@ -1831,6 +1866,17 @@ MENU_SUBMENUS = (
     ("Depth of the thermal layer (zi)", "zi_m", (("1000 m", 1000.0), ("1500 m", 1500.0), ("2000 m", 2000.0),
                                                  ("2500 m", 2500.0), ("3000 m", 3000.0))),
     ("Seed of the sky", "seed", tuple((str(k), k) for k in range(1, 6))),
+    ("Tow route", "tow_route", (("X-Plane's tug pilot", "xplane"), ("Straight out", "straight"),
+                                ("Left circuit over the field", "left_circuit"),
+                                ("Right circuit over the field", "right_circuit"),
+                                ("Out, then left", "out_left"), ("Out, then right", "out_right"),
+                                ("Towards the clouds", "clouds"), ("Any of these, at random", "random"))),
+    ("Tow release height", "tow_release_m", (("300 m (1000 ft)", 300.0), ("400 m (1300 ft)", 400.0),
+                                             ("600 m (2000 ft)", 600.0), ("900 m (3000 ft)", 900.0))),
+    ("Tug's wake on the glider", "tow_wake_share", (("X-Plane's, in full", 1.0), ("A quarter", 0.25),
+                                                    ("None", 0.0))),
+    ("Winch cable length", "winch_cable_m", (("X-Plane's own", 0.0), ("800 m", 800.0), ("1000 m", 1000.0),
+                                             ("1200 m", 1200.0), ("1500 m", 1500.0))),
     ("Units", "hud_units", (("Metric: m/s, m and km/h", "metric"), ("Aviation: knots, feet and nm", "aviation"))),
 )
 

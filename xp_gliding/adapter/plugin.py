@@ -21,7 +21,8 @@ unticks and ticks Enabled, up to MAX_RESTARTS times; after that only re-enabling
 
 The Plugins > XP-Gliding menu has the switches below, and submenus to choose the instrument
 (the HUD, the Flight Computer, the Glide Computer or none, `config.INSTRUMENTS`), the sky, the day, by name
-(`config.DAYS`) or one setting at a time, and the instruments' units (`config.MENU_CHOICES`),
+(`config.DAYS`) or one setting at a time, the tow route and release height and the winch cable,
+and the instruments' units (`config.MENU_CHOICES`),
 and the clouds' style, from the styles found when the plugin starts (`styles.py`). What is chosen
 there is saved to `config.json`. Its last item,
 greyed out, says what the plugin is doing and, when there are no thermals, why (`status_line`).
@@ -52,6 +53,13 @@ Commands (also in the menu):
                                (`engine/airstart.py`)
   xp_gliding/tow/rope/toggle   our tow rope over X-Plane's aerotow, or X-Plane's straight line
                                (on by default; `tow.py`, two flight loops of its own)
+  xp_gliding/winch/driver/toggle  our winch driver for X-Plane's winch launch, or X-Plane's
+                               winch at its own speed and power (on by default; `winch.py`)
+  xp_gliding/winch/break_practice/toggle  a cable break, once, in each winch launch (off by default)
+
+Our tug pilot (`tug.py`, the Tow route submenu, X-Plane's own tug when it says so), the tug's wake
+softened on tow (`wake.py`) and our winch driver run in one flight loop of their own, before the flight model, apart from the rest: an
+error there gives the tug and the winch back to X-Plane until the plugin is re-enabled.
   xp_gliding/clouds/style/next  the next cloud style, as the Cloud style submenu would choose
                                it: for a key, to compare styles (not in the menu)
 
@@ -82,10 +90,13 @@ from .clouds import CumulusClouds
 from .hud import Hud
 from .markers import TrainingMarkers
 from .tow import TowRope
+from .tug import ROUTE_CHOICES, TugControl
+from .wake import WakeControl
+from .winch import WinchControl
 from ..engine.hotspots import find_files as hotspot_files_in, load as load_hotspots
 from ..nav.cup import add_examples as add_task_examples
 from .styles import FALLBACK_STYLE, OBJECT_FILE, OWN_FOLDER, find_styles, style_named
-from .xpio import SkyObjects, TowIO, XPlaneIO
+from .xpio import LaunchIO, SkyObjects, TowIO, XPlaneIO
 
 SLOW_PERIOD_S = 1.0
 LEAN_PERIOD_S = 5.0  # X-Plane's layers of wind are read this often
@@ -121,6 +132,23 @@ DATAREFS = (
     ("tow/span_m", "tow", "status.span_m", "f", 0),
     ("tow/length_m", "tow", "length_m", "f", 1),  # the drawn rope's length, to tune its hang
     ("tow/half_m", "tow", "status.half_dummy", "f", 0),  # per instance in the rope's object
+    # Our tug pilot and winch driver (tug.py, winch.py). The route's place in tug.ROUTE_CHOICES can
+    # be written, for the test pilot (not saved).
+    ("tow/route_choice", "route_choice", "index", "i", 1),
+    ("tow_release_m", "settings", "tow_release_m", "f", 1),
+    ("tow_wake_share", "settings", "tow_wake_share", "f", 1),
+    ("tug/phase", "tug", "status.phase", "i", 0),  # engine.tug's phase while ours, -1 while X-Plane's
+    ("tug/route", "tug", "status.route", "i", 0),  # the route flown, its place in ROUTE_CHOICES
+    ("tug/height_m", "tug", "status.height_m", "f", 0),
+    ("tug/speed_kmh", "tug", "status.speed_kmh", "f", 0),
+    ("winch_driver_enabled", "settings", "winch_driver_enabled", "i", 1),
+    ("winch_break_practice", "settings", "winch_break_practice", "i", 1),
+    ("winch_cable_m", "settings", "winch_cable_m", "f", 1),
+    ("winch/phase", "winch", "status.phase", "i", 0),  # engine.winch's phase while ours, -1 without
+    ("winch/bhp", "winch", "status.bhp", "f", 0),
+    ("winch/speed_kt", "winch", "status.speed_kt", "f", 0),
+    ("winch/force_n", "winch", "status.force_n", "f", 0),
+    ("winch/angle_deg", "winch", "status.angle_deg", "f", 0),
     ("thermals_enabled", "settings", "thermals_enabled", "i", 1),
     ("edge_enabled", "settings", "edge_enabled", "i", 1),
     ("wind_enabled", "settings", "wind_enabled", "i", 1),
@@ -272,6 +300,23 @@ DATAREFS = (
 )
 
 
+class RouteChoice:
+    """The tow route as a number, its place in tug.ROUTE_CHOICES, for a dataref."""
+
+    def __init__(self, settings):
+        self.settings = settings
+
+    @property
+    def index(self):
+        route = self.settings.tow_route
+        return ROUTE_CHOICES.index(route) if route in ROUTE_CHOICES else -1
+
+    @index.setter
+    def index(self, value):
+        if 0 <= value < len(ROUTE_CHOICES):
+            self.settings.tow_route = ROUTE_CHOICES[value]
+
+
 class Status:
     __slots__ = ("active", "frame_us")
 
@@ -361,6 +406,13 @@ class PythonInterface:
         self.hud = Hud(self.settings, lambda text: print(f"{TAG} {text}"))
         self.tow = TowRope(TowIO(), SkyObjects("rope"), lambda text: print(f"{TAG} {text}"))
         self.tow_failed = False
+        self.launch_io = LaunchIO()
+        self.tug = TugControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"), cloud=self.tug_cloud)
+        self.winch = WinchControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"))
+        self.wake = WakeControl(self.launch_io, lambda text: print(f"{TAG} {text}"))
+        self.route_choice = RouteChoice(self.settings)
+        self.launch_failed = False
+        self.native_cable_m = None  # X-Plane's own winch cable, read before the menu's is written
         self.tasks_folder = os.path.join(folder, "tasks")
         self.make_tasks_folder()
         self.computer = Computer(self.settings, self.hud, lambda text: print(f"{TAG} {text}"),
@@ -437,6 +489,12 @@ class PythonInterface:
             (xp.createCommand("xp_gliding/tow/rope/toggle",
                               "XP-Gliding: our tow rope over X-Plane's aerotow on/off"),
              self.on_toggle, "tow_rope_enabled", "Our tow rope (experiment)"),
+            (xp.createCommand("xp_gliding/winch/driver/toggle",
+                              "XP-Gliding: our winch driver for X-Plane's winch launch on/off"),
+             self.on_toggle, "winch_driver_enabled", "Our winch driver"),
+            (xp.createCommand("xp_gliding/winch/break_practice/toggle",
+                              "XP-Gliding: a cable break, once, in each winch launch (practice)"),
+             self.on_toggle, "winch_break_practice", "Cable break practice"),
         )
         self.menu_item = xp.appendMenuItem(xp.findPluginsMenu(), "XP-Gliding", 0)
         self.menu = xp.createMenu("XP-Gliding", xp.findPluginsMenu(), self.menu_item, None, None)
@@ -516,13 +574,18 @@ class PythonInterface:
         # where the aircraft are this frame.
         self.tow_prepare_loop = xp.createFlightLoop(self.tow_prepare, xp.FlightLoop_Phase_BeforeFlightModel, None)
         self.tow_loop = xp.createFlightLoop(self.tow_flight_loop, xp.FlightLoop_Phase_AfterFlightModel, None)
+        # The tug and the winch before the flight model, so that X-Plane's line pulls from where
+        # the tug is this frame, at the winch's power for this frame.
+        self.launch_loop = xp.createFlightLoop(self.launch_flight_loop, xp.FlightLoop_Phase_BeforeFlightModel, None)
         return self.Name, self.Sig, self.Desc
 
     def XPluginStop(self):
         xp.destroyFlightLoop(self.loop)
         xp.destroyFlightLoop(self.tow_prepare_loop)
         xp.destroyFlightLoop(self.tow_loop)
+        xp.destroyFlightLoop(self.launch_loop)
         self.tow.shutdown()
+        self.launch_io.release()
         self.computer.stop()
         self.hud.stop()
         for cmd, name in self.instrument_cmds:
@@ -549,6 +612,9 @@ class PythonInterface:
         self.tow_failed = False
         xp.scheduleFlightLoop(self.tow_prepare_loop, -1, 1)
         xp.scheduleFlightLoop(self.tow_loop, -1, 1)
+        self.launch_failed = False
+        xp.scheduleFlightLoop(self.launch_loop, -1, 1)
+        self.use_cable_length()
         self.hud.enable()
         self.computer.enable()
         return 1
@@ -557,6 +623,8 @@ class PythonInterface:
         xp.scheduleFlightLoop(self.loop, 0, 1)
         xp.scheduleFlightLoop(self.tow_prepare_loop, 0, 1)
         xp.scheduleFlightLoop(self.tow_loop, 0, 1)
+        xp.scheduleFlightLoop(self.launch_loop, 0, 1)
+        self.end_launches("the plugin is disabled")
         self.tow.clear()
         self.guard.release()
         self.markers.shutdown()
@@ -574,6 +642,14 @@ class PythonInterface:
                 self.tow.new_flight()
             except Exception:
                 self.tow_stopped("a new flight")
+        if new_flight and not self.launch_failed:
+            try:
+                self.tug.new_flight()
+                self.winch.new_flight()
+                self.wake.restore("a new flight")
+                self.use_cable_length()
+            except Exception:
+                self.launch_stopped("a new flight")
         if inMessage == xp.MSG_PLANE_LOADED and inParam == 0:
             if self.failed:
                 self.restart("a new aircraft")
@@ -909,6 +985,8 @@ class PythonInterface:
                 self.use_cloud_style()
             if attr == "hotspots":
                 self.use_hotspots()
+            if attr == "winch_cable_m":
+                self.use_cable_length()
             if self.settings.zi_m != zi and not self.settings.weather_base_enabled:
                 self.clouds.clear()
             self.next_slow = 0.0
@@ -1057,6 +1135,74 @@ class PythonInterface:
         except Exception:
             self.tow_stopped("moving it")
             return 0
+
+    def launch_flight_loop(self, sinceLast, elapsedTime, counter, refCon):
+        """Our tug pilot and winch driver, every frame before the flight model. Apart from the rest:
+        an error here gives the tug and the winch back to X-Plane until the plugin is re-enabled."""
+        if self.launch_failed:
+            return 0
+        try:
+            st = self.settings
+            self.launch_io.prepare()
+            r = self.launch_io.read()
+            self.tug.update(sinceLast, r, st.tow_route, st.tow_release_m, enabled=st.enabled)
+            self.wake.update(sinceLast, r, st.tow_wake_share, enabled=st.enabled)
+            self.winch.update(sinceLast, r, enabled=st.enabled and st.winch_driver_enabled,
+                              practice=st.winch_break_practice)
+            return -1
+        except Exception:
+            self.launch_stopped("flying the tug or driving the winch")
+            return 0
+
+    def launch_stopped(self, where):
+        self.launch_failed = True
+        print(f"{TAG} error in the tug pilot or winch driver ({where}); X-Plane flies its tug and runs its "
+              f"winch until the plugin is re-enabled:\n" + traceback.format_exc())
+        self.end_launches("an error")
+
+    def end_launches(self, why):
+        try:
+            self.tug.give_back(why)
+            self.winch.stop(why)
+            self.wake.restore(why)
+        except Exception:
+            print(f"{TAG} and giving the tug and winch back failed too:\n" + traceback.format_exc())
+
+    def say(self, text):
+        """Tell the pilot: on screen and spoken, as X-Plane does, and in the log."""
+        print(f"{TAG} {text}")
+        xp.speakString(text)
+
+    def use_cable_length(self):
+        """The menu's winch cable, written for X-Plane to read when a winch launch starts; X-Plane's
+        own (read before the first write) when the menu says so."""
+        try:
+            if self.native_cable_m is None:
+                self.native_cable_m = self.launch_io.cable_length()
+            length = self.settings.winch_cable_m or self.native_cable_m
+            if length and length > 0.0:
+                self.launch_io.set_cable_length(length)
+        except Exception:
+            print(f"{TAG} the winch cable's length could not be set, ignored:\n" + traceback.format_exc())
+
+    def tug_cloud(self):
+        """Where the tug flies on the clouds route: the local (x, z) of the nearest cloud worth flying
+        to, as for *Put me near a cloud*, or None while there is none."""
+        st = self.settings
+        if not (st.enabled and self.eligible and st.thermals_enabled and st.clouds_enabled and not st.blue_day
+                and not self.failed):
+            return None
+        catalog, frame, s = self.clouds.catalog, self.injector.frame, self.state
+        if catalog is None or not catalog.started or frame is None or getattr(s, "sky_t_s", None) is None:
+            return None
+        drift, t = self.injector.drift, s.sky_t_s
+        e, n = frame.to_enu(*drift.to_air(s.lat, s.lon))
+        th, _ = pick_cloud(self.clouds.thermals(), e, n, t, self.clouds.planner.params)
+        if th is None:
+            return None
+        lat, lon = drift.to_ground(*frame.to_latlon(th.e, th.n))
+        x, _, z = self.launch_io.local_of(lat, lon)
+        return x, z
 
     def tow_stopped(self, where):
         """An error in the tow rope: X-Plane's line back, the rope stopped until re-enabled."""
