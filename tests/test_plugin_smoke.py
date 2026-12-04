@@ -119,6 +119,8 @@ def make_fake_xp(tmp_path, data):
     xp.setDatavi = set_vector_i
     xp.commands_run = []
     xp.findCommand = lambda name: name
+    xp.NO_PLUGIN_ID = -1
+    xp.countAircraft = lambda: (2, 2, data.get("ai_controller", -1))
     xp.commandOnce = xp.commands_run.append
     xp.spoken = []
     xp.speakString = xp.spoken.append
@@ -2979,3 +2981,72 @@ def test_the_tow_rope_draws_over_an_aerotow_and_gives_the_line_back(plugin):
     assert not any("rope" in xp.objects[inst[0]] for inst in xp.instances.values())
     assert data["sim/graphics/misc/kill_tow_lines"] == 0
     assert not pi.tow_failed
+
+
+def launch_frame(pi):
+    assert pi.launch_flight_loop(1 / 60, 0.0, 0, None) == -1
+
+
+def test_the_winch_cable_is_ours_only_while_chosen(plugin):
+    """X-Plane's own cable is left alone, and put back when ours is no longer chosen, the plugin is
+    turned off or disabled (both audits of 2.6)."""
+    pi, xp, data = plugin
+    length = "sim/world/winch/winch_initial_length"
+    assert data[length] == 1425.0
+    data[length] = 1300.0  # set in X-Plane
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert data[length] == 1300.0  # X-Plane's own: not written over
+    choose(xp, "Winch cable length", "1000 m")
+    assert data[length] == 1000.0
+    choose(xp, "Winch cable length", "X-Plane's own")
+    assert data[length] == 1300.0
+    dataref(xp, "winch_cable_m", 1500.0)  # from a script: at once
+    assert data[length] == 1500.0
+    dataref(xp, "enabled", 0)
+    assert data[length] == 1300.0
+    dataref(xp, "enabled", 1)
+    assert data[length] == 1500.0
+    pi.XPluginDisable()
+    assert data[length] == 1300.0
+
+
+def test_a_cable_too_short_to_be_seen_is_not_used(plugin):
+    pi, xp, data = plugin
+    dataref(xp, "winch_cable_m", 150.0)
+    assert data["sim/world/winch/winch_initial_length"] == 1425.0
+
+
+def test_the_tug_winch_and_wake_go_back_each_on_its_own(plugin):
+    pi, xp, data = plugin
+    back = []
+
+    def fails(why):
+        raise RuntimeError("the tug would not go back")
+
+    pi.tug.give_back = fails
+    pi.winch.stop = lambda why: back.append("winch")
+    pi.wake.restore = lambda why: back.append("wake")
+    pi.end_launches("a test")
+    assert back == ["winch", "wake"]
+
+
+def test_nothing_of_the_launches_runs_for_a_powered_aircraft(plugin):
+    pi, xp, data = plugin
+    # An aerotow set up, as X-Plane puts it.
+    data.update({
+        "sim/flightmodel/position/y_agl": 0.5,
+        "sim/flightmodel/position/local_y": 916.0,
+        "sim/flightmodel/misc/line_aircraft_xyz": [0.0, 916.0, -3.0],
+        "sim/flightmodel/misc/line_payload_xyz": [0.0, 916.5, -57.0],
+        "sim/multiplayer/position/plane1_x": 0.0, "sim/multiplayer/position/plane1_y": 916.5,
+        "sim/multiplayer/position/plane1_z": -60.0,
+    })
+    pi.eligible = False
+    launch_frame(pi)
+    assert pi.tug.pilot is None
+    pi.eligible = True
+    launch_frame(pi)
+    assert pi.tug.pilot is not None and data["sim/operation/override/override_planepath"][1] == 1
+    pi.eligible = False  # another aircraft
+    launch_frame(pi)
+    assert pi.tug.pilot is None and data["sim/operation/override/override_planepath"][1] == 0

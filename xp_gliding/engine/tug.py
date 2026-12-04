@@ -118,6 +118,10 @@ ROUTE_NAMES = tuple(ROUTES)
 RELEASE_HEIGHT, ROCKING, TUG_RELEASES, LANDED = "release height", "rocking", "tug releases", "landed"
 
 
+def _finite(*values):
+    return all(math.isfinite(v) for v in values)
+
+
 def wrap180(deg):
     return (deg + 180.0) % 360.0 - 180.0
 
@@ -234,8 +238,9 @@ class TugPilot:
     def step(self, dt, inp):
         """Move the tug by dt seconds. Returns the events of this step (a tuple, mostly empty)."""
         events = []
-        if dt <= 0.0:
-            return ()
+        if not (dt > 0.0 and _finite(inp.wind_e, inp.wind_n, inp.rho, inp.glider_agl_m)
+                and (inp.ground_u is None or math.isfinite(inp.ground_u))):
+            return ()  # a frame X-Plane gave no numbers for: the tug stays where it is
         if inp.ground_u is not None:
             self.ground_u = inp.ground_u
         self.t_phase += dt
@@ -371,10 +376,11 @@ class TugPilot:
             speed = APPROACH_SHARE * tow_tas
             goal = self.final_points[0]
             want = heading_to(self.e, self.n, goal[0], goal[1], speed, inp.wind_e, inp.wind_n)
-            # Down to the circuit's height, and no lower.
-            approach_u = self.field_u + self.gear_m + CIRCUIT_M
+            # Down to the circuit's height, and no lower; over high ground, down to its floor over it
+            # (held over a hill above the circuit's height, it circled there for good).
+            approach_u = max(self.field_u + CIRCUIT_M, self.ground_u + min(MIN_CLEAR_M, self.max_agl)) + self.gear_m
             vz = max(-RETURN_SINK_MS, min(0.0, GLIDE_GAIN * (approach_u - self.u)))
-            high = height > CIRCUIT_M + CIRCUIT_HIGH_M
+            high = self.u > approach_u + CIRCUIT_HIGH_M
             if math.hypot(goal[0] - self.e, goal[1] - self.n) < SWITCH_M and not high:
                 self.final_points.pop(0)
                 if not self.final_points:
@@ -388,9 +394,13 @@ class TugPilot:
             glide_u = self.field_u + self.gear_m + max(0.0, to_go) * math.tan(math.radians(GLIDE_DEG))
             vz = max(-RETURN_SINK_MS, min(0.5, -speed * math.tan(math.radians(GLIDE_DEG))
                                          + GLIDE_GAIN * (glide_u - self.u)))
-            if self.u - self.gear_m - self.ground_u <= FLARE_M or to_go < -2000.0:
-                ground_speed = self._ground_speed(speed, inp)
-                self.speed = ground_speed
+            if to_go < -2000.0:
+                # Well past the runway and still up: round again.
+                self._enter(RETURN)
+                self.final_points = self._circuit()
+                return
+            if self.u - self.gear_m - self.ground_u <= FLARE_M:
+                self.speed = self._ground_speed(self.speed, inp)
                 self.u = self.ground_u + self.gear_m
                 self.landed = True
                 self._enter(ROLLOUT)
@@ -420,6 +430,14 @@ class TugPilot:
         gamma = math.degrees(math.atan2(self.vz, max(self.speed, 1.0)))
         target_theta = gamma + AOA_DEG
         self.theta += max(-PITCH_RATE_DS * dt, min(PITCH_RATE_DS * dt, target_theta - self.theta))
+
+    def velocity(self, inp):
+        """(east, north, up) m/s over the ground, as the tug flies, for X-Plane."""
+        h = math.radians(self.psi)
+        ve, vn = self.speed * math.sin(h), self.speed * math.cos(h)
+        if self.phase in ON_GROUND:
+            return ve, vn, 0.0
+        return ve + inp.wind_e, vn + inp.wind_n, self.vz
 
     def _circuit(self):
         """Downwind on the side of the runway the tug is on, then base: the points to fly through

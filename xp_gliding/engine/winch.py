@@ -16,7 +16,8 @@ ground, and a driver who waited for the airspeed let an ASK 21 overshoot by 34 k
 changes no faster than POWER_RATE, and eases off near the top, where the cable is steep.
 
 Around it, what a launch point does: the winch is held until the pilot releases the brake; then
-"take up slack" (the cable reeled in at walking pace until it pulls), then "all out" and the launch;
+"take up slack" (the cable reeled in at walking pace until it pulls; the brake put on again stops it
+and holds the winch again), then "all out" and the launch;
 a weak link that breaks under too much pull; a cable break for practice, if asked for; and a back
 release, as a glider's winch hook lets go by itself when the cable is too steep.
 
@@ -56,6 +57,7 @@ TENSION_SHARE = 0.75  # of the weak link: the driver keeps the pull under this
 SPEED_MODE_SHARE = 0.8  # from this share of the winch speed the power follows the airspeed
 LEAD_S = 2.5  # the driver watches the glider gather speed: the airspeed it will have this much later
 ACCEL_TAU_S = 0.3  # the acceleration, smoothed over this
+ACCEL_MAX_KMH_S = 40.0  # and no faster than this either way: a glitch in the airspeed is not a surge
 TOP_FROM_DEG = 45.0  # the driver eases off from this cable angle (seen from the winch)
 TOP_TO_DEG = 70.0  # down to TOP_SHARE of the power at this one
 TOP_SHARE = 0.4
@@ -69,6 +71,10 @@ PHASE_NAMES = ("hold", "slack", "launch", "done")
 TAKE_UP_SLACK, ALL_OUT, WEAK_LINK, PRACTICE_BREAK, BACK_RELEASE = (
     "take up slack", "all out", "weak link", "cable break", "back release")
 BREAKS = (WEAK_LINK, PRACTICE_BREAK, BACK_RELEASE)  # the adapter lets go of the cable
+
+
+def _finite(*values):
+    return all(math.isfinite(v) for v in values)
 
 
 def winch_speed_kmh(stall_kmh):
@@ -134,11 +140,15 @@ class WinchDriver:
     def step(self, dt, inp):
         """Returns the events of this step; `speed_kt` and `bhp` are what to set the winch to."""
         events = []
-        if dt <= 0.0:
-            return ()
+        if not (dt > 0.0 and _finite(inp.ias_kmh, inp.force_n, inp.angle_deg, inp.height_m)):
+            return ()  # a frame X-Plane gave no numbers for: the winch kept as it was
         self.t_phase += dt
-        if self.phase in (SLACK, LAUNCH) and inp.released:
+        if self.phase != DONE and inp.released:
             self._enter(DONE)
+        if self.phase == SLACK and not inp.started:
+            # The brake on again: the winch held again, and the slack taken up anew when it is off.
+            self._enter(HOLD)
+            self.events_said.discard(TAKE_UP_SLACK)
         if self.phase == HOLD:
             self.speed_kt, self.bhp = 0.0, 0.0
             if inp.started:
@@ -150,6 +160,7 @@ class WinchDriver:
             if inp.force_n > TAUT_N or self.t_phase > SLACK_MAX_S:
                 self._enter(LAUNCH)
                 self._say(ALL_OUT, events)
+                self.power_w = SLACK_BHP * WATT_PER_BHP  # from the slack's power up, not from none
         elif self.phase == LAUNCH:
             self._launch(dt, inp, events)
         else:
@@ -167,14 +178,16 @@ class WinchDriver:
 
     def _launch(self, dt, inp, events):
         if self._ias is not None:
-            a = (inp.ias_kmh - self._ias) / dt
+            a = max(-ACCEL_MAX_KMH_S, min(ACCEL_MAX_KMH_S, (inp.ias_kmh - self._ias) / dt))
             self.accel += (a - self.accel) * min(1.0, dt / ACCEL_TAU_S)
         self._ias = inp.ias_kmh
         ramp = min(1.0, self.t_phase / GROUND_RAMP_S)
         self.speed_kt = SLACK_KT + (SPEED_CAP_SHARE * self.winch_kmh / KT - SLACK_KT) * ramp
         if not (inp.airborne or self.flying_speed):
             # The ground run: brisk, to flying speed in a few seconds.
-            want = GROUND_POWER_SHARE * self.climb_w * min(1.0, self.t_phase / ALL_OUT_S)
+            full = GROUND_POWER_SHARE * self.climb_w
+            start = min(full, SLACK_BHP * WATT_PER_BHP)
+            want = start + (full - start) * min(1.0, self.t_phase / ALL_OUT_S)
             limit = TENSION_SHARE * self.weak_link_n
             if inp.force_n > limit:  # X-Plane's cable is elastic: a jerk on the ground breaks the link
                 want = min(want, self.power_w * limit / inp.force_n)

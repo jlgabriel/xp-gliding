@@ -214,3 +214,54 @@ def test_an_abandoned_take_off_does_not_leave_the_runway():
     for _ in range(600):
         p.step(1 / 60, inp)
     assert p.phase == T.PARKED and abs(p.runway_coords(p.e, p.n)[1]) < 1.0
+
+
+def test_back_over_high_ground_it_still_comes_down_to_land():
+    """Over a hill higher than its circuit, the tug circled for good, held above the hill (Gemini's
+    audit of 2.6)."""
+    p = T.TugPilot("right_circuit", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0, tow_kmh=110.0, release_m=600.0)
+    inp = T.TugInputs()
+    inp.ground_u = 100.0
+    inp.started = True
+    p.phase, p.u, p.speed, p.max_agl = T.RETURN, 101.5 + 400.0, 30.0, 400.0
+    p.e, p.n = 700.0, 300.0
+    p.final_points = p._circuit()
+    inp.ground_u = 250.0  # the hill: 150 m above the field
+    for _ in range(int(600 / (1 / 60))):
+        p.step(1 / 60, inp)
+        if p.phase != T.RETURN:
+            break
+    assert p.phase == T.FINAL
+
+
+def test_well_past_the_runway_on_final_it_goes_round_again():
+    p = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0, tow_kmh=110.0)
+    inp = T.TugInputs()
+    inp.ground_u = 100.0
+    p.phase, p.u, p.speed, p.max_agl = T.FINAL, 101.5 + 200.0, 30.0, 400.0
+    p.e, p.n = 0.0, 2500.0
+    u = p.u
+    p.step(1 / 60, inp)
+    assert p.phase == T.RETURN and p.u > u - 1.0  # not put on the ground
+
+
+def test_its_velocity_is_how_it_flies():
+    p = T.TugPilot("straight", (0.0, 0.0, 101.5), (90.0, 11.0, 0.0), 100.0)
+    inp = T.TugInputs()
+    inp.wind_e, inp.wind_n = -5.0, 2.0
+    p.speed = 10.0
+    ve, vn, vu = p.velocity(inp)
+    assert (ve, vn, vu) == (pytest.approx(10.0), pytest.approx(0.0, abs=1e-9), 0.0)  # on the ground: no wind
+    p.phase, p.speed, p.vz = T.TOWING, 32.0, 2.5
+    ve, vn, vu = p.velocity(inp)
+    assert (ve, vn, vu) == (pytest.approx(27.0), pytest.approx(2.0), 2.5)
+
+
+def test_a_frame_without_numbers_leaves_the_tug_where_it_is():
+    p, _, _ = fly(seconds=60.0)
+    inp = T.TugInputs()
+    inp.ground_u = 100.0
+    inp.started = True
+    inp.wind_e = float("nan")
+    where = (p.e, p.n, p.u, p.psi)
+    assert p.step(1 / 60, inp) == () and (p.e, p.n, p.u, p.psi) == where

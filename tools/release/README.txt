@@ -118,6 +118,17 @@ THE MENU (Plugins > XP-Gliding)
   X-Plane 12/Output/xp-gliding/hotspots/ and restart X-Plane.
 - Cloud base from X-Plane's weather (experiment): the clouds' height from the
   weather you fly, in place of the depth.
+- Our tow rope (experiment): in X-Plane's aerotow, a rope that hangs and
+  trails, in place of X-Plane's straight line. The pull stays X-Plane's.
+- Tow route, Tow release height: in X-Plane's aerotow the plugin flies the
+  tug, to the clouds (the default), on a circuit or straight out, levels
+  off at the release height and says when to release. X-Plane's tug pilot
+  leaves it to X-Plane.
+- Tug's wake on the glider: X-Plane's wake turbulence softened while on tow.
+- Our winch driver, Cable break practice, Winch cable length: in X-Plane's
+  winch launch the plugin drives the winch from the moment you release the
+  wheel brake, with a weak link, a cable break to practise if you like, and
+  the cable's length.
 - Items marked (experiment) are off by default. The two about the wind are
   best left off.
 

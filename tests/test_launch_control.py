@@ -41,9 +41,13 @@ class FakeIO:
         self.winch = [55.0, 300.0, 10.0]
         self.winch_writes = []
         self.winch_releases = 0
+        self.ai_taken = False
 
     def glider_numbers(self):
         return 541.0, 65.0
+
+    def ai_planes_taken(self):
+        return self.ai_taken
 
     def fly_tug(self, own):
         self.override = 1 if own else 0
@@ -352,11 +356,15 @@ def test_the_tugs_wake_is_softened_on_tow_and_the_pilots_comes_back_after():
     wake.update(DT, r, 0.0)  # the menu changed on tow
     assert io.effect == 0.0
     r.towing = False  # released
-    wake.update(1.0, r, 0.0)
+    wake.update(0.1, r, 0.0)
     assert 0.0 < io.effect < 0.8
-    for _ in range(10):
-        wake.update(1.0, r, 0.0)
+    for _ in range(60):
+        wake.update(0.1, r, 0.0)
     assert io.effect == 0.8 and wake.saved is None
+    io.effect = 0.25  # a frame of a second, a hitch: not a fifth of the way back at once
+    wake.saved, wake._back_s = 0.8, None
+    wake.update(1.0, r, 0.25)
+    assert io.effect < 0.25 + 0.55 * 0.1 / 5.0 + 1e-9
 
 
 def test_the_tugs_wake_never_above_the_pilots():
@@ -422,3 +430,131 @@ def test_low_over_a_sloping_runway_the_tug_does_not_hop():
     assert max(abs(s) for s in steps) < 0.05  # no hop
     x, y, z = io.tug_poses[-1][:3]
     assert y - io.ground_y(x, y, z) < T.GROUND_HOLD_M + 3.0  # low over the ground under it
+
+
+def start_winch(winch, r):
+    settle(winch, r)
+    r.brake = 0.0
+    winch.update(DT, r)
+    r.force = [0.0, 0.0, -800.0]
+    winch.update(DT, r)
+    assert winch.driver.phase == W.LAUNCH
+
+
+def test_a_spent_line_is_not_a_new_launch():
+    """The weak link broken on the ground run, the glider stopped by the line's end: once X-Plane's
+    values were back, the same line was taken for a new launch, again and again (both audits of 2.6)."""
+    winch, io, said, logged = control(WinchControl)
+    r = winch_reading()
+    start_winch(winch, r)
+    r.force = [0.0, 0.0, -20000.0]
+    for _ in range(30):
+        winch.update(DT, r)
+    assert "Weak link broken" in said
+    r.force = [0.0, 0.0, 0.0]
+    for _ in range(int(10.0 / DT)):  # the glider stays by the line's end
+        winch.update(DT, r)
+    assert winch.driver is None and io.winch == [55.0, 300.0, 10.0]
+    assert said.count("Winch: release the wheel brake when ready") == 1
+    winch.new_flight()  # a new launch from X-Plane's menu, at the same place
+    settle(winch, r)
+
+
+def test_a_line_left_behind_is_seen_at_any_frame_rate():
+    """At 120 frames a second the glider moves less than 0.3 m a frame, and a line left behind with
+    a pull over the weak link's broke it (Gemini's audit of 2.6)."""
+    winch, io, said, logged = control(WinchControl)
+    dt = 1 / 120
+    r = winch_reading()
+    start_winch(winch, r)
+    r.agl_m = 50.0
+    for k in range(10):  # climbing at 108 km/h, the line's end with the glider
+        r.glider = [0.0, 151.0, -0.25 * k]
+        r.aircraft = [0.0, 151.0, -0.25 * k - 1.0]
+        winch.update(dt, r)
+    r.force = [0.0, 0.0, -11778.0]  # X-Plane lets go: its end stops, with a pull it no longer gives
+    for k in range(10, 60):
+        r.glider = [0.0, 151.0, -0.25 * k]
+        winch.update(dt, r)
+    assert winch.driver.phase == W.DONE
+    assert "Weak link broken" not in said and io.winch_releases == 0
+
+
+def test_no_line_at_all_is_a_released_cable():
+    winch, io, said, logged = control(WinchControl)
+    r = winch_reading()
+    start_winch(winch, r)
+    r.aircraft = []
+    winch.update(DT, r)
+    assert winch.driver.phase == W.DONE
+
+
+def test_the_brake_already_off_is_not_asked_for():
+    winch, io, said, logged = control(WinchControl)
+    r = winch_reading()
+    r.brake = 0.0
+    settle(winch, r)
+    assert said == ["Take up slack"]
+
+
+def test_a_frame_without_numbers_is_skipped():
+    winch, io, said, logged = control(WinchControl)
+    r = winch_reading()
+    start_winch(winch, r)
+    writes = len(io.winch_writes)
+    r.ias_kmh = float("nan")
+    winch.update(DT, r)
+    assert len(io.winch_writes) == writes
+    tug, io, said, logged = control(TugControl)
+    r = Reading()
+    tug.update(DT, r, "straight", 600.0)
+    poses = len(io.tug_poses)
+    r.wind_x = float("nan")
+    tug.update(DT, r, "straight", 600.0)
+    assert len(io.tug_poses) == poses
+
+
+def test_a_new_tow_starts_from_nothing_of_the_last():
+    """A second flight's tug took the first field's ground when the first probe found none, and a tug
+    taken over without its ground sank by its height on its wheels (Gemini's audit of 2.6)."""
+    tug, io, said, logged = control(TugControl)
+    io.ground_y = lambda x, y, z: 650.0
+    r = Reading()
+    r.glider, r.tug = [0.0, 651.0, 0.0], [0.0, 651.5, -60.0]
+    r.aircraft, r.payload = [0.0, 651.0, -3.0], [0.0, 651.5, -57.0]
+    for _ in range(90):  # probed once a second while it waits
+        tug.update(DT, r, "straight", 600.0)
+    assert tug.pilot is not None and tug.inputs.ground_u == 650.0
+    tug.new_flight()
+    io.ground_y = lambda x, y, z: None  # not known yet
+    r = Reading()
+    tug.update(DT, r, "straight", 600.0)
+    assert tug.pilot is None
+    io.ground_y = lambda x, y, z: 100.0
+    tug.update(DT, r, "straight", 600.0)
+    assert tug.pilot is not None and tug.pilot.gear_m == pytest.approx(1.5)
+    io.ground_y = lambda x, y, z: None
+    tug.update(DT, r, "straight", 600.0)
+    assert io.tug_poses[-1][1] == pytest.approx(101.5)
+
+
+def test_another_plugins_ai_aircraft_are_left_alone():
+    tug, io, said, logged = control(TugControl)
+    io.ai_taken = True
+    for _ in range(3):
+        tug.update(DT, Reading(), "straight", 600.0)
+    assert tug.pilot is None and io.override == 0 and not io.tug_poses
+    assert len([line for line in logged if "another plugin" in line]) == 1
+
+
+def test_parked_the_tug_is_not_probed_every_frame():
+    tug, io, said, logged = control(TugControl)
+    probes = []
+    io.ground_y = lambda x, y, z: probes.append(z) or 100.0
+    r = Reading()
+    tug.update(DT, r, "straight", 600.0)
+    tug.pilot.phase = T.PARKED
+    del probes[:]
+    for _ in range(120):
+        tug.update(DT, r, "straight", 600.0)
+    assert len(probes) <= 3 and len(io.tug_poses) > 120

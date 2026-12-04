@@ -2,6 +2,17 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **A winch launch that ended on the ground no longer starts again by itself.** With the glider stopped next to the cable's end, after a weak link broke on the ground run or a release there, the plugin took the same cable for a new launch: "release the wheel brake", "take up slack" and "all out!" again, with no cable on the glider.
+- **The wheel brake put on again while the slack is taken up holds the winch.** Before, the driver went to "all out!" and full power 10 s later anyway.
+- **A cable X-Plane lets go of is seen at any frame rate.** At 90 to 144 frames a second, in VR or on a fast screen, its last pull could count as a broken weak link.
+- **"All out!" no longer drops the winch's power** for a moment before it rises.
+- **The tug comes back to land over high ground.** A hill under its circuit higher than the circuit's height kept it circling there for good; it now comes down to 60 m over the hill and flies on.
+- **With a traffic plugin that controls X-Plane's AI aircraft, X-Plane flies the tug,** and the plugin leaves it alone.
+- **X-Plane's winch cable length is left alone while the menu says *X-Plane's own*,** and is put back when the plugin is turned off. A length set from a dataref counts at once.
+- **The tug and the winch do nothing on aircraft with engines**, unless you choose *Treat this aircraft as a glider*.
+
 ## 2.6 — 2026-12-03
 
 - **Tow routes: a tug that flies the tow you choose.** In X-Plane's aerotow the plugin now flies X-Plane's tug, with X-Plane's rope and its pull. It waits until you release the wheel brake, takes up the slack, lifts off at its own speed, stays low while you are still on the runway, then climbs at a steady 2.5 m/s at a tow speed for your glider (115 km/h for the ASK 21), not for the tug. Choose where it takes you in *Plugins → XP-Gliding → Tow route*: straight out, a left or right circuit over the field, out then left or right, towards the clouds (the default: it tows you to the nearest cloud worth flying to and circles under it), or one of these at random. *X-Plane's tug pilot* gives the tug back to X-Plane. You can choose it after the flight has loaded, while the tug waits on the runway. At the *Tow release height* (300 to 900 m, 600 m by default) it levels off and says so; 45 s later it rocks its wings, and 30 s after that it releases you itself. Then it flies a circuit, lands on the runway it left from, and taxis off it to park beside it, out of your way.

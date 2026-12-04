@@ -131,6 +131,7 @@ def run_winch(api, args):
           + ", ".join(f"{n.split('/')[-1]} {v[n]:.1f}" for n in XP_WINCH) + f"; acf_Vs {api.get(VS):.1f}",
           flush=True)
     runway = v[PSI]
+    gx0, gz0 = v[GX], v[GZ]
     atexit.register(release, api)
     stream.set_many({name: 1 for name in OVERRIDES})
     for _ in range(100):  # held while the brake is on
@@ -138,7 +139,7 @@ def run_winch(api, args):
         v, _ = stream.snapshot()
         stream.set_many(fly(v, runway, None))
     print(f"brake on for 2 s: winch phase {v[W_PHASE]}, speed {v[XP_WINCH[0]]:.1f} kt, "
-          f"power {v[XP_WINCH[1]]:.1f} bhp, glider moved {math.hypot(v[GX], v[GZ]):.1f}", flush=True)
+          f"power {v[XP_WINCH[1]]:.1f} bhp, glider moved {math.hypot(v[GX] - gx0, v[GZ] - gz0):.1f} m", flush=True)
     api.command("sim/flight_controls/park_brake_release")
     rows, next_print, t_start = [], 0.0, time.monotonic()
     airborne, up_t, t_done = False, None, None

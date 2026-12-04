@@ -92,7 +92,7 @@ from .markers import TrainingMarkers
 from .tow import TowRope
 from .tug import ROUTE_CHOICES, TugControl
 from .wake import WakeControl
-from .winch import WinchControl
+from .winch import CABLE_MIN_M, WinchControl
 from ..engine.hotspots import find_files as hotspot_files_in, load as load_hotspots
 from ..nav.cup import add_examples as add_task_examples
 from .styles import FALLBACK_STYLE, OBJECT_FILE, OWN_FOLDER, find_styles, style_named
@@ -412,7 +412,7 @@ class PythonInterface:
         self.wake = WakeControl(self.launch_io, lambda text: print(f"{TAG} {text}"))
         self.route_choice = RouteChoice(self.settings)
         self.launch_failed = False
-        self.native_cable_m = None  # X-Plane's own winch cable, read before the menu's is written
+        self.native_cable_m = None  # X-Plane's own winch cable while ours is written, None while it is X-Plane's
         self.tasks_folder = os.path.join(folder, "tasks")
         self.make_tasks_folder()
         self.computer = Computer(self.settings, self.hud, lambda text: print(f"{TAG} {text}"),
@@ -625,6 +625,7 @@ class PythonInterface:
         xp.scheduleFlightLoop(self.tow_loop, 0, 1)
         xp.scheduleFlightLoop(self.launch_loop, 0, 1)
         self.end_launches("the plugin is disabled")
+        self.use_cable_length(on=False)
         self.tow.clear()
         self.guard.release()
         self.markers.shutdown()
@@ -643,13 +644,12 @@ class PythonInterface:
             except Exception:
                 self.tow_stopped("a new flight")
         if new_flight and not self.launch_failed:
-            try:
-                self.tug.new_flight()
-                self.winch.new_flight()
-                self.wake.restore("a new flight")
-                self.use_cable_length()
-            except Exception:
-                self.launch_stopped("a new flight")
+            for step in (self.tug.new_flight, self.winch.new_flight, lambda: self.wake.restore("a new flight"),
+                         self.use_cable_length):
+                try:  # each on its own: one that fails does not keep the others from their new flight
+                    step()
+                except Exception:
+                    self.launch_stopped("a new flight")
         if inMessage == xp.MSG_PLANE_LOADED and inParam == 0:
             if self.failed:
                 self.restart("a new aircraft")
@@ -835,6 +835,8 @@ class PythonInterface:
             self.restart("Enabled ticked again")
         if attr == "weather_base_enabled":
             self.injector.weather.reset(time.monotonic())
+        if attr in ("enabled", "winch_cable_m"):
+            self.use_cable_length()
         self.next_slow = 0.0  # a new sky, seed, strength or depth: in the slow path at once
         self.refresh_menu()
 
@@ -1141,13 +1143,22 @@ class PythonInterface:
         an error here gives the tug and the winch back to X-Plane until the plugin is re-enabled."""
         if self.launch_failed:
             return 0
+        if self.launch_io.missing:
+            self.launch_failed = True
+            print(f"{TAG} this X-Plane lacks {', '.join(self.launch_io.missing)}: X-Plane flies its tug and "
+                  f"runs its winch")
+            return 0
         try:
             st = self.settings
+            # Off, or an aircraft that is not a glider: nothing read, once nothing is ours.
+            active = st.enabled and self.eligible
+            if not active and not self.launches_ours():
+                return -1
             self.launch_io.prepare()
             r = self.launch_io.read()
-            self.tug.update(sinceLast, r, st.tow_route, st.tow_release_m, enabled=st.enabled)
-            self.wake.update(sinceLast, r, st.tow_wake_share, enabled=st.enabled)
-            self.winch.update(sinceLast, r, enabled=st.enabled and st.winch_driver_enabled,
+            self.tug.update(sinceLast, r, st.tow_route, st.tow_release_m, enabled=active)
+            self.wake.update(sinceLast, r, st.tow_wake_share, enabled=active and not self.launch_io.wake_missing)
+            self.winch.update(sinceLast, r, enabled=active and st.winch_driver_enabled,
                               practice=st.winch_break_practice)
             return -1
         except Exception:
@@ -1161,27 +1172,39 @@ class PythonInterface:
         self.end_launches("an error")
 
     def end_launches(self, why):
-        try:
-            self.tug.give_back(why)
-            self.winch.stop(why)
-            self.wake.restore(why)
-        except Exception:
-            print(f"{TAG} and giving the tug and winch back failed too:\n" + traceback.format_exc())
+        """The tug, the winch and the wake back to X-Plane, each on its own: one that fails does not
+        keep the others from going back."""
+        for what, back in (("the tug", self.tug.give_back), ("the winch", self.winch.stop),
+                           ("the wake", self.wake.restore)):
+            try:
+                back(why)
+            except Exception:
+                print(f"{TAG} and giving {what} back failed too:\n" + traceback.format_exc())
+
+    def launches_ours(self):
+        """The tug, the winch or the wake is ours now."""
+        return (self.tug.pilot is not None or self.tug.owned or self.winch.driver is not None
+                or self.wake.saved is not None)
 
     def say(self, text):
         """Tell the pilot: on screen and spoken, as X-Plane does, and in the log."""
         print(f"{TAG} {text}")
         xp.speakString(text)
 
-    def use_cable_length(self):
-        """The menu's winch cable, written for X-Plane to read when a winch launch starts; X-Plane's
-        own (read before the first write) when the menu says so."""
+    def use_cable_length(self, on=True):
+        """The menu's winch cable, written for X-Plane to read when a winch launch starts. X-Plane's
+        own is read before ours is first written and put back when the menu says X-Plane's own, the
+        plugin is turned off or disabled; while it is X-Plane's, nothing is written, so a length set
+        in X-Plane stays. A length too short to be seen as a winch launch (`config.json`) is not used."""
         try:
-            if self.native_cable_m is None:
-                self.native_cable_m = self.launch_io.cable_length()
-            length = self.settings.winch_cable_m or self.native_cable_m
-            if length and length > 0.0:
+            length = self.settings.winch_cable_m if on and self.settings.enabled else 0.0
+            if length >= CABLE_MIN_M:
+                if self.native_cable_m is None:
+                    self.native_cable_m = self.launch_io.cable_length()
                 self.launch_io.set_cable_length(length)
+            elif self.native_cable_m is not None:
+                self.launch_io.set_cable_length(self.native_cable_m)
+                self.native_cable_m = None
         except Exception:
             print(f"{TAG} the winch cable's length could not be set, ignored:\n" + traceback.format_exc())
 

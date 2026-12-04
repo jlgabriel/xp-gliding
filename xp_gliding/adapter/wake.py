@@ -14,6 +14,7 @@ No `xp` here: the SDK calls are in `xpio.LaunchIO`.
 """
 
 RESTORE_S = 5.0
+MAX_DT_S = 0.1
 
 
 class WakeControl:
@@ -28,7 +29,7 @@ class WakeControl:
     def update(self, dt, r, share, enabled=True):
         """One frame. r: `xpio.LaunchReading`; share: the menu's, 0 to 1."""
         if not enabled or r.replay or share >= 1.0:
-            self.restore("a replay" if r.replay else "turned off")
+            self.restore("a replay" if r.replay else "turned off" if not enabled else "X-Plane's in full")
             return
         if r.paused:
             return
@@ -41,7 +42,7 @@ class WakeControl:
             self.io.set_wake_effect(min(self.saved, share))
         elif self.saved is not None:
             # Released: the pilot's value back, gradually.
-            self._back_s = (self._back_s or 0.0) + max(0.0, dt)
+            self._back_s = (self._back_s or 0.0) + min(MAX_DT_S, max(0.0, dt))
             f = min(1.0, self._back_s / RESTORE_S)
             low = min(self.saved, share)
             self.io.set_wake_effect(low + (self.saved - low) * f)

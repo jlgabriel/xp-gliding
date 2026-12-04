@@ -234,3 +234,57 @@ def test_steady_with_another_cable(k):
     ias = [r[3] for r in climb if r[5] < W.TOP_FROM_DEG]
     assert min(ias) > vw - 15.0 and max(ias) < vw + 25.0
     assert max(r[4] for r in climb) < d.weak_link_n
+
+
+def driven(d, steps, started=True, force=800.0, ias=0.0, dt=1 / 60):
+    inp = W.WinchInputs()
+    inp.started, inp.force_n, inp.ias_kmh = started, force, ias
+    events = []
+    for _ in range(steps):
+        events += d.step(dt, inp)
+    return inp, events
+
+
+def test_the_brake_on_again_while_taking_up_slack_holds_the_winch():
+    """Released and put on again before the cable pulled: no "all out" 10 s later (ChatGPT's
+    audit of 2.6)."""
+    d = W.WinchDriver(MASS, 107.0)
+    _, events = driven(d, 30, started=True, force=0.0)
+    assert d.phase == W.SLACK and events == [W.TAKE_UP_SLACK]
+    _, events = driven(d, 60 * 15, started=False, force=0.0)
+    assert d.phase == W.HOLD and d.bhp == 0.0 and not events
+    _, events = driven(d, 1, started=True, force=0.0)
+    assert d.phase == W.SLACK and events == [W.TAKE_UP_SLACK]  # said again
+
+
+def test_a_cable_released_before_the_brake_ends_the_launch():
+    d = W.WinchDriver(MASS, 107.0)
+    inp = W.WinchInputs()
+    inp.released = True
+    d.step(1 / 60, inp)
+    assert d.phase == W.DONE and d.bhp == 0.0
+
+
+def test_all_out_starts_from_the_slacks_power():
+    """It fell from 40 bhp to 2 at "all out", then climbed back (Gemini's audit of 2.6)."""
+    d = W.WinchDriver(MASS, 107.0)
+    driven(d, 10, force=0.0)
+    driven(d, 1, force=800.0)
+    assert d.phase == W.LAUNCH
+    bhps = []
+    for _ in range(120):
+        driven(d, 1, force=800.0)
+        bhps.append(d.bhp)
+    assert bhps[0] >= W.SLACK_BHP - 1e-9 and all(b >= a - 1e-9 for a, b in zip(bhps, bhps[1:]))
+
+
+def test_a_frame_without_numbers_changes_nothing():
+    """One NaN airspeed left the smoothed acceleration NaN for good, and the power at its floor
+    (Gemini's audit of 2.6)."""
+    rows, _, _, d = launch(seconds=20.0)
+    bhp = d.bhp
+    inp = W.WinchInputs()
+    inp.started = inp.airborne = True
+    inp.ias_kmh, inp.force_n, inp.angle_deg, inp.height_m = float("nan"), 6000.0, 30.0, 100.0
+    assert d.step(1 / 60, inp) == () and d.bhp == bhp
+    assert math.isfinite(d.accel) and math.isfinite(d.trim)

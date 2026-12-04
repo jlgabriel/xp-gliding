@@ -9,6 +9,9 @@ every frame before the flight model as the driver decides, and lets go of the ca
 link breaks, a practice break comes or the back release opens. After the launch X-Plane's own
 values (speed, power, ramp) are put back.
 
+After a launch the line stays where X-Plane left it, and a glider stopped next to its end looks like
+a launch set up: that line is spent, and no launch of ours until it moves or a new flight comes.
+
 The cable's length is the pilot's choice in the menu (`set_cable_length`): X-Plane reads it when a
 winch launch starts, so it is written whenever the choice changes and at each new flight.
 
@@ -23,6 +26,8 @@ from ..engine.winch import (ALL_OUT, BACK_RELEASE, BREAKS, DONE, PRACTICE_BREAK,
 
 HOOK_REACH_M = 10.0  # the line's glider end is this close to the glider while it is on
 FROZEN_MOVE_M = 0.3  # and moves with it: still while the glider moved this far, the cable is off
+# (the glider's moves added up while the end stays put: a frame's move is shorter at a higher rate)
+SPENT_M = 0.5  # a line's end this close to where a launch of ours left it is that launch's
 WINCH_MIN_M = 200.0  # and the winch at least this far from it
 TUG_REACH_M = 15.0  # a line's far end this close to AI plane 1 is a tug's: an aerotow
 SETTLED_S = 0.5  # and seen so, its far end still, this long: on the first frames of a flight the
@@ -35,6 +40,8 @@ MAX_DT_S = 0.1
 PRACTICE_FROM_M = 50.0  # a practice break comes between this height
 PRACTICE_SHARE = 0.22  # and this share of the cable's length (about two-thirds of the top)
 CABLE_LENGTHS_M = (0.0, 800.0, 1000.0, 1200.0, 1500.0)  # 0: X-Plane's, as set in X-Plane
+CABLE_MIN_M = 2.0 * WINCH_MIN_M  # a shorter cable (from config.json) is not used: its launch would
+# not be seen as one
 
 CALLS = {
     TAKE_UP_SLACK: "Take up slack",
@@ -46,7 +53,16 @@ CALLS = {
 
 
 def _dist(p, q):
+    if len(p) != len(q):
+        return math.inf
     return math.sqrt(sum((a - b) ** 2 for a, b in zip(p, q)))
+
+
+def _finite(r):
+    """X-Plane's numbers this frame are numbers."""
+    return (math.isfinite(r.agl_m) and math.isfinite(r.ias_kmh) and math.isfinite(r.brake)
+            and all(math.isfinite(v) for v in r.glider) and all(math.isfinite(v) for v in r.aircraft)
+            and all(math.isfinite(v) for v in r.payload) and all(math.isfinite(v) for v in r.force))
 
 
 class WinchStatus:
@@ -76,6 +92,8 @@ class WinchControl:
         self._winch = None  # where the winch was when the launch was set up
         self._prev_hook = None  # the line's glider end last frame
         self._moved = 0.0  # how far the glider moved this frame
+        self._still_m = 0.0  # how far it moved while the line's end stayed put
+        self._spent = None  # where the line's glider end was when our last launch ended
         self._weighed = False
         self._settled_s = 0.0  # how long the line has looked like a winch launch's
         self._prev_far = None
@@ -91,7 +109,7 @@ class WinchControl:
         self._prev_glider = list(r.glider)
         if jumped and self.driver is not None:
             self.stop("the glider was moved")
-        if r.paused:
+        if r.paused or not _finite(r):
             return
         dt = min(MAX_DT_S, max(0.0, dt))
         if self.driver is None:
@@ -104,9 +122,11 @@ class WinchControl:
     def _launch_set_up(self, r, dt):
         """A winch launch set up and not yet started, seen so for SETTLED_S: the glider on the ground
         at the line's end, its other end far off, still and not at the tug."""
+        if self._spent is not None and _dist(r.aircraft, self._spent) >= SPENT_M:
+            self._spent = None  # the line has moved: a new one
         like = (not r.towing and r.agl_m <= ON_GROUND_M and len(r.aircraft) == 3 and len(r.payload) == 3
                 and _dist(r.aircraft, r.glider) < HOOK_REACH_M and _dist(r.aircraft, r.payload) > WINCH_MIN_M
-                and _dist(r.payload, r.tug) > TUG_REACH_M)
+                and _dist(r.payload, r.tug) > TUG_REACH_M and self._spent is None)
         still = self._prev_far is not None and _dist(r.payload, self._prev_far) < SETTLED_M
         self._prev_far = list(r.payload)
         self._settled_s = self._settled_s + dt if like and still else 0.0
@@ -124,13 +144,15 @@ class WinchControl:
         self.io.set_winch(0.0, 0.0, XP_RAMP_S)
         self._winch = list(r.payload)
         self._prev_hook = None
+        self._still_m = 0.0
         self._weighed = False
         self._done_s = 0.0
         self.inputs.airborne = False
         self.log(f"winch driver: ours, cable {cable_m:.0f} m, winch speed {kmh:.0f} km/h (glider stall "
                  f"{stall_kmh:.0f} km/h, {mass:.0f} kg), weak link {self.driver.weak_link_n:.0f} N"
                  + (f", a practice break at {break_at:.0f} m" if break_at is not None else ""))
-        self.say("Winch: release the wheel brake when ready")
+        if r.brake >= 0.5:
+            self.say("Winch: release the wheel brake when ready")
 
     def _step(self, dt, r):
         d, inp = self.driver, self.inputs
@@ -145,16 +167,20 @@ class WinchControl:
         # Off the glider: its end left behind, or still while the glider moves. X-Plane lets go of
         # the cable by itself too (an ASK 21 at 140 m and 3 kN, 2026-12-03), and its line then
         # stays where it was, with its last pull, which is no pull on the glider.
-        frozen = (self._prev_hook is not None and r.aircraft == self._prev_hook
-                  and self._moved > FROZEN_MOVE_M)
+        if self._prev_hook is not None and r.aircraft == self._prev_hook:
+            self._still_m += self._moved
+        else:
+            self._still_m = 0.0
         self._prev_hook = list(r.aircraft)
-        inp.released = frozen or _dist(r.aircraft, r.glider) > HOOK_REACH_M
+        line = len(r.aircraft) == 3
+        inp.released = not line or self._still_m > FROZEN_MOVE_M or _dist(r.aircraft, r.glider) > HOOK_REACH_M
         inp.airborne = inp.airborne or r.agl_m > AIRBORNE_M
         inp.ias_kmh = r.ias_kmh
         inp.force_n = 0.0 if inp.released or len(r.force) != 3 else math.sqrt(sum(f * f for f in r.force))
-        w = self._winch
-        horizontal = math.hypot(r.aircraft[0] - w[0], r.aircraft[2] - w[2])
-        inp.angle_deg = math.degrees(math.atan2(r.aircraft[1] - w[1], horizontal))
+        if line:
+            w = self._winch
+            horizontal = math.hypot(r.aircraft[0] - w[0], r.aircraft[2] - w[2])
+            inp.angle_deg = math.degrees(math.atan2(r.aircraft[1] - w[1], horizontal))
         inp.height_m = r.agl_m
         for event in d.step(dt, inp):
             if event in BREAKS:
@@ -168,6 +194,7 @@ class WinchControl:
         if d.phase == DONE:
             self._done_s += dt
             if self._done_s >= RESTORE_AFTER_S:
+                self._spent = list(self._prev_hook)
                 self.stop("the launch is over")
                 return
         self.io.set_winch(d.speed_kt, d.bhp)
@@ -180,10 +207,13 @@ class WinchControl:
         if self.driver is not None:
             self.log(f"winch driver: done ({why})")
         self.driver = None
-        self.status.phase = -1
+        self._settled_s = 0.0  # a launch of ours again only once seen set up anew
+        self._prev_far = None
+        st = self.status
+        st.phase = -1
+        st.bhp = st.speed_kt = st.force_n = st.angle_deg = 0.0
 
     def new_flight(self):
         self.stop("a new flight")
         self._prev_glider = None
-        self._prev_far = None
-        self._settled_s = 0.0
+        self._spent = None

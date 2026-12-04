@@ -318,10 +318,26 @@ class LaunchReading:
 class LaunchIO:
     """The SDK calls behind our tug pilot and winch driver. Per frame: 25 reads; while our tug
     flies, its pose and velocity written (9 writes); while our driver drives, the winch's speed
-    and power (2 writes); a terrain probe under the tug once a second."""
+    and power (2 writes); a terrain probe under the tug once a second.
+
+    `missing`: the datarefs and commands this X-Plane does not have, which leave the tug and the
+    winch to X-Plane; `wake_missing`: the wake's multiplier missing, which leaves only the wake."""
 
     def __init__(self):
-        ref = xp.findDataRef
+        missing = []
+
+        def ref(name):
+            handle = xp.findDataRef(name)
+            if handle is None:
+                missing.append(name)
+            return handle
+
+        def command(name):
+            handle = xp.findCommand(name)
+            if handle is None:
+                missing.append(name)
+            return handle
+
         self._paused = ref("sim/time/paused")
         self._replay = ref("sim/time/is_in_replay")
         self._aircraft = ref("sim/flightmodel/misc/line_aircraft_xyz")
@@ -344,9 +360,11 @@ class LaunchIO:
         self._winch = tuple(ref("sim/world/winch/" + n) for n in (
             "winch_speed_knots", "winch_max_bhp", "winch_ramp_up_time_sec"))
         self._winch_length = ref("sim/world/winch/winch_initial_length")
-        self._wake = ref("sim/flightmodel/forces/wake_turbulence_effect")  # 0 to 1, on the pilot's aircraft
-        self._tow_release = xp.findCommand("sim/flight_controls/glider_tow_release")
-        self._winch_release = xp.findCommand("sim/flight_controls/winch_release")
+        self._tow_release = command("sim/flight_controls/glider_tow_release")
+        self._winch_release = command("sim/flight_controls/winch_release")
+        self.missing = missing
+        self._wake = xp.findDataRef("sim/flightmodel/forces/wake_turbulence_effect")  # 0 to 1, on the pilot's aircraft
+        self.wake_missing = self._wake is None
         self._r = LaunchReading()
         self._probe = None
 
@@ -381,6 +399,13 @@ class LaunchIO:
         return xp.getDataf(self._mass), xp.getDataf(self._vs) * 1.852
 
     # --- the tug ---------------------------------------------------------------
+
+    @staticmethod
+    def ai_planes_taken():
+        """Another plugin controls the AI aircraft (`XPLMAcquirePlanes`): X-Plane's tug is not ours
+        to fly. Read once, when a tow is set up."""
+        _total, _active, controller = xp.countAircraft()
+        return controller is not None and controller != xp.NO_PLUGIN_ID
 
     def fly_tug(self, own):
         """X-Plane stops moving AI plane 1 (the tug), or moves it again."""

@@ -16,14 +16,16 @@ releasing the rope, and a cloud to fly to on the clouds route.
 
 States: no tow of ours; ours (the tug ours from waiting on the runway to parked after landing). A
 new flight, a replay, ours turned off in the menu or the glider moved elsewhere gives the tug back
-to X-Plane, which flies it from where it is. No `xp` here: the SDK calls are in `xpio.LaunchIO`.
+to X-Plane, which flies it from where it is. X-Plane ignores a release of the rope while the tug waits:
+the tow starts with the brake as before (seen in X-Plane 12.4.4, 2026-12-04). While another plugin
+controls the AI aircraft (`XPLMAcquirePlanes`, as traffic plugins do), the tug is left to X-Plane. No `xp` here: the SDK calls are in `xpio.LaunchIO`.
 """
 
 import math
 import random
 
-from ..engine.tug import (FINAL, LANDED, PARKED, RELEASE_HEIGHT, ROCKING, ROUTES, TUG_RELEASES, WAITING, TugInputs,
-                          TugPilot, tow_speed_kmh)
+from ..engine.tug import (CLEARING, FINAL, LANDED, PARKED, RELEASE_HEIGHT, ROCKING, ROLL, ROLLOUT, ROUTES, SLACK,
+                          TOWING, TUG_RELEASES, WAITING, TugInputs, TugPilot, tow_speed_kmh)
 
 # Not one of ROUTES: the tug as X-Plane flies it, and a route picked at each tow.
 XPLANE_ROUTE = "xplane"
@@ -38,6 +40,7 @@ JUMP_M = 200.0  # the glider moved farther in a frame: put elsewhere
 PROBE_PERIOD_S = 1.0  # high in the air; on the ground, low and on final every frame: probed once a
 # second, a tug on or just over the sloping runway at Tobalaba hopped by 10-30 cm each second
 LOW_PROBE_M = 100.0  # low: under this over the ground
+ROLLING = (SLACK, ROLL, ROLLOUT, CLEARING)  # on the ground and moving: probed every frame too
 TARGET_PERIOD_S = 5.0  # the cloud the tug flies to is looked at again this often
 MAX_DT_S = 0.1
 
@@ -47,7 +50,16 @@ def to_enu(x, y, z):
 
 
 def _dist(p, q):
+    if len(p) != len(q):
+        return math.inf
     return math.sqrt(sum((a - b) ** 2 for a, b in zip(p, q)))
+
+
+def _finite(r):
+    """X-Plane's numbers this frame are numbers."""
+    return (math.isfinite(r.agl_m) and math.isfinite(r.wind_x) and math.isfinite(r.wind_z) and math.isfinite(r.rho)
+            and all(math.isfinite(v) for v in r.glider) and all(math.isfinite(v) for v in r.force)
+            and all(math.isfinite(v) for v in r.tug))
 
 
 class TugStatus:
@@ -76,10 +88,9 @@ class TugControl:
         self.status = TugStatus()
         self.inputs = TugInputs()
         self.owned = False  # X-Plane is told not to move the tug
-        self._was_towing = False
         self._seen_towing = False
         self._prev_glider = None
-        self._prev_pose = None
+        self._ai_taken_said = False
         self._next_probe = 0.0
         self._next_target = 0.0
         self._clock = 0.0
@@ -90,13 +101,12 @@ class TugControl:
         if not enabled or route == XPLANE_ROUTE or r.replay:
             if self.pilot is not None or self.owned:
                 self.give_back("a replay" if r.replay else "turned off")
-            self._watch(r)
             return
         jumped = self._prev_glider is not None and _dist(r.glider, self._prev_glider) > JUMP_M
         self._prev_glider = list(r.glider)
         if jumped and self.pilot is not None:
             self.give_back("the glider was moved")
-        if r.paused:
+        if r.paused or not _finite(r):
             return
         dt = min(MAX_DT_S, max(0.0, dt))
         self._clock += dt
@@ -105,17 +115,21 @@ class TugControl:
             # it, and ours again with the new route.
             self.give_back("another route")
         if self.pilot is None:
-            if self._tow_set_up(r):
-                self._take_over(r, route, release_m)
-            self._watch(r)
-            if self.pilot is None:
+            if not self._tow_set_up(r):
                 return
+            ground = self.io.ground_y(*r.tug)
+            if ground is None or not math.isfinite(ground):
+                return  # the runway under the tug not known yet: its height on its wheels with it
+            if self.io.ai_planes_taken():
+                # Another plugin flies the AI aircraft: theirs, X-Plane's tug left as it is.
+                if not self._ai_taken_said:
+                    self._ai_taken_said = True
+                    self.log("tug pilot: another plugin controls the AI aircraft; X-Plane flies the tug")
+                return
+            self._take_over(r, route, release_m, ground)
         if self.pilot.top_t is None:
             self.pilot.release_m = float(release_m)  # the menu's, until the tug is there
         self._step(dt, r)
-
-    def _watch(self, r):
-        self._was_towing = r.towing
 
     def _tow_set_up(self, r):
         """An aerotow set up and not yet started: the glider on the ground at the line's end, the
@@ -126,21 +140,20 @@ class TugControl:
         return (_dist(r.aircraft, r.glider) < HOOK_REACH_M and _dist(r.payload, r.tug) < TUG_REACH_M
                 and 1.0 < span < LINE_REACH_M)
 
-    def _take_over(self, r, route, release_m):
+    def _take_over(self, r, route, release_m, ground):
         self._asked = route
         if route == RANDOM_ROUTE:
             route = self.rng.choice(tuple(ROUTES))
         mass, stall_kmh = self.io.glider_numbers()
         tow_kmh = tow_speed_kmh(stall_kmh)
-        ground = self.io.ground_y(*r.tug)
         start = to_enu(*r.tug)
         self.pilot = TugPilot(route, start, (r.tug_psi, r.tug_theta, r.tug_phi), ground,
                               tow_kmh=tow_kmh, release_m=release_m)
         self.status.route = ROUTE_CHOICES.index(route)
+        self.inputs = TugInputs()  # nothing carried over from an earlier tow
         self.io.fly_tug(True)
         self.owned = True
         self._seen_towing = False
-        self._prev_pose = None
         self._next_probe = self._clock + PROBE_PERIOD_S
         self._next_target = 0.0
         self.log(f"tug pilot: ours, route {route}, tow at {tow_kmh:.0f} km/h (glider stall {stall_kmh:.0f} km/h, "
@@ -160,23 +173,19 @@ class TugControl:
         inp.rho = r.rho
         known = inp.ground_u if inp.ground_u is not None else p.field_u
         low = p.u - p.gear_m - known < LOW_PROBE_M
-        if self._clock >= self._next_probe or low or not p.flying or p.phase == FINAL:
+        if self._clock >= self._next_probe or (p.flying and low) or p.phase in ROLLING or p.phase == FINAL:
             self._next_probe = self._clock + PROBE_PERIOD_S
             x, y, z = p.e, p.u, -p.n
             gy = self.io.ground_y(x, y, z)
             inp.ground_u = gy if gy is not None else inp.ground_u
-        if p.route == "clouds" and self.cloud is not None and self._clock >= self._next_target:
+        if p.route == "clouds" and p.phase == TOWING and self.cloud is not None and self._clock >= self._next_target:
             self._next_target = self._clock + TARGET_PERIOD_S
             where = self.cloud()
             inp.target = None if where is None else (where[0], -where[1])
-        before = (p.e, p.n, p.u)
         for event in p.step(dt, inp):
             self._event(event, p)
-        self._watch(r)
-        vx = (p.e - before[0]) / dt if dt > 0 else 0.0
-        vz = -(p.n - before[1]) / dt if dt > 0 else 0.0
-        vy = (p.u - before[2]) / dt if dt > 0 else 0.0
-        self.io.place_tug(p.e, p.u, -p.n, p.psi, p.theta, p.phi, vx, vy, vz)
+        ve, vn, vu = p.velocity(inp)
+        self.io.place_tug(p.e, p.u, -p.n, p.psi, p.theta, p.phi, ve, vu, -vn)
         st = self.status
         st.phase, st.height_m, st.speed_kmh = p.phase, p.height_m, p.speed * 3.6
 
@@ -198,8 +207,9 @@ class TugControl:
             self.log(f"tug pilot: the tug given back to X-Plane ({why})")
         self.owned = False
         self.pilot = None
-        self.status.phase = -1
-        self.status.route = -1
+        st = self.status
+        st.phase = st.route = -1
+        st.height_m = st.speed_kmh = 0.0
 
     def new_flight(self):
         self.give_back("a new flight")
