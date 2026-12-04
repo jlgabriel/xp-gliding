@@ -2,7 +2,7 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.6.2 — 2026-12-04
 
 - **The winch's power no longer jumps on the ground run.** Holding the pull under the weak link, the driver could cut the power nearly to nothing, faster at a higher frame rate, then give it all back in a single frame: 0.5 to 207 bhp at 120 frames a second. It now comes back up as it rose after "all out!", and is cut the same way at any frame rate.
 - **The tug no longer flies its circuit at the height of the grass.** Released a few metres after lift-off, it turned away at 30° of bank 6 m over the ground and flew its whole circuit there. Released low, it now climbs straight ahead to 120 m before turning away, and climbs to its circuit's height on the way back.
