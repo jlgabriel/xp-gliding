@@ -190,7 +190,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Hotspot flight, with Instrument open and Soaring HUD ticked, and the status line at the bottom](images/menu.png)
+![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Hotspot flight, with Tow route open and Towards the clouds ticked, and the status line at the bottom](images/menu.png)
 
 | Item | What it does | Command |
 | --- | --- | --- |
