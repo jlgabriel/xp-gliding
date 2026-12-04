@@ -95,7 +95,8 @@ TAXI_TURN_DS = 20.0
 CLEAR_ANGLE_DEG = 60.0  # it turns off the runway at this angle
 GLIDE_GAIN = 0.15  # 1/s on the height error on the glide path
 LINE_GAIN = 0.2  # degrees of heading per metre off the centreline
-MIN_CLEAR_M = 60.0  # in the air never lower over the ground than this
+MIN_CLEAR_M = 60.0  # in the air it climbs back to this over the ground when lower
+HARD_CLEAR_M = 30.0  # and is held no lower than this: over ground rising faster than it climbs
 
 # Phases.
 WAITING, SLACK, ROLL, TOWING, DEPART, RETURN, FINAL, ROLLOUT, PARKED, CLEARING = range(10)
@@ -366,9 +367,15 @@ class TugPilot:
             want = self._route_heading(inp, speed, height)
         elif phase == DEPART:
             speed = tow_tas
-            vz = -DEPART_SINK_MS
             bank_max = DEPART_BANK_DEG
-            want = (self.psi - 90.0) % 360.0  # always turning left
+            if self.turned <= 0.0 and height < ROUTE_MIN_M:
+                # Released low: straight ahead and up before turning away. Released at 5 m, it
+                # turned at 30 degrees of bank 6 m over the ground (Gemini's audit of 2.6.1).
+                vz = CLIMB_MS
+                want = self.psi
+            else:
+                vz = -DEPART_SINK_MS if height > CIRCUIT_M else 0.0
+                want = (self.psi - 90.0) % 360.0  # always turning left
             if self.turned >= DEPART_TURN_DEG:
                 self._enter(RETURN)
                 self.final_points = self._circuit()
@@ -376,10 +383,11 @@ class TugPilot:
             speed = APPROACH_SHARE * tow_tas
             goal = self.final_points[0]
             want = heading_to(self.e, self.n, goal[0], goal[1], speed, inp.wind_e, inp.wind_n)
-            # Down to the circuit's height, and no lower; over high ground, down to its floor over it
+            # To the circuit's height: down to it, or up to it after a low release or a go-around (it
+            # flew a whole circuit 6 m over the ground); over high ground, down to its floor over it
             # (held over a hill above the circuit's height, it circled there for good).
             approach_u = max(self.field_u + CIRCUIT_M, self.ground_u + min(MIN_CLEAR_M, self.max_agl)) + self.gear_m
-            vz = max(-RETURN_SINK_MS, min(0.0, GLIDE_GAIN * (approach_u - self.u)))
+            vz = max(-RETURN_SINK_MS, min(CLIMB_MS, GLIDE_GAIN * (approach_u - self.u)))
             high = self.u > approach_u + CIRCUIT_HIGH_M
             if math.hypot(goal[0] - self.e, goal[1] - self.n) < SWITCH_M and not high:
                 self.final_points.pop(0)
@@ -391,13 +399,19 @@ class TugPilot:
             to_go = self.runway_coords(*self.touchdown)[0] - along
             track = (self.runway_psi - max(-30.0, min(30.0, LINE_GAIN * right))) % 360.0
             want = self._wind_corrected(track, speed, inp)
-            glide_u = self.field_u + self.gear_m + max(0.0, to_go) * math.tan(math.radians(GLIDE_DEG))
-            vz = max(-RETURN_SINK_MS, min(0.5, -speed * math.tan(math.radians(GLIDE_DEG))
+            # The glide path to the touchdown point, then on down to the runway under the tug: on a
+            # runway sloping down, held at the touchdown point's height it never landed (Gemini).
+            base_u = self.field_u if to_go > 0.0 else min(self.field_u, self.ground_u)
+            glide_u = base_u + self.gear_m + max(0.0, to_go) * math.tan(math.radians(GLIDE_DEG))
+            gs = self._ground_speed(speed, inp)
+            vz = max(-RETURN_SINK_MS, min(0.5, -gs * math.tan(math.radians(GLIDE_DEG))
                                          + GLIDE_GAIN * (glide_u - self.u)))
             if to_go < -2000.0:
-                # Well past the runway and still up: round again.
+                # Well past the runway and still up: round again, from the height it is at (its floor
+                # from the highest it had been put it 45 m up in a frame).
                 self._enter(RETURN)
                 self.final_points = self._circuit()
+                self.max_agl = max(0.0, self.u - self.gear_m - self.ground_u)
                 return
             if self.u - self.gear_m - self.ground_u <= FLARE_M:
                 self.speed = self._ground_speed(self.speed, inp)
@@ -406,6 +420,11 @@ class TugPilot:
                 self._enter(ROLLOUT)
                 return
 
+        if phase != FINAL:
+            # Under its floor over the ground, it climbs back to it.
+            floor = self.ground_u + self.gear_m + min(MIN_CLEAR_M, self.max_agl)
+            if self.u < floor:
+                vz = max(vz, min(CLIMB_MS, GLIDE_GAIN * (floor - self.u)))
         # Speed and climb follow their targets at their rates.
         self.speed += max(-AIR_ACCEL_MS2 * dt, min(AIR_ACCEL_MS2 * dt, speed - self.speed))
         self.vz += max(-VZ_RATE_MS2 * dt, min(VZ_RATE_MS2 * dt, vz - self.vz))
@@ -423,7 +442,9 @@ class TugPilot:
         self.n += (self.speed * math.cos(h) + inp.wind_n) * dt
         self.u += self.vz * dt
         if self.phase != FINAL:
-            floor = self.ground_u + self.gear_m + min(MIN_CLEAR_M, self.max_agl)
+            # Held over ground that rises faster than it climbs (the floor itself put it there in a
+            # frame, a jump the glider on the rope felt).
+            floor = self.ground_u + self.gear_m + min(HARD_CLEAR_M, self.max_agl)
             if self.u < floor:
                 self.u = floor
                 self.vz = max(self.vz, 0.0)
@@ -473,6 +494,7 @@ class TugPilot:
                 return (bearing + 90.0 - off) % 360.0  # a left-hand circle round the cloud
             self.circling = False
             return heading_to(self.e, self.n, te, tn, tas, inp.wind_e, inp.wind_n)
+        self.circling = False  # no cloud now: circling one is over
         if self.free_heading is not None:
             return self.free_heading
         wp = self.waypoints[self.next_wp]

@@ -301,10 +301,12 @@ DATAREFS = (
 
 
 class RouteChoice:
-    """The tow route as a number, its place in tug.ROUTE_CHOICES, for a dataref."""
+    """The tow route as a number, its place in tug.ROUTE_CHOICES, for a dataref. changed: called
+    when a script picks another, for the menu to show it."""
 
-    def __init__(self, settings):
+    def __init__(self, settings, changed=None):
         self.settings = settings
+        self.changed = changed
 
     @property
     def index(self):
@@ -313,8 +315,10 @@ class RouteChoice:
 
     @index.setter
     def index(self, value):
-        if 0 <= value < len(ROUTE_CHOICES):
+        if 0 <= value < len(ROUTE_CHOICES) and self.settings.tow_route != ROUTE_CHOICES[value]:
             self.settings.tow_route = ROUTE_CHOICES[value]
+            if self.changed is not None:
+                self.changed()
 
 
 class Status:
@@ -410,8 +414,10 @@ class PythonInterface:
         self.tug = TugControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"), cloud=self.tug_cloud)
         self.winch = WinchControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"))
         self.wake = WakeControl(self.launch_io, lambda text: print(f"{TAG} {text}"))
-        self.route_choice = RouteChoice(self.settings)
+        self.route_choice = RouteChoice(self.settings, changed=lambda: self.refresh_menu())
         self.launch_failed = False
+        self.winch_missing_said = False
+        self.short_cable_said = False
         self.native_cable_m = None  # X-Plane's own winch cable while ours is written, None while it is X-Plane's
         self.tasks_folder = os.path.join(folder, "tasks")
         self.make_tasks_folder()
@@ -810,6 +816,7 @@ class PythonInterface:
         glider = self.native_glider or self.settings.treated_as_glider(self.acf)
         self.eligible = bool(self.acf) and (glider or not self.settings.gliders_only)
         self.hud.set_aircraft(self.acf_path, self.eligible)
+        self.use_cable_length()  # X-Plane's own for an aircraft we leave alone
         self.refresh_menu()
 
     # --- commands and menu ----------------------------------------------------
@@ -1147,7 +1154,11 @@ class PythonInterface:
             self.launch_failed = True
             print(f"{TAG} this X-Plane lacks {', '.join(self.launch_io.missing)}: X-Plane flies its tug and "
                   f"runs its winch")
+            self.use_cable_length()
             return 0
+        if self.launch_io.winch_missing and not self.winch_missing_said:
+            self.winch_missing_said = True
+            print(f"{TAG} this X-Plane lacks {', '.join(self.launch_io.winch_missing)}: X-Plane runs its winch")
         try:
             st = self.settings
             # Off, or an aircraft that is not a glider: nothing read, once nothing is ours.
@@ -1158,8 +1169,8 @@ class PythonInterface:
             r = self.launch_io.read()
             self.tug.update(sinceLast, r, st.tow_route, st.tow_release_m, enabled=active)
             self.wake.update(sinceLast, r, st.tow_wake_share, enabled=active and not self.launch_io.wake_missing)
-            self.winch.update(sinceLast, r, enabled=active and st.winch_driver_enabled,
-                              practice=st.winch_break_practice)
+            self.winch.update(sinceLast, r, enabled=active and st.winch_driver_enabled
+                              and not self.launch_io.winch_missing, practice=st.winch_break_practice)
             return -1
         except Exception:
             self.launch_stopped("flying the tug or driving the winch")
@@ -1170,6 +1181,7 @@ class PythonInterface:
         print(f"{TAG} error in the tug pilot or winch driver ({where}); X-Plane flies its tug and runs its "
               f"winch until the plugin is re-enabled:\n" + traceback.format_exc())
         self.end_launches("an error")
+        self.use_cable_length()  # X-Plane's own back with the rest
 
     def end_launches(self, why):
         """The tug, the winch and the wake back to X-Plane, each on its own: one that fails does not
@@ -1194,10 +1206,18 @@ class PythonInterface:
     def use_cable_length(self, on=True):
         """The menu's winch cable, written for X-Plane to read when a winch launch starts. X-Plane's
         own is read before ours is first written and put back when the menu says X-Plane's own, the
-        plugin is turned off or disabled; while it is X-Plane's, nothing is written, so a length set
-        in X-Plane stays. A length too short to be seen as a winch launch (`config.json`) is not used."""
+        plugin is turned off or disabled, the aircraft is not one of ours or the launches stopped on
+        an error; while it is X-Plane's, nothing is written, so a length set in X-Plane stays. A
+        length too short to be seen as a winch launch (`config.json`) is not used, and the log says so."""
+        if self.launch_io.winch_missing:
+            return
         try:
-            length = self.settings.winch_cable_m if on and self.settings.enabled else 0.0
+            st = self.settings
+            length = st.winch_cable_m if on and st.enabled and self.eligible and not self.launch_failed else 0.0
+            if 0.0 < length < CABLE_MIN_M and not self.short_cable_said:
+                self.short_cable_said = True
+                print(f"{TAG} a winch cable of {length:.0f} m is too short to be seen as a winch launch "
+                      f"(under {CABLE_MIN_M:.0f} m): X-Plane's own is used")
             if length >= CABLE_MIN_M:
                 if self.native_cable_m is None:
                     self.native_cable_m = self.launch_io.cable_length()

@@ -2,6 +2,19 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **The winch's power no longer jumps on the ground run.** Holding the pull under the weak link, the driver could cut the power nearly to nothing, faster at a higher frame rate, then give it all back in a single frame: 0.5 to 207 bhp at 120 frames a second. It now comes back up as it rose after "all out!", and is cut the same way at any frame rate.
+- **The tug no longer flies its circuit at the height of the grass.** Released a few metres after lift-off, it turned away at 30° of bank 6 m over the ground and flew its whole circuit there. Released low, it now climbs straight ahead to 120 m before turning away, and climbs to its circuit's height on the way back.
+- **The tug lands on a runway that slopes down.** It held the height of its touchdown point over the runway, went round again and again, and never landed.
+- **The tug no longer jumps up as it goes round again or over a steep hill.** Low after a missed landing it was put 45 m higher in a single frame. Under its height over the ground it now climbs back to it.
+- **A traffic plugin that takes X-Plane's AI aircraft during a tow gets the tug,** within a second. Before, both moved it.
+- **A cable spent on the ground stays spent** when the plugin is turned off and on again, or a replay comes, in the seconds after the launch ended: it was taken up again as a new launch.
+- ***Cable break practice* ticked or unticked while you wait on the brake** counts for that launch.
+- **X-Plane's winch cable length comes back** for an aircraft that is not a glider and after an error, not only when the plugin is turned off. A cable under 400 m from `config.json` is said in the log.
+- **An X-Plane without the winch's datarefs leaves only the winch to X-Plane,** not the tug and the wake too.
+- **A tow route chosen from a dataref shows in the menu at once.**
+
 ## 2.6.1 — 2026-12-04
 
 - **A winch launch that ended on the ground no longer starts again by itself.** With the glider stopped next to the cable's end, after a weak link broke on the ground run or a release there, the plugin took the same cable for a new launch: "release the wheel brake", "take up slack" and "all out!" again, with no cable on the glider.

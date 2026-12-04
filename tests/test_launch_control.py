@@ -558,3 +558,115 @@ def test_parked_the_tug_is_not_probed_every_frame():
     for _ in range(120):
         tug.update(DT, r, "straight", 600.0)
     assert len(probes) <= 3 and len(io.tug_poses) > 120
+
+
+def test_another_plugin_taking_the_ai_aircraft_later_gets_the_tug():
+    """Taken by a traffic plugin while the tug was ours, the tug went on being written where we put
+    it (both audits of 2.6.1)."""
+    tug, io, said, logged = control(TugControl)
+    r = Reading()
+    tug.update(DT, r, "straight", 600.0)
+    assert tug.owned and io.override == 1
+    io.ai_taken = True
+    for _ in range(int(1.5 / DT)):  # looked at once a second
+        tug.update(DT, r, "straight", 600.0)
+    assert tug.pilot is None and not tug.owned and io.override == 0
+    poses = len(io.tug_poses)
+    for _ in range(120):
+        tug.update(DT, r, "straight", 600.0)
+    assert len(io.tug_poses) == poses
+    io.ai_taken = False
+    tug.new_flight()
+    io.ai_taken = True
+    tug.update(DT, r, "straight", 600.0)
+    assert len([line for line in logged if "controls the AI aircraft" in line]) == 1  # said again
+
+
+def test_a_tug_attitude_without_numbers_is_not_taken():
+    tug, io, said, logged = control(TugControl)
+    r = Reading()
+    r.tug_psi = float("nan")
+    tug.update(DT, r, "straight", 600.0)
+    assert tug.pilot is None and not io.tug_poses
+    r.tug_psi = 0.0
+    tug.update(DT, r, "straight", 600.0)
+    assert tug.pilot is not None and all(math.isfinite(v) for v in io.tug_poses[-1])
+
+
+@pytest.mark.parametrize("kind", [TugControl, WinchControl])
+def test_a_glider_without_numbers_does_not_hide_a_jump(kind):
+    """A NaN position kept as the last one, and the jump after it was never seen (Gemini)."""
+    ctl, io, said, logged = control(kind)
+    if kind is TugControl:
+        r = Reading()
+        ctl.update(DT, r, "straight", 600.0)
+        ours = lambda: ctl.pilot is not None
+        step = lambda: ctl.update(DT, r, "straight", 600.0)
+    else:
+        r = winch_reading()
+        settle(ctl, r)
+        ours = lambda: ctl.driver is not None
+        step = lambda: ctl.update(DT, r)
+    assert ours()
+    r.glider = [float("nan")] * 3
+    step()
+    r.glider = [5000.0, 101.0, 0.0]  # put elsewhere
+    step()
+    assert any("moved" in line for line in logged)
+
+
+def test_practice_ticked_or_unticked_on_the_brake_is_for_this_launch():
+    """Changed in the menu while the glider waited on the brake, it was ignored until the next
+    launch (Gemini's audit of 2.6.1)."""
+    winch, io, said, logged = control(WinchControl)
+    r = winch_reading()
+    settle(winch, r, practice=False)
+    assert winch.driver.break_at_m is None
+    winch.update(DT, r, practice=True)
+    b = winch.driver.break_at_m
+    assert b is not None and 50.0 <= b <= 0.22 * 1200.0
+    winch.update(DT, r, practice=True)
+    assert winch.driver.break_at_m == b  # drawn once
+    winch.update(DT, r, practice=False)
+    assert winch.driver.break_at_m is None
+    winch.update(DT, r, practice=True)
+    r.brake = 0.0
+    winch.update(DT, r, practice=True)
+    b = winch.driver.break_at_m
+    winch.update(DT, r, practice=False)  # once rolling, the launch keeps what it had
+    assert winch.driver.break_at_m == b
+
+
+@pytest.mark.parametrize("why", ["off", "replay"])
+def test_a_line_spent_on_the_ground_stays_spent_if_stopped_early(why):
+    """Turned off and on, or a replay, within the 5 s after a weak link broke on the ground run: the
+    same line was taken up again as a new launch (both audits of 2.6.1)."""
+    winch, io, said, logged = control(WinchControl)
+    r = winch_reading()
+    start_winch(winch, r)
+    r.force = [0.0, 0.0, -20000.0]
+    for _ in range(30):
+        winch.update(DT, r)
+    assert winch.driver.phase == W.DONE
+    r.force = [0.0, 0.0, 0.0]
+    if why == "off":
+        winch.update(DT, r, enabled=False)
+    else:
+        r.replay = True
+        winch.update(DT, r)
+        r.replay = False
+    assert winch.driver is None
+    for _ in range(int(3.0 / DT)):
+        winch.update(DT, r)
+    assert winch.driver is None and said.count("Winch: release the wheel brake when ready") == 1
+
+
+def test_a_wake_setting_without_a_number_is_not_kept():
+    io = WakeIO(own=float("nan"))
+    wake = WakeControl(io, lambda text: None)
+    r = Reading()
+    r.towing = True
+    wake.update(DT, r, 0.25)
+    assert io.effect == 0.25
+    wake.restore("a new flight")
+    assert io.effect == 1.0

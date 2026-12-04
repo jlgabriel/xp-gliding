@@ -11,14 +11,16 @@ Measured then and before ([the rope's notes](tow.py)): the line's glider end is 
 of the glider, its other end within 5 m of AI plane 1; `tow_in_progress` turns 1 when the glider's
 brake is released and 0 when the rope is released.
 
-What the pilot hears (X-Plane's spoken text): the release height, the tug rocking its wings, the tug
-releasing the rope, and a cloud to fly to on the clouds route.
+What the pilot hears (X-Plane's spoken text): the release height, the tug rocking its wings and the
+tug releasing the rope.
 
 States: no tow of ours; ours (the tug ours from waiting on the runway to parked after landing). A
 new flight, a replay, ours turned off in the menu or the glider moved elsewhere gives the tug back
 to X-Plane, which flies it from where it is. X-Plane ignores a release of the rope while the tug waits:
 the tow starts with the brake as before (seen in X-Plane 12.4.4, 2026-12-04). While another plugin
-controls the AI aircraft (`XPLMAcquirePlanes`, as traffic plugins do), the tug is left to X-Plane. No `xp` here: the SDK calls are in `xpio.LaunchIO`.
+controls the AI aircraft (`XPLMAcquirePlanes`, as traffic plugins do), the tug is left to X-Plane;
+one that takes them while the tug is ours (looked at once a second) has it given back. No `xp` here:
+the SDK calls are in `xpio.LaunchIO`.
 """
 
 import math
@@ -59,7 +61,9 @@ def _finite(r):
     """X-Plane's numbers this frame are numbers."""
     return (math.isfinite(r.agl_m) and math.isfinite(r.wind_x) and math.isfinite(r.wind_z) and math.isfinite(r.rho)
             and all(math.isfinite(v) for v in r.glider) and all(math.isfinite(v) for v in r.force)
-            and all(math.isfinite(v) for v in r.tug))
+            and all(math.isfinite(v) for v in r.tug) and math.isfinite(r.tug_psi) and math.isfinite(r.tug_theta)
+            and math.isfinite(r.tug_phi) and all(math.isfinite(v) for v in r.aircraft)
+            and all(math.isfinite(v) for v in r.payload))
 
 
 class TugStatus:
@@ -92,6 +96,7 @@ class TugControl:
         self._prev_glider = None
         self._ai_taken_said = False
         self._next_probe = 0.0
+        self._next_ai = 0.0
         self._next_target = 0.0
         self._clock = 0.0
         self._asked = None  # the route chosen in the menu when the tug became ours
@@ -102,6 +107,8 @@ class TugControl:
             if self.pilot is not None or self.owned:
                 self.give_back("a replay" if r.replay else "turned off")
             return
+        if not all(math.isfinite(v) for v in r.glider):
+            return  # kept from the last frame with numbers: a jump after this one still seen
         jumped = self._prev_glider is not None and _dist(r.glider, self._prev_glider) > JUMP_M
         self._prev_glider = list(r.glider)
         if jumped and self.pilot is not None:
@@ -127,6 +134,13 @@ class TugControl:
                     self.log("tug pilot: another plugin controls the AI aircraft; X-Plane flies the tug")
                 return
             self._take_over(r, route, release_m, ground)
+        elif self._clock >= self._next_ai:
+            self._next_ai = self._clock + PROBE_PERIOD_S
+            if self.io.ai_planes_taken():
+                # Taken by another plugin while the tug is ours: it wrote the tug where we did.
+                self._ai_taken_said = True
+                self.give_back("another plugin took the AI aircraft")
+                return
         if self.pilot.top_t is None:
             self.pilot.release_m = float(release_m)  # the menu's, until the tug is there
         self._step(dt, r)
@@ -154,7 +168,7 @@ class TugControl:
         self.io.fly_tug(True)
         self.owned = True
         self._seen_towing = False
-        self._next_probe = self._clock + PROBE_PERIOD_S
+        self._next_probe = self._next_ai = self._clock + PROBE_PERIOD_S
         self._next_target = 0.0
         self.log(f"tug pilot: ours, route {route}, tow at {tow_kmh:.0f} km/h (glider stall {stall_kmh:.0f} km/h, "
                  f"{mass:.0f} kg), release at {release_m:.0f} m")
@@ -215,6 +229,7 @@ class TugControl:
         self.give_back("a new flight")
         self._prev_glider = None
         self._seen_towing = False
+        self._ai_taken_said = False
 
     @property
     def parked(self):

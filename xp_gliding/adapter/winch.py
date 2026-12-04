@@ -12,6 +12,10 @@ values (speed, power, ramp) are put back.
 After a launch the line stays where X-Plane left it, and a glider stopped next to its end looks like
 a launch set up: that line is spent, and no launch of ours until it moves or a new flight comes.
 
+A limit: a cable released while the glider still stands on its brake is not seen (X-Plane's line
+stays at the hook and `tow_in_progress` stays 0 on a winch), so the calls go on as for a launch until
+the glider has moved FROZEN_MOVE_M with the line's end still.
+
 The cable's length is the pilot's choice in the menu (`set_cable_length`): X-Plane reads it when a
 winch launch starts, so it is written whenever the choice changes and at each new flight.
 
@@ -21,7 +25,7 @@ No `xp` here: the SDK calls are in `xpio.LaunchIO`.
 import math
 import random
 
-from ..engine.winch import (ALL_OUT, BACK_RELEASE, BREAKS, DONE, PRACTICE_BREAK, TAKE_UP_SLACK, WEAK_LINK,
+from ..engine.winch import (ALL_OUT, BACK_RELEASE, BREAKS, DONE, HOLD, PRACTICE_BREAK, TAKE_UP_SLACK, WEAK_LINK,
                             XP_RAMP_S, WinchDriver, WinchInputs, winch_speed_kmh)
 
 HOOK_REACH_M = 10.0  # the line's glider end is this close to the glider while it is on
@@ -62,7 +66,8 @@ def _finite(r):
     """X-Plane's numbers this frame are numbers."""
     return (math.isfinite(r.agl_m) and math.isfinite(r.ias_kmh) and math.isfinite(r.brake)
             and all(math.isfinite(v) for v in r.glider) and all(math.isfinite(v) for v in r.aircraft)
-            and all(math.isfinite(v) for v in r.payload) and all(math.isfinite(v) for v in r.force))
+            and all(math.isfinite(v) for v in r.payload) and all(math.isfinite(v) for v in r.force)
+            and all(math.isfinite(v) for v in r.tug))
 
 
 class WinchStatus:
@@ -97,6 +102,8 @@ class WinchControl:
         self._weighed = False
         self._settled_s = 0.0  # how long the line has looked like a winch launch's
         self._prev_far = None
+        self._cable_m = 0.0  # the launch's cable
+        self._practice = False  # a practice break asked for, as the launch was set up
 
     def update(self, dt, r, enabled=True, practice=False):
         """One frame, before the flight model. r: `xpio.LaunchReading`."""
@@ -104,6 +111,8 @@ class WinchControl:
             if self.driver is not None:
                 self.stop("a replay" if r.replay else "turned off")
             return
+        if not all(math.isfinite(v) for v in r.glider):
+            return  # kept from the last frame with numbers: a jump after this one still seen
         self._moved = 0.0 if self._prev_glider is None else _dist(r.glider, self._prev_glider)
         jumped = self._moved > JUMP_M
         self._prev_glider = list(r.glider)
@@ -117,7 +126,16 @@ class WinchControl:
                 self._take_over(r, practice)
             else:
                 return
+        elif self.driver.phase == HOLD and bool(practice) != self._practice:
+            # Practice ticked or unticked while the glider waits on the brake: for this launch too.
+            self._practice = bool(practice)
+            self.driver.break_at_m = self._break_at() if self._practice else None
+            self.log("winch driver: " + (f"a practice break at {self.driver.break_at_m:.0f} m"
+                                         if self._practice else "no practice break"))
         self._step(dt, r)
+
+    def _break_at(self):
+        return self.rng.uniform(PRACTICE_FROM_M, max(PRACTICE_FROM_M + 10.0, PRACTICE_SHARE * self._cable_m))
 
     def _launch_set_up(self, r, dt):
         """A winch launch set up and not yet started, seen so for SETTLED_S: the glider on the ground
@@ -135,10 +153,9 @@ class WinchControl:
     def _take_over(self, r, practice):
         mass, stall_kmh = self.io.glider_numbers()
         kmh = winch_speed_kmh(stall_kmh)
-        cable_m = _dist(r.aircraft, r.payload)
-        break_at = None
-        if practice:
-            break_at = self.rng.uniform(PRACTICE_FROM_M, max(PRACTICE_FROM_M + 10.0, PRACTICE_SHARE * cable_m))
+        cable_m = self._cable_m = _dist(r.aircraft, r.payload)
+        self._practice = bool(practice)
+        break_at = self._break_at() if practice else None
         self.driver = WinchDriver(mass, kmh, break_at_m=break_at)
         self.saved = self.io.winch_settings()
         self.io.set_winch(0.0, 0.0, XP_RAMP_S)
@@ -194,7 +211,6 @@ class WinchControl:
         if d.phase == DONE:
             self._done_s += dt
             if self._done_s >= RESTORE_AFTER_S:
-                self._spent = list(self._prev_hook)
                 self.stop("the launch is over")
                 return
         self.io.set_winch(d.speed_kt, d.bhp)
@@ -204,6 +220,11 @@ class WinchControl:
         if self.saved is not None:
             self.io.set_winch(*self.saved)
             self.saved = None
+        if self.driver is not None and self.driver.phase == DONE and self._prev_hook is not None                 and len(self._prev_hook) == 3:
+            # The line left where the launch ended is spent, however the launch is stopped: turned off
+            # and on again, or a replay, in the seconds after a break on the ground, the same line was
+            # taken up again as a new launch (the audits of 2.6.1).
+            self._spent = list(self._prev_hook)
         if self.driver is not None:
             self.log(f"winch driver: done ({why})")
         self.driver = None

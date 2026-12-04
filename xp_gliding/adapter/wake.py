@@ -13,6 +13,8 @@ This scales the wake of every aircraft on the glider, not only the tug's, while 
 No `xp` here: the SDK calls are in `xpio.LaunchIO`.
 """
 
+import math
+
 RESTORE_S = 5.0
 MAX_DT_S = 0.1
 
@@ -35,7 +37,9 @@ class WakeControl:
             return
         if r.towing:
             if self.saved is None:
-                self.saved = self.io.wake_effect()
+                saved = self.io.wake_effect()
+                # Not a number from X-Plane: its default, in full, to come back to.
+                self.saved = saved if math.isfinite(saved) else 1.0
                 self.log(f"tug's wake: {share:.0%} of X-Plane's on the glider while on tow "
                          f"(the pilot's setting {self.saved:.2f})")
             self._back_s = None

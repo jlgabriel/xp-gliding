@@ -320,8 +320,9 @@ class LaunchIO:
     flies, its pose and velocity written (9 writes); while our driver drives, the winch's speed
     and power (2 writes); a terrain probe under the tug once a second.
 
-    `missing`: the datarefs and commands this X-Plane does not have, which leave the tug and the
-    winch to X-Plane; `wake_missing`: the wake's multiplier missing, which leaves only the wake."""
+    `missing`: the datarefs and commands this X-Plane does not have, which leave the tug, the winch
+    and the wake to X-Plane; `winch_missing`: the winch's, which leave only the winch (and its
+    cable's length); `wake_missing`: the wake's multiplier missing, which leaves only the wake."""
 
     def __init__(self):
         missing = []
@@ -357,12 +358,14 @@ class LaunchIO:
         self._tug_att = tuple(ref("sim/multiplayer/position/plane1_" + c) for c in ("psi", "the", "phi"))
         self._tug_v = tuple(ref("sim/multiplayer/position/plane1_v_" + c) for c in "xyz")
         self._override = ref("sim/operation/override/override_planepath")
+        self._tow_release = command("sim/flight_controls/glider_tow_release")
+        self.missing = missing
+        missing = []  # the winch's, apart
         self._winch = tuple(ref("sim/world/winch/" + n) for n in (
             "winch_speed_knots", "winch_max_bhp", "winch_ramp_up_time_sec"))
         self._winch_length = ref("sim/world/winch/winch_initial_length")
-        self._tow_release = command("sim/flight_controls/glider_tow_release")
         self._winch_release = command("sim/flight_controls/winch_release")
-        self.missing = missing
+        self.winch_missing = missing
         self._wake = xp.findDataRef("sim/flightmodel/forces/wake_turbulence_effect")  # 0 to 1, on the pilot's aircraft
         self.wake_missing = self._wake is None
         self._r = LaunchReading()
@@ -403,9 +406,10 @@ class LaunchIO:
     @staticmethod
     def ai_planes_taken():
         """Another plugin controls the AI aircraft (`XPLMAcquirePlanes`): X-Plane's tug is not ours
-        to fly. Read once, when a tow is set up."""
+        to fly. Read when a tow is set up, and once a second while the tug is ours. X-Plane itself
+        (`XPLM_PLUGIN_XPLANE`, 0, in the SDK's documentation) is not another plugin."""
         _total, _active, controller = xp.countAircraft()
-        return controller is not None and controller != xp.NO_PLUGIN_ID
+        return controller is not None and controller not in (xp.NO_PLUGIN_ID, xp.PLUGIN_XPLANE)
 
     def fly_tug(self, own):
         """X-Plane stops moving AI plane 1 (the tug), or moves it again."""

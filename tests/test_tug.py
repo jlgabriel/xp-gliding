@@ -151,7 +151,8 @@ def test_abandoned_take_off_stops_on_the_runway():
 
 
 def test_terrain_rising_under_the_tug():
-    # Raise the ground under it high in the climb: it never flies lower than MIN_CLEAR_M over it.
+    # Raise the ground under it high in the climb: held HARD_CLEAR_M over it at once, it climbs back
+    # to MIN_CLEAR_M.
     p2 = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0)
     inp = T.TugInputs()
     inp.started = inp.taut = True
@@ -162,7 +163,11 @@ def test_terrain_rising_under_the_tug():
     assert p2.height_m > 150.0
     inp.ground_u = p2.u + 50.0
     p2.step(1 / 60, inp)
-    assert p2.u - p2.gear_m - inp.ground_u >= T.MIN_CLEAR_M - 1e-6
+    assert p2.u - p2.gear_m - inp.ground_u >= T.HARD_CLEAR_M - 1e-6
+    for _ in range(60 * 30):
+        p2.step(1 / 60, inp)
+        assert p2.u - p2.gear_m - inp.ground_u >= T.HARD_CLEAR_M - 1e-6
+    assert p2.u - p2.gear_m - inp.ground_u >= T.MIN_CLEAR_M - 0.5
 
 
 def test_taildragger_raises_its_tail():
@@ -265,3 +270,90 @@ def test_a_frame_without_numbers_leaves_the_tug_where_it_is():
     inp.wind_e = float("nan")
     where = (p.e, p.n, p.u, p.psi)
     assert p.step(1 / 60, inp) == () and (p.e, p.n, p.u, p.psi) == where
+
+
+def fly_over(ground, release_at_m=None, route="left_circuit", release_m=400.0, seconds=900.0, dt=1 / 60):
+    """A tow over ground_u = ground(along, right). Returns (pilot, trace of (t, phase, agl, du))."""
+    p = T.TugPilot(route, (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0, tow_kmh=110.0, release_m=release_m)
+    inp = T.TugInputs()
+    t, top_at, events, trace = 0.0, None, [], []
+    while t < seconds:
+        t += dt
+        inp.ground_u = ground(*p.runway_coords(p.e, p.n))
+        inp.started = t > 2.0
+        inp.taut = p.phase == T.SLACK and p.t_phase > 3.0
+        if p.phase in (T.ROLL, T.TOWING) and (p.speed > 20.0 or p.flying):
+            inp.glider_agl_m = max(1.5, p.height_m - 3.0)
+        if release_at_m is not None and p.phase == T.TOWING and p.u - p.gear_m - inp.ground_u >= release_at_m:
+            inp.released = True
+        if T.RELEASE_HEIGHT in events and top_at is None:
+            top_at = t
+        if top_at is not None and t - top_at > 10.0:
+            inp.released = True
+        u = p.u
+        events += p.step(dt, inp)
+        trace.append((t, p.phase, p.u - p.gear_m - inp.ground_u, p.u - u))
+        if p.phase == T.PARKED:
+            break
+    return p, trace
+
+
+@pytest.mark.parametrize("release_at_m", [5.0, 15.0])
+def test_released_low_it_climbs_before_turning_and_flies_its_circuit_up(release_at_m):
+    """Released at 5 m, the tug turned away at 30 degrees of bank 6 m over the ground and flew its
+    whole circuit there, never allowed to climb on the way back (Gemini's audit of 2.6.1)."""
+    p, trace = fly_over(lambda along, right: 100.0, release_at_m=release_at_m)
+    assert p.phase == T.PARKED
+    depart = [row for row in trace if row[1] == T.DEPART]
+    assert min(row[2] for row in depart) >= release_at_m - 0.5
+    assert max(row[2] for row in trace if row[1] == T.RETURN) >= T.CIRCUIT_M - 1.0
+    in_air = [row[3] for row in trace if row[1] in (T.TOWING, T.DEPART, T.RETURN, T.FINAL)]
+    assert max(abs(du) for du in in_air) < 0.2  # no jumps
+
+
+def test_low_down_it_does_not_bank_hard():
+    p = T.TugPilot("left_circuit", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0, tow_kmh=110.0)
+    inp = T.TugInputs()
+    inp.ground_u = 100.0
+    p.phase, p.u, p.speed, p.max_agl = T.TOWING, 101.5 + 8.0, 31.0, 8.0
+    inp.released = True
+    for _ in range(60 * 10):
+        p.step(1 / 60, inp)
+        if p.height_m < T.ROUTE_MIN_M - 1.0:
+            assert abs(p.phi) < 1.0
+
+
+@pytest.mark.parametrize("slope", [-0.015, -0.02, -0.03])
+def test_lands_on_a_runway_sloping_down(slope):
+    """Held at the height of the touchdown point, the tug floated over a runway sloping down, went
+    round and round and never landed (Gemini's audit of 2.6.1)."""
+    p, trace = fly_over(lambda along, right: 100.0 + slope * along)
+    assert p.phase == T.PARKED
+    assert T.RETURN not in [row[1] for row in trace if row[0] > next(r[0] for r in trace if r[1] == T.FINAL)]
+
+
+def test_going_round_again_low_it_does_not_jump():
+    """From final 15 m over the ground, its floor put it 45 m up in one frame (Gemini)."""
+    p = T.TugPilot("straight", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0, tow_kmh=110.0)
+    inp = T.TugInputs()
+    inp.ground_u = 100.0
+    p.phase, p.u, p.speed, p.max_agl = T.FINAL, 101.5 + 15.0, 25.0, 300.0
+    p.e, p.n = 0.0, 2500.0
+    us = [p.u]
+    for _ in range(60 * 60):
+        p.step(1 / 60, inp)
+        us.append(p.u)
+    assert p.phase in (T.RETURN, T.FINAL)
+    assert max(abs(b - a) for a, b in zip(us, us[1:])) < 0.2
+    assert max(us) - 101.5 > 100.0  # and climbs back to its circuit
+
+
+def test_over_a_steep_slope_it_climbs_without_jumping():
+    """Ground rising faster than the tug climbs: it climbs as fast as it can, and is held at
+    HARD_CLEAR_M only once that is not enough, not put MIN_CLEAR_M up at once."""
+    hill = lambda along, right: 100.0 + max(0.0, along - 3000.0) * 0.12
+    p, trace = fly_over(hill, route="straight", release_m=300.0, seconds=200.0)
+    flying = [row for row in trace if row[1] == T.TOWING and row[0] > 60.0]
+    assert min(row[2] for row in flying) >= T.HARD_CLEAR_M - 1e-6
+    climbs = [row[3] for row in flying]
+    assert max(climbs) * 60.0 < 0.12 * 33.0 + 0.5  # never faster than the slope itself

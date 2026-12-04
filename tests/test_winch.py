@@ -288,3 +288,33 @@ def test_a_frame_without_numbers_changes_nothing():
     inp.ias_kmh, inp.force_n, inp.angle_deg, inp.height_m = float("nan"), 6000.0, 30.0, 100.0
     assert d.step(1 / 60, inp) == () and d.bhp == bhp
     assert math.isfinite(d.accel) and math.isfinite(d.trim)
+
+
+@pytest.mark.parametrize("fps", [20, 60, 120])
+def test_the_ground_runs_pull_held_the_same_at_any_frame_rate(fps):
+    """Held under the pull, the power fell faster at a higher frame rate, then went back to full
+    in one frame once the pull eased: 0.5 bhp to 207 at 120 fps (Gemini's audit of 2.6.1)."""
+    dt = 1 / fps
+    d = W.WinchDriver(MASS, 107.0)
+    driven(d, 1, force=0.0, dt=dt)
+    driven(d, round(2.0 * fps), force=800.0, dt=dt)  # "all out" and up to the ground run's power
+    full = W.GROUND_POWER_SHARE * d.climb_w / W.WATT_PER_BHP
+    assert d.bhp == pytest.approx(full)
+    over = 0.8 * d.weak_link_n  # over TENSION_SHARE for 0.3 s
+    driven(d, round(0.3 * fps), force=over, dt=dt)
+    expected = full * (W.TENSION_SHARE / 0.8) ** (0.3 / W.TENSION_CUT_S)
+    assert d.bhp == pytest.approx(expected, rel=0.02)
+    bhps = [d.bhp]
+    for _ in range(round(2.0 * fps)):
+        driven(d, 1, force=800.0, dt=dt)
+        bhps.append(d.bhp)
+    ramp = (full - W.SLACK_BHP) / W.ALL_OUT_S  # bhp a second
+    assert max(b - a for a, b in zip(bhps, bhps[1:])) <= ramp * dt + 1e-6
+    assert bhps[-1] == pytest.approx(full)  # back up in under ALL_OUT_S
+
+
+@pytest.mark.parametrize("fps", [20, 60, 120])
+@pytest.mark.parametrize("mass,k", [(541.0, 2500.0), (750.0, 600.0), (750.0, 2500.0)])
+def test_no_weak_link_on_the_ground_run_at_any_frame_rate(fps, mass, k):
+    rows, events, vw, d = launch(mass=mass, k_cable=k, dt=1 / fps)
+    assert W.WEAK_LINK not in [e for _, e in events]

@@ -54,6 +54,7 @@ SPEED_GAIN_I = 0.004  # and per km/h and second, accumulated
 POWER_RATE = 0.25  # the power grows by at most this share of the climb's power a second
 POWER_CUT_RATE = 2.0  # and drops by at most this: a driver throttles back quickly
 TENSION_SHARE = 0.75  # of the weak link: the driver keeps the pull under this
+TENSION_CUT_S = 1.0 / 60.0  # on the ground run, the power cut by limit/force every this long while over it
 SPEED_MODE_SHARE = 0.8  # from this share of the winch speed the power follows the airspeed
 LEAD_S = 2.5  # the driver watches the glider gather speed: the airspeed it will have this much later
 ACCEL_TAU_S = 0.3  # the acceleration, smoothed over this
@@ -127,7 +128,7 @@ class WinchDriver:
     def set_glider(self, mass_kg, winch_kmh=DEFAULT_WINCH_KMH):
         """The glider's numbers, again before the launch: X-Plane adds the payload a few frames after
         a flight loads (an ASK 21 read 361 kg, then 541 kg; 2026-12-03)."""
-        self.mass_kg = float(mass_kg) if mass_kg and mass_kg == mass_kg and mass_kg > 0 else 500.0
+        self.mass_kg = float(mass_kg) if mass_kg and math.isfinite(mass_kg) and mass_kg > 0 else 500.0
         self.winch_kmh = float(winch_kmh)
         self.weak_link_n = weak_link_n(self.mass_kg)
         # The climb's power: the glider's weight lifted at its winch speed, a share of it.
@@ -189,9 +190,15 @@ class WinchDriver:
             start = min(full, SLACK_BHP * WATT_PER_BHP)
             want = start + (full - start) * min(1.0, self.t_phase / ALL_OUT_S)
             limit = TENSION_SHARE * self.weak_link_n
-            if inp.force_n > limit:  # X-Plane's cable is elastic: a jerk on the ground breaks the link
-                want = min(want, self.power_w * limit / inp.force_n)
-            self.power_w = want
+            if inp.force_n > limit:
+                # X-Plane's cable is elastic: a jerk on the ground breaks the link. The power is
+                # cut by limit/force every TENSION_CUT_S, the same at any frame rate.
+                cut = (limit / inp.force_n) ** min(dt / TENSION_CUT_S, 6.0)
+                self.power_w = min(want, self.power_w * cut)
+            else:
+                # Back up no faster than the ramp itself: not all at once as the pull eases.
+                up = (full - start) / ALL_OUT_S * dt
+                self.power_w = min(want, self.power_w + up)
             self.trim = GROUND_POWER_SHARE - 1.0
             self.flying_speed = inp.ias_kmh >= SPEED_MODE_SHARE * self.winch_kmh
         else:
@@ -212,7 +219,10 @@ class WinchDriver:
                 want = min(want, self.power_w * limit / inp.force_n)
             up, down = POWER_RATE * self.climb_w * dt, POWER_CUT_RATE * self.climb_w * dt
             self.power_w += max(-down, min(up, want - self.power_w))
-        self.bhp = min(MAX_BHP, self.power_w / WATT_PER_BHP)
+        # No more than the winch gives: held above it, a heavy glider's power was slow to come down
+        # when it sped up (Gemini's audit of 2.6.1).
+        self.power_w = min(self.power_w, MAX_BHP * WATT_PER_BHP)
+        self.bhp = self.power_w / WATT_PER_BHP
         # What breaks or lets go.
         self.over_s = self.over_s + dt if inp.force_n > self.weak_link_n else 0.0
         if self.over_s >= WEAK_LINK_HOLD_S:

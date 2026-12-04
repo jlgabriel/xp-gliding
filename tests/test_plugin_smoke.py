@@ -120,6 +120,7 @@ def make_fake_xp(tmp_path, data):
     xp.commands_run = []
     xp.findCommand = lambda name: name
     xp.NO_PLUGIN_ID = -1
+    xp.PLUGIN_XPLANE = 0
     xp.countAircraft = lambda: (2, 2, data.get("ai_controller", -1))
     xp.commandOnce = xp.commands_run.append
     xp.spoken = []
@@ -3014,6 +3015,66 @@ def test_a_cable_too_short_to_be_seen_is_not_used(plugin):
     pi, xp, data = plugin
     dataref(xp, "winch_cable_m", 150.0)
     assert data["sim/world/winch/winch_initial_length"] == 1425.0
+
+
+def test_the_winch_cable_is_xplanes_for_an_aircraft_we_leave_alone_or_after_an_error(plugin):
+    """Ours stayed written with a powered aircraft loaded, or after the launches stopped on an error
+    (ChatGPT's audit of 2.6.1)."""
+    pi, xp, data = plugin
+    length = "sim/world/winch/winch_initial_length"
+    choose(xp, "Winch cable length", "1000 m")
+    assert pi.eligible and data[length] == 1000.0
+    native, pi.native_glider = pi.native_glider, False
+    pi.settings.gliders_only = True
+    pi.update_eligibility()
+    assert not pi.eligible and data[length] == 1425.0
+    pi.native_glider = native
+    pi.update_eligibility()
+    assert pi.eligible and data[length] == 1000.0
+    pi.launch_stopped("a test")
+    assert data[length] == 1425.0
+    pi.XPluginDisable()
+    pi.XPluginEnable()
+    assert data[length] == 1000.0
+
+
+def test_a_cable_too_short_is_said_once(plugin, capsys):
+    pi, xp, data = plugin
+    dataref(xp, "winch_cable_m", 150.0)
+    dataref(xp, "winch_cable_m", 160.0)
+    assert capsys.readouterr().out.count("too short to be seen as a winch launch") == 1
+
+
+def test_without_the_winchs_datarefs_the_tug_still_flies(plugin, monkeypatch):
+    """A winch dataref missing left the tug and the wake to X-Plane too, and the cable's length was
+    tried and failed in the log at each flight (Gemini's audit of 2.6.1)."""
+    pi, xp, data = plugin
+    from xp_gliding.adapter import xpio
+    find = xp.findDataRef
+    monkeypatch.setattr(xp, "findDataRef", lambda name: None if name == "sim/world/winch/winch_max_bhp" else find(name))
+    io = xpio.LaunchIO()
+    assert io.missing == [] and io.winch_missing == ["sim/world/winch/winch_max_bhp"]
+    pi.launch_io.winch_missing = io.winch_missing
+    pi.native_cable_m = None
+    choose(xp, "Winch cable length", "1000 m")
+    assert data["sim/world/winch/winch_initial_length"] == 1425.0  # not tried
+    data.update({
+        "sim/flightmodel/position/y_agl": 0.5,
+        "sim/flightmodel/position/local_y": 916.0,
+        "sim/flightmodel/misc/line_aircraft_xyz": [0.0, 916.0, -3.0],
+        "sim/flightmodel/misc/line_payload_xyz": [0.0, 916.5, -57.0],
+        "sim/multiplayer/position/plane1_x": 0.0, "sim/multiplayer/position/plane1_y": 916.5,
+        "sim/multiplayer/position/plane1_z": -60.0,
+    })
+    launch_frame(pi)
+    assert pi.tug.pilot is not None and not pi.launch_failed
+
+
+def test_a_route_from_a_script_shows_in_the_menu_at_once(plugin):
+    pi, xp, data = plugin
+    from xp_gliding.adapter.tug import ROUTE_CHOICES
+    dataref(xp, "tow/route_choice", ROUTE_CHOICES.index("left_circuit"))
+    assert checked(xp, "Tow route") == ["Left circuit over the field"]
 
 
 def test_the_tug_winch_and_wake_go_back_each_on_its_own(plugin):
