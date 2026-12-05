@@ -20,8 +20,8 @@ import types
 import pytest
 
 from xp_gliding.engine.areas import factors as area_factors
-from xp_gliding.engine.airstart import pick_cloud
-from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps
+from xp_gliding.engine.airstart import KEEP_MARGIN_M, pick_cloud, thermal_key
+from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps, thinning_from
 from xp_gliding.engine.field import INHERIT_KEY, SPOT_KEY, sky_named
 from xp_gliding.engine.geo import LocalFrame
 
@@ -4086,6 +4086,28 @@ def test_cumulus_that_comes_with_real_weather_after_its_readings_makes_a_new_sky
     pi.stop_radar()
 
 
+def test_bad_looks_at_the_cloud_layers_start_the_cumulus_wait_again(cloud_map, capsys):
+    """A look whose layers have a problem tells nothing: the wait starts again after it, not from
+    the look before. Past `CUMULUS_TURN_S` of bad looks, the first good one made a new sky at once
+    (ChatGPT's review, 2026-12-05)."""
+    env = cloud_map
+    pi = env.pi
+    real_blue_sky_read_twice(env)
+    hold = sys.modules["xp_gliding.adapter.plugin"].CUMULUS_TURN_S
+    for where in ("aircraft", "region"):
+        cumulus_weather(env.data, where=where)
+    weather_looked_at(env)  # the wait starts
+    env.data["sim/weather/aircraft/cloud_coverage_percent"] = [float("nan"), 0.0, 0.0]
+    weather_looked_at(env, times=int(hold // 5.5) + 2)
+    cumulus_weather(env.data)
+    capsys.readouterr()
+    weather_looked_at(env)
+    assert "a cumulus layer" not in capsys.readouterr().out
+    assert pi.injector.plan.day.blue and not env.sockets
+    weather_looked_at(env, times=int(hold // 5.5) + 1)
+    assert "a cumulus layer came to the aircraft" in capsys.readouterr().out
+
+
 def test_a_cumulus_cover_that_wavers_makes_no_new_sky(cloud_map, capsys):
     env = cloud_map
     pi = env.pi
@@ -4692,7 +4714,16 @@ def test_the_tug_flies_to_the_thermals_of_x_planes_clouds(cloud_map):
     assert th is not None
     lat, lon = inj.drift.to_ground(*inj.frame.to_latlon(th.e, th.n))
     x, _, z = pi.launch_io.local_of(lat, lon)
-    assert pi.tug_cloud() == (x, z)
+    assert pi.tug_cloud() == (x, z, thermal_key(th))
+    # Kept while its cloud lasts, though another is nearer (ChatGPT's review, 2026-12-05).
+    params = pi.clouds.planner.params
+    e, n = inj.frame.to_enu(*inj.drift.to_air(s.lat, s.lon))
+    reach = math.hypot(th.e - e, th.n - n) + KEEP_MARGIN_M
+    others = [o for o in thermals if o is not th and s.sky_t_s < thinning_from(o, params)
+              and math.hypot(o.e - e, o.n - n) < reach]
+    assert others, [(round(math.hypot(o.e - e, o.n - n)), round(thinning_from(o, params) - s.sky_t_s))
+                    for o in thermals]
+    assert pi.tug_cloud(thermal_key(others[0]))[2] == thermal_key(others[0])
 
 
 def test_a_route_from_a_script_shows_in_the_menu_at_once(plugin):

@@ -25,6 +25,9 @@ HEIGHT_SHARE = 0.6  # of the way from the ground to the cloud's base
 MIN_AGL_M = 300.0
 MIN_LEFT_S = 300.0  # at full strength at least this much longer
 SPEED_MS = 27.0  # about 97 km/h, the ASK 21's speed between thermals
+# The tug leaves the cloud it flies to for another only this much nearer: never one near its circle
+# (350 m round, 1.2 km at most), but a cloud near the field met on the way to a far one.
+KEEP_MARGIN_M = 1500.0
 
 
 def pick_cloud(thermals, e, n, t, params, min_left_s=MIN_LEFT_S):
@@ -40,6 +43,33 @@ def pick_cloud(thermals, e, n, t, params, min_left_s=MIN_LEFT_S):
         r = math.hypot(th.e - e, th.n - n)
         if r < best_r:
             best, best_r = th, r
+    return best, best_r
+
+
+def thermal_key(th):
+    """What tells one thermal from another across looks: its place and birth, fixed for its life
+    (the object itself is made anew when its tile is loaded again)."""
+    return th.lat, th.lon, th.birth
+
+
+def keep_cloud(thermals, kept, e, n, t, params, min_left_s=MIN_LEFT_S):
+    """The thermal the tug flies to on its clouds route: (thermal, distance m), or (None, inf).
+
+    The one it already flies to (`kept`, its `thermal_key`, or None) while that is still there, its
+    cloud not yet thinning, and no cloud worth flying to is `KEEP_MARGIN_M` nearer; else the nearest
+    worth flying to (`pick_cloud`). The nearest alone, looked at again every few seconds, swapped
+    thermals in mid-circle: circling one at 350 m, another 400 m from it came nearer, and the tug
+    went A, B, A, B (ChatGPT's review, 2026-12-05). Kept with no margin, the tug flew on to a cloud
+    9.7 km away, the nearest when it took it, past one 2 km from the field that X-Plane's second
+    cloud map brought (seen in X-Plane the same evening).
+    """
+    thermals = list(thermals)
+    best, best_r = pick_cloud(thermals, e, n, t, params, min_left_s)
+    if kept is not None:
+        for th in thermals:
+            if thermal_key(th) == kept and t < thinning_from(th, params):
+                r = math.hypot(th.e - e, th.n - n)
+                return (th, r) if best_r > r - KEEP_MARGIN_M else (best, best_r)
     return best, best_r
 
 

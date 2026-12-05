@@ -1,7 +1,7 @@
 import math
 
 from xp_gliding.engine import airstart as a
-from xp_gliding.engine.clouds import CloudParams
+from xp_gliding.engine.clouds import CloudParams, thinning_from
 from xp_gliding.engine.field import Thermal
 
 PARAMS = CloudParams()
@@ -25,6 +25,55 @@ def test_skips_a_young_thermal_and_one_about_to_fade():
     good = thermal(3000.0, 0.0)
     th, _ = a.pick_cloud([young, fading, good], 0.0, 0.0, 300.0, PARAMS)
     assert th is good
+
+
+def test_the_tug_keeps_its_cloud_while_circling_near_another():
+    """Circling A at 350 m, B 400 m from A is nearer on part of the circle: the tug stays on A
+    all the way round (ChatGPT's review, 2026-12-05)."""
+    a_th, b_th = thermal(0.0, 0.0), thermal(400.0, 0.0)
+    b_th.lat += 0.004
+    th, _ = a.keep_cloud([a_th, b_th], None, -1000.0, 0.0, 300.0, PARAMS)
+    assert th is a_th
+    kept = a.thermal_key(th)
+    for k in range(36):
+        angle = math.radians(10.0 * k)
+        e, n = 350.0 * math.cos(angle), 350.0 * math.sin(angle)
+        assert a.keep_cloud([a_th, b_th], kept, e, n, 300.0, PARAMS)[0] is a_th
+    assert a.pick_cloud([a_th, b_th], 350.0, 0.0, 300.0, PARAMS)[0] is b_th  # nearest alone swaps
+
+
+def test_the_tug_takes_another_cloud_once_its_own_thins_or_goes():
+    a_th, b_th = thermal(0.0, 0.0), thermal(400.0, 0.0, life=3000.0)
+    b_th.lat += 0.004
+    kept = a.thermal_key(a_th)
+    thin = thinning_from(a_th, PARAMS)
+    assert a.keep_cloud([a_th, b_th], kept, 0.0, 0.0, thin - 1.0, PARAMS)[0] is a_th  # mature or not
+    assert a.keep_cloud([a_th, b_th], kept, 0.0, 0.0, thin + 1.0, PARAMS)[0] is b_th  # A thins
+    assert a.keep_cloud([b_th], kept, 0.0, 0.0, thin - 1.0, PARAMS)[0] is b_th  # A gone
+    assert a.keep_cloud([a_th], kept, 0.0, 0.0, thin + 1.0, PARAMS) == (None, math.inf)
+
+
+def test_the_tug_leaves_a_far_cloud_for_one_much_nearer():
+    """Kept with no margin, the tug flew on to a cloud 9.7 km away past one 2 km from the field
+    that X-Plane's second cloud map brought (seen in X-Plane, 2026-12-05)."""
+    far, near = thermal(0.0, 9700.0), thermal(1900.0, 0.0)
+    near.lat += 0.004
+    kept = a.thermal_key(far)
+    assert a.keep_cloud([far, near], kept, 0.0, 0.0, 300.0, PARAMS)[0] is near
+    closer = thermal(0.0, 8500.0)  # nearer, but not by the margin
+    closer.lat += 0.004
+    assert a.keep_cloud([far, closer], kept, 0.0, 0.0, 300.0, PARAMS)[0] is far
+    for d in (300.0, 0.0):  # 1.2 km from it, the farthest it circles, another as near as can be
+        other = thermal(d, 8500.0)
+        other.lat += 0.004
+        assert a.keep_cloud([far, other], kept, 0.0, 9700.0 - 1200.0, 300.0, PARAMS)[0] is far
+
+
+def test_a_thermal_is_told_by_its_place_and_birth_not_the_object():
+    th = thermal(0.0, 0.0)
+    again = thermal(5.0, 5.0)  # the same thermal, its tile loaded again
+    assert a.thermal_key(th) == a.thermal_key(again)
+    assert a.keep_cloud([again], a.thermal_key(th), 0.0, 0.0, 300.0, PARAMS)[0] is again
 
 
 def test_none_when_nothing_fits():

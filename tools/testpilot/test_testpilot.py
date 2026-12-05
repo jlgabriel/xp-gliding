@@ -151,3 +151,28 @@ def test_a_mission_gives_the_logger_back(monkeypatch):
     for f, args in registered:
         f(*args)
     assert api.auto == 1
+
+
+def test_the_tow_check_passes_a_circle_round_one_thermal_only():
+    """check_xpsky_tow passed a tug parked near a thermal (ChatGPT's review, 2026-12-05): now the
+    tug has to go round one thermal, flying, within `CIRCLING_M`."""
+    from check_xpsky_tow import Sweep
+    circle = Sweep([(0.0, 0.0), (400.0, 0.0)])  # a second thermal 400 m off, as near on part of it
+    for k in range(80):
+        a = math.radians(5.0 * k)
+        circle.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
+    assert circle.best >= 360.0 and circle.which == 0
+    past = Sweep([(0.0, 0.0)])
+    for k in range(200):
+        past.add(-2000.0 + 20.0 * k, 100.0, True)
+    assert past.best < 180.0  # a straight line by it
+    parked = Sweep([(0.0, 0.0)])
+    for _ in range(200):
+        parked.add(50.0, 50.0, False)
+    assert parked.best == 0.0
+    away = Sweep([(0.0, 0.0)])
+    for k in range(80):
+        a = math.radians(5.0 * k)
+        r = 350.0 if k % 20 else 1500.0  # out of reach now and then: from nothing again
+        away.add(r * math.sin(a), r * math.cos(a), True)
+    assert away.best < 100.0

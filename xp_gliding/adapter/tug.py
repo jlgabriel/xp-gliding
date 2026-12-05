@@ -80,7 +80,8 @@ class TugStatus:
 
 class TugControl:
     """io: `xpio.LaunchIO` or a stand-in; say: tells the pilot (on screen and spoken); log: the
-    log; cloud: a function giving the local (x, z) of the cloud to fly to, or None."""
+    log; cloud: a function of the thermal flown to (its key, or None) giving the cloud to fly to,
+    (local x, z, its thermal's key), or None (`Plugin.tug_cloud`)."""
 
     def __init__(self, io, say, log, cloud=None, rng=None):
         self.io = io
@@ -99,6 +100,7 @@ class TugControl:
         self._next_ai = 0.0
         self._next_target = 0.0
         self._cloud_said = False
+        self.target_key = None  # the thermal the tug flies to on its clouds route, kept while it lasts
         self._clock = 0.0
         self._asked = None  # the route chosen in the menu when the tug became ours
 
@@ -172,6 +174,7 @@ class TugControl:
         self._next_probe = self._next_ai = self._clock + PROBE_PERIOD_S
         self._next_target = 0.0
         self._cloud_said = False
+        self.target_key = None
         self.log(f"tug pilot: ours, route {route}, tow at {tow_kmh:.0f} km/h (glider stall {stall_kmh:.0f} km/h, "
                  f"{mass:.0f} kg), release at {release_m:.0f} m")
 
@@ -196,12 +199,14 @@ class TugControl:
             inp.ground_u = gy if gy is not None else inp.ground_u
         if p.route == "clouds" and p.phase == TOWING and self.cloud is not None and self._clock >= self._next_target:
             self._next_target = self._clock + TARGET_PERIOD_S
-            where = self.cloud()
-            before, inp.target = inp.target, None if where is None else (where[0], -where[1])
-            if not self._cloud_said or (before is None) != (inp.target is None):  # said at first and on a change
-                self._cloud_said = True
+            where = self.cloud(self.target_key)
+            before, inp.target = self.target_key, None if where is None else (where[0], -where[1])
+            self.target_key = None if where is None else where[2]
+            if not self._cloud_said or self.target_key != before:  # said at first and on every change
+                said, self._cloud_said = self._cloud_said, True
                 self.log("tug pilot: " + ("no cloud to fly to, out along the runway" if inp.target is None else
-                                          f"to a cloud {math.hypot(inp.target[0] - p.e, inp.target[1] - p.n) / 1000:.1f} km away"))
+                                          f"to {'another' if said and before is not None else 'a'} cloud "
+                                          f"{math.hypot(inp.target[0] - p.e, inp.target[1] - p.n) / 1000:.1f} km away"))
         for event in p.step(dt, inp):
             self._event(event, p)
         ve, vn, vu = p.velocity(inp)

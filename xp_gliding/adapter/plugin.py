@@ -93,7 +93,7 @@ from .computer import Computer
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
 from .core import AircraftState, Injection, Injector, NativeThermalGuard, wind_layers
-from ..engine.airstart import SPEED_MS, clouds_from, pick_cloud, place_near, start_height_m
+from ..engine.airstart import SPEED_MS, clouds_from, keep_cloud, pick_cloud, place_near, start_height_m, thermal_key
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
@@ -1256,7 +1256,7 @@ class PythonInterface:
                 json.dump({"lat": s.lat, "lon": s.lon, "sky_t_s": s.sky_t_s, "zi_m": injector.zi_m,
                            "spots": self.xpsky.spots, "thermals": found}, f)
             print(f"{TAG} write_thermals: {len(found)} thermals ({sum(t['spot'] for t in found)} from cloud spots) "
-                  f"to {path}; the tug's cloud {self.tug_cloud()}")
+                  f"to {path}; the tug's cloud {self.tug_cloud(self.tug.target_key)}")
             if injector.spots is not None:
                 self.write_cloud_map(injector.spots)
         except Exception:
@@ -1885,7 +1885,9 @@ class PythonInterface:
         flight under cumulus that came after its readings, and no cloud map was asked for
         (ChatGPT's review, 2026-12-05). Then the weather is read again, a new sky, as the pilot's
         change makes one; the guard's rate is not touched, it is the same weather. A look whose
-        layers have a problem tells nothing. True in the update it is acted on."""
+        layers have a problem tells nothing, so the wait starts again after it: past 30 s of bad
+        looks, the first good one acted at once (ChatGPT's review, 2026-12-05). True in the update
+        it is acted on."""
         plan = self.injector.plan
         if plan is None:
             self.cumulus_turn = None
@@ -1893,6 +1895,7 @@ class PythonInterface:
         problems = []
         layers = cloud_layers(self.io.cloud_layers(), problems)[0]
         if problems:
+            self.cumulus_turn = None
             return False
         cumulus = any(layer.is_cumulus for layer in layers)
         if cumulus != plan.day.blue:
@@ -2100,12 +2103,13 @@ class PythonInterface:
         except Exception:
             print(f"{TAG} the winch cable's length could not be set, ignored:\n" + traceback.format_exc())
 
-    def tug_cloud(self):
-        """Where the tug flies on the clouds route: the local (x, z) of the nearest cloud worth flying
-        to, as for *Put me near a cloud*, or None while there is none. In X-Plane's sky the clouds
-        are X-Plane's: the thermals its cloud maps fired under them (`ThermalField.spot_thermals`),
-        never our catalog, which a Normal flight before may have left behind (Gemini's and
-        ChatGPT's audits, 2026-12-05)."""
+    def tug_cloud(self, kept=None):
+        """Where the tug flies on the clouds route: (local x, z, the thermal's `thermal_key`), or
+        None while there is no cloud to fly to. The thermal it flies to already (kept: its key, or
+        None) while its cloud lasts, else the nearest cloud worth flying to, as for *Put me near a
+        cloud* (`keep_cloud`). In X-Plane's sky the clouds are X-Plane's: the thermals its cloud
+        maps fired under them (`ThermalField.spot_thermals`), never our catalog, which a Normal
+        flight before may have left behind (Gemini's and ChatGPT's audits, 2026-12-05)."""
         st = self.settings
         if not (st.enabled and self.eligible and st.thermals_enabled and not self.failed):
             return None
@@ -2124,12 +2128,12 @@ class PythonInterface:
             thermals = self.clouds.thermals()
         drift, t = injector.drift, s.sky_t_s
         e, n = frame.to_enu(*drift.to_air(s.lat, s.lon))
-        th, _ = pick_cloud(thermals, e, n, t, self.clouds.planner.params)
+        th, _ = keep_cloud(thermals, kept, e, n, t, self.clouds.planner.params)
         if th is None:
             return None
         lat, lon = drift.to_ground(*frame.to_latlon(th.e, th.n))
         x, _, z = self.launch_io.local_of(lat, lon)
-        return x, z
+        return x, z, thermal_key(th)
 
     def tow_stopped(self, where):
         """An error in the tow rope: X-Plane's line back, the rope stopped until re-enabled."""
