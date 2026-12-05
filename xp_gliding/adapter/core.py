@@ -668,6 +668,8 @@ class Injector:
         """A field for the sky of the moment, with its origin at (lat, lon), nothing loaded yet."""
         st = self.settings
         sky = sky_named(self.sky_name)
+        if self.plan is not None:
+            sky = sky.with_carrier_stretch(self.plan.stretch)  # the level's width under X-Plane's clouds
         if spots is not None:
             sky = sky.without_carriers()  # the clouds are X-Plane's, and its spots carry them
         # In X-Plane's sky the depth is its weather's, whole from the start: X-Plane draws its clouds

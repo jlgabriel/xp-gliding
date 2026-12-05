@@ -323,17 +323,25 @@ def wind_at(height_m, layers):
 # --- Stage 2: the sky laid out in the weather ---------------------------------------------------
 
 # The three levels of difficulty (spec: Difficulty). The weather sets the envelope; a level lays the
-# sky out in it with knobs the engine has: the thermals' width (a sky profile), the strength when the
-# pilot set no thermal rate, the good and bad areas, the sharper edges. First guesses, to fly.
+# sky out in it with knobs the engine has: the thermals' width (a sky profile and the stretch of the
+# thermals under X-Plane's clouds), the strength when the pilot set no thermal rate, the good and bad
+# areas, the sharper edges. First guesses, to fly.
 LEVELS = ("low", "medium", "high")
 LEVEL_KNOBS = {
-    # sky profile, w* at zi 2000 m with no rate set, areas, sharper edges
-    "low": ("wide_carriers", 3.5, False, False),
-    "medium": ("medium_carriers", 3.0, True, False),
+    # sky profile, stretch, w* at zi 2000 m with no rate set, areas, sharper edges
+    "low": ("wide_carriers", 2.5, 3.5, False, False),
+    "medium": ("medium_carriers", 2.0, 3.0, True, False),
     # Not the narrow sky "as the paper": it keeps every thermal without a cloud, so it is dense
     # (6607 alive within 10 km at zi 1100 m, seen 2026-11-29), where high is to be sparse.
-    "high": ("medium_carriers", 2.5, True, True),
+    "high": ("medium_carriers", 1.5, 2.5, True, True),
 }
+# The stretch: how much wider than Allen's a thermal under one of X-Plane's clouds is, shape and
+# all (`field.SkyProfile`). Wider in X-Plane's sky than in the other mode's skies (Juan Luis,
+# 2026-12-03): under a low base on medium at 1.5 a circle 50 m off the core no longer climbed,
+# and he never got up. At a base 1300 m above the ground an ASK 21 centred in a small thermal low
+# down climbs about the same at any of these widths, but still climbs 30 m off centre at 1.5,
+# 70 m at 2.0 and 105 m at 2.5. Fewer of them under a cloud keep the ground they cover, and the
+# sink between, about as before (`cloudmap.LEVEL_SPOTS`).
 WSTAR_RANGE = (1.5, 5.0)  # weaker is not flown by a trainer; stronger is not what a pilot meant
 ZI_REF_M = 2000.0
 CORE_AT = 0.5  # the pilot's rate is the core of a mature thermal halfway up to the base
@@ -351,7 +359,7 @@ class SkyPlan:
       rate over what Allen's profile gives there per unit w* (0.93 at zi 2000 m). With none, the level's w* at zi 2000 m, as w* grows with zi^(1/3)
       for the same sun. Both within `WSTAR_RANGE`. The daily cycle and the shade of X-Plane's
       clouds and rain act on it after, as in the other mode.
-    - **Layout:** the level's sky profile, areas and edges.
+    - **Layout:** the level's sky profile and stretch, areas and edges.
     Pure: the adapter reads the weather and gives the day.
     """
 
@@ -360,7 +368,7 @@ class SkyPlan:
             level = "medium"
         self.day = day
         self.level = level
-        self.sky, self.wstar_ref, self.areas, self.edges = LEVEL_KNOBS[level]
+        self.sky, self.stretch, self.wstar_ref, self.areas, self.edges = LEVEL_KNOBS[level]
         self.rate_ms = day.thermal_rate_ms
 
     @property

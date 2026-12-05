@@ -253,6 +253,11 @@ class SkyProfile:
         return SkyProfile(self.carrier_stretch, self.carrier_gain, self.blue_keep, self.blue_gain,
                           self.blue_stretch, self.cloud_base_zzi, carrier_keep=0.0)
 
+    def with_carrier_stretch(self, stretch):
+        """The same sky with the thermals that carry a cloud widened by `stretch` instead."""
+        return SkyProfile(stretch, self.carrier_gain, self.blue_keep, self.blue_gain,
+                          self.blue_stretch, self.cloud_base_zzi, self.carrier_keep)
+
     @property
     def max_stretch(self):
         return max(self.carrier_stretch, self.blue_stretch)

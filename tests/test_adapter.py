@@ -309,6 +309,22 @@ def test_the_sky_comes_from_the_settings_by_name():
     assert other.field.config.sky is sky_named("default")
 
 
+def test_x_planes_sky_widens_its_thermals_by_the_levels_stretch():
+    """The level's stretch replaces its profile's for the field; the profile itself, shared with
+    the other mode's Sky menu, is left as it was."""
+    from types import SimpleNamespace
+    from xp_gliding.engine.xpsky import LEVEL_KNOBS
+    inj_ = injector()
+    for sky, stretch, *_ in LEVEL_KNOBS.values():
+        inj_.plan = SimpleNamespace(sky=sky, stretch=stretch)  # what _new_field reads of a SkyPlan
+        field = inj_._new_field(state(), KHOB[0], KHOB[1], False, None, None)
+        assert field.config.sky.carrier_stretch == stretch
+        assert field.config.sky.cloud_base_zzi == sky_named(sky).cloud_base_zzi
+    assert (sky_named("wide_carriers").carrier_stretch, sky_named("medium_carriers").carrier_stretch) == (2.0, 1.5)
+    inj_.plan = None
+    assert inj_._new_field(state(), KHOB[0], KHOB[1], False, None, None).config.sky is sky_named("wide_carriers")
+
+
 def test_lift_does_not_change_when_the_origin_moves():
     inj_ = injector()
     inj_.settings.recentre_m = 1000.0  # below what config.json may give, as a tool's dataref can

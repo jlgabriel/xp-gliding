@@ -1238,7 +1238,7 @@ class PythonInterface:
             found = []
             for th, r in field.alive_within(e0, n0, s.sky_t_s, 15000.0):
                 lat, lon = injector.drift.to_ground(*injector.frame.to_latlon(th.e, th.n))
-                found.append({"lat": lat, "lon": lon, "spot": is_spot(th), "distance_m": r,
+                found.append({"lat": lat, "lon": lon, "spot": is_spot(th), "distance_m": r, "stretch": th.stretch,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
                                                        injector.wstar_ms, injector.zi_m)})
             path = os.path.join(self.output_folder, "thermals.json")

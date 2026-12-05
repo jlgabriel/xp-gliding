@@ -210,6 +210,7 @@ def test_the_levels_lay_the_sky_out_wider_to_narrower_and_rougher():
     day = Day(weather(CUMULUS))
     low, medium, high = (SkyPlan(day, level) for level in LEVELS)
     assert (low.sky, medium.sky, high.sky) == ("wide_carriers", "medium_carriers", "medium_carriers")
+    assert (low.stretch, medium.stretch, high.stretch) == (2.5, 2.0, 1.5)  # wider than the other mode's
     assert (low.areas, low.edges) == (False, False)
     assert (high.areas, high.edges) == (True, True)
     assert SkyPlan(day, "nonsense").level == "medium"

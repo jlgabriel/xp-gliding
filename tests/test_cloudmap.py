@@ -26,7 +26,7 @@ def config(sky=None, **kw):
     return f.FieldConfig(seed=7, day=DAY, zi_m=2000.0, sky=sky, **kw)
 
 
-MEDIUM = cm.LEVEL_SPOTS["medium"]
+THREE = (3, 0.7)  # three spots in a cell all cloud: these tests check the counting, not a level
 ONE = (1, 0.9)  # one spot a cell, working 0.9 of the time
 
 
@@ -38,7 +38,7 @@ def test_a_cell_holds_more_spots_the_more_cloud_it_has():
     assert cm.spots_in(0.3, 3) == 3
     assert cm.spots_in(0.9, 4) == 4
     assert cm.spots_in(float("nan"), 3) == 0
-    assert [cm.LEVEL_SPOTS[k][0] for k in ("low", "medium", "high")] == [4, 3, 2]
+    assert [cm.LEVEL_SPOTS[k][0] for k in ("low", "medium", "high")] == [2, 2, 2]
 
 
 def test_a_map_made_a_part_at_a_time_is_the_one_made_at_once():
@@ -46,8 +46,8 @@ def test_a_map_made_a_part_at_a_time_is_the_one_made_at_once():
     points = lattice(shares)
     points.append(cm.CloudPoint(math.nan, LON, 2750.0, 3250.0, 0.5))  # left out, as at once
     points.append(cm.CloudPoint(LAT, LON, 2000.0, 3250.0, 0.6))  # a cell seen again: its first point
-    whole = cm.CloudMap(points, MEDIUM, probe_m=2600.0, box=(LAT, LON, 1.0, 1.0))
-    build = cm.MapBuild(points, MEDIUM, probe_m=2600.0, box=(LAT, LON, 1.0, 1.0))
+    whole = cm.CloudMap(points, THREE, probe_m=2600.0, box=(LAT, LON, 1.0, 1.0))
+    build = cm.MapBuild(points, THREE, probe_m=2600.0, box=(LAT, LON, 1.0, 1.0))
     steps, found = 0, None
     while found is None:
         found = build.step(0.0)  # no time to spend: `BUILD_POINTS` a step
@@ -62,13 +62,13 @@ def test_a_map_made_a_part_at_a_time_is_the_one_made_at_once():
 
 
 def test_only_cloudy_cells_hold_spots_and_keep_their_share():
-    m = cm.CloudMap(lattice({(0, 0): 0.0, (0, 1): 0.01, (1, 0): 0.2, (1, 1): 0.6}), MEDIUM)
+    m = cm.CloudMap(lattice({(0, 0): 0.0, (0, 1): 0.01, (1, 0): 0.2, (1, 1): 0.6}), THREE)
     assert m.cells == 2
     assert len(m) == 2 + 3
     assert sorted(set(m.shares)) == [0.2, 0.6]
     assert m.points == 4
     assert m.base_m == 2750.0
-    assert all(h.p == MEDIUM[1] for h in m.hotspots)
+    assert all(h.p == THREE[1] for h in m.hotspots)
     assert len({h.key for h in m.hotspots}) == len(m)  # each spot its own key
 
 
@@ -76,8 +76,8 @@ def test_a_spot_is_its_place_so_a_new_sweep_gives_the_same_thermals():
     """The identity of a cloud is its cell: a later sweep, with other cells around and a share that
     moved a little, gives the cell's spot the same thermals."""
     c = config()
-    first = cm.CloudMap(lattice({(0, 0): 0.5, (3, 3): 0.4}), MEDIUM)
-    later = cm.CloudMap(lattice({(-2, 5): 0.3, (0, 0): 0.45, (4, -1): 0.2}), MEDIUM)
+    first = cm.CloudMap(lattice({(0, 0): 0.5, (3, 3): 0.4}), THREE)
+    later = cm.CloudMap(lattice({(-2, 5): 0.3, (0, 0): 0.45, (4, -1): 0.2}), THREE)
     a = sorted(first.near(LAT, LON, 100.0), key=lambda k: first.hotspots[k].key)
     b = sorted(later.near(LAT, LON, 100.0), key=lambda k: later.hotspots[k].key)
     assert len(a) == len(b) == 3
@@ -86,7 +86,7 @@ def test_a_spot_is_its_place_so_a_new_sweep_gives_the_same_thermals():
     tb = [(t.lat, t.lon, t.birth) for k in b for s in (slot - 2, slot - 1, slot) for t in later.generate(c, k, s)]
     assert ta and ta == tb
     # A share that falls a little drops a spot; the others keep their thermals.
-    fewer = cm.CloudMap(lattice({(0, 0): 0.15}), MEDIUM)
+    fewer = cm.CloudMap(lattice({(0, 0): 0.15}), THREE)
     kept = sorted(fewer.near(LAT, LON, 100.0), key=lambda k: fewer.hotspots[k].key)
     assert len(kept) == 2
     tk = [(t.lat, t.lon, t.birth) for k in kept for s in (slot - 2, slot - 1, slot) for t in fewer.generate(c, k, s)]
@@ -182,7 +182,7 @@ def test_the_field_holds_the_random_blue_thermals_and_the_spots_thermals():
     spot_thermals = [t for key, ts in field._tiles.items() if key[0] == f.SPOT_KEY for t in ts if t.birth <= NOON < t.death]
     assert len(alive) == len(alive_plain) + len(spot_thermals)
     assert 3 <= len(spot_thermals) <= 9  # several under one big mass, about 0.9 of nine cells
-    medium = f.ThermalField(c, frame, spots=cm.CloudMap(lattice(shares), MEDIUM))
+    medium = f.ThermalField(c, frame, spots=cm.CloudMap(lattice(shares), THREE))
     medium.update(NOON, LAT, LON)
     many = sum(1 for key, ts in medium._tiles.items() if key[0] == f.SPOT_KEY for t in ts if t.birth <= NOON < t.death)
     assert 12 <= many <= 26  # three spots a cell at 0.7: about 19
@@ -224,8 +224,8 @@ def test_a_cell_is_the_same_spot_whatever_the_last_bit_of_its_floats():
     c = config()
     slot = math.floor(NOON / c.slot_s)
     lat, lon = f32(round(LAT * 60.0) / 60.0), f32(LON)
-    a = cm.CloudMap([cm.CloudPoint(lat, lon, 2750.0, 3250.0, 0.5)], MEDIUM)
-    b = cm.CloudMap([cm.CloudPoint(next_f32(lat), next_f32(lon), 2750.0, 3250.0, 0.5)], MEDIUM)
+    a = cm.CloudMap([cm.CloudPoint(lat, lon, 2750.0, 3250.0, 0.5)], THREE)
+    b = cm.CloudMap([cm.CloudPoint(next_f32(lat), next_f32(lon), 2750.0, 3250.0, 0.5)], THREE)
     assert a.keys() == b.keys()
     ta = [(t.birth, t.wgain) for k in range(len(a)) for s in (slot - 1, slot) for t in a.generate(c, k, s)]
     tb = [(t.birth, t.wgain) for k in range(len(b)) for s in (slot - 1, slot) for t in b.generate(c, k, s)]
@@ -235,7 +235,7 @@ def test_a_cell_is_the_same_spot_whatever_the_last_bit_of_its_floats():
 def test_each_spot_of_a_cell_and_each_cell_has_its_own_key():
     shares = {(i, j): 0.5 for i in range(-3, 4) for j in range(-3, 4)}
     m = cm.CloudMap(lattice(shares), cm.LEVEL_SPOTS["low"])
-    assert len(m.keys()) == len(m) == 4 * 49
+    assert len(m.keys()) == len(m) == cm.LEVEL_SPOTS["low"][0] * 49
 
 
 def test_180_east_and_west_are_one_cell():
@@ -304,7 +304,7 @@ def test_asked_ahead_nearest_first_a_few_at_a_time_and_loading_asks_nothing_more
         return 0.5
 
     shares = {(i, j): 0.5 for i in range(-4, 5) for j in range(-4, 5)}
-    m = cm.CloudMap(lattice(shares), MEDIUM, cloud_at=cloud_at)
+    m = cm.CloudMap(lattice(shares), THREE, cloud_at=cloud_at)
     keys = f.hotspot_keys(m, c, c.range_m, NOON, LAT, LON, prefix=f.SPOT_KEY)
     m.queue(c, keys, LAT, LON)
     assert m.queued > 10
@@ -365,7 +365,7 @@ def test_the_spots_sink_is_counted_over_the_maps_own_area():
     """The spots' duty came from the kept box and the area from the whole sweep, a sixth of it."""
     c = config(f.SKIES["medium_carriers"].without_carriers())
     shares = {(i, j): (0.5 if (i + j) % 5 == 0 else 0.0) for i in range(-20, 21) for j in range(-20, 21)}
-    m = cm.CloudMap(lattice(shares), MEDIUM)
+    m = cm.CloudMap(lattice(shares), THREE)
     assert m.points == 41 * 41
     assert m.area_km2() == pytest.approx(41 * 41 * 1.856 ** 2)
     alive = sum(h.p for h in m.hotspots) / m.area_km2()
@@ -440,7 +440,7 @@ def test_a_deeper_sky_keeps_fewer_of_the_spots_births():
     assert cm.spot_keep(4000.0) == pytest.approx(0.25)
     assert cm.spot_keep(0.0) == 1.0 and cm.spot_keep(math.nan) == 1.0
     shares = {(i, j): 0.5 for i in range(-5, 6) for j in range(-5, 6)}
-    m = cm.CloudMap(lattice(shares), MEDIUM)
+    m = cm.CloudMap(lattice(shares), THREE)
     shallow, deep = config(), f.FieldConfig(seed=7, day=DAY, zi_m=4000.0, sky=f.SKIES["medium_carriers"])
     births = lambda c: {(i, chunk, k) for i in range(len(m.hotspots)) for s in range(20, 40)
                         for chunk, k, _, _ in m._births(c, i, s)}
@@ -452,11 +452,14 @@ def test_a_deeper_sky_keeps_fewer_of_the_spots_births():
 
 
 def test_a_closed_layer_under_a_high_base_on_low_has_a_sink_and_lift():
-    """Every cell cloud, four spots each, zi 4667 m (a 3500 m base): the spots' thermals would
-    have covered the ground 2.5 times over and the sink stopped the plugin (ValueError)."""
+    """Every cell cloud, low's spots and width, zi 4667 m (a 3500 m base): with four spots each at
+    2.0 the spots' thermals would have covered the ground 2.5 times over and the sink stopped the
+    plugin (ValueError)."""
     from xp_gliding.engine import updraft
+    from xp_gliding.engine.xpsky import LEVEL_KNOBS
     zi = 3500.0 / 0.75
-    c = f.FieldConfig(seed=7, day=DAY, zi_m=zi, sky=f.SKIES["wide_carriers"].without_carriers())
+    sky = f.SKIES["wide_carriers"].with_carrier_stretch(LEVEL_KNOBS["low"][1]).without_carriers()
+    c = f.FieldConfig(seed=7, day=DAY, zi_m=zi, sky=sky)
     m = cm.CloudMap(lattice({(i, j): 0.5 for i in range(-6, 7) for j in range(-6, 7)}), cm.LEVEL_SPOTS["low"])
     field = f.ThermalField(c, LocalFrame(LAT, LON), spots=m)
     worst = max(field._flux_density * math.pi * updraft.mean_outer_radius(z / zi, zi) ** 2
@@ -539,12 +542,12 @@ def test_a_later_map_makes_the_births_from_when_it_is_used_and_the_earlier_ones_
     c = config(f.SKIES["medium_carriers"].without_carriers())
     shares = {(i, j): 0.5 for i in range(-1, 2) for j in range(-1, 2)}
     frame = LocalFrame(LAT, LON)
-    first = f.ThermalField(c, frame, spots=cm.CloudMap(lattice(shares), MEDIUM))
+    first = f.ThermalField(c, frame, spots=cm.CloudMap(lattice(shares), THREE))
     first.update(NOON, LAT, LON)
     alive = {id(th): th for key, ts in first._tiles.items() if key[0] == f.SPOT_KEY for th in ts
              if th.birth <= NOON < th.death}
     assert alive
-    later = cm.CloudMap(lattice(shares, lon0=LON + 0.01), MEDIUM)  # another sweep: the clouds moved
+    later = cm.CloudMap(lattice(shares, lon0=LON + 0.01), THREE)  # another sweep: the clouds moved
     later.t_from = NOON
     assert all(b >= NOON for i in range(len(later.hotspots)) for s in range(40, 50)
                for _, _, b, _ in later._births(c, i, s))

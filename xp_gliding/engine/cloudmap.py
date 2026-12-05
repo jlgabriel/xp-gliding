@@ -21,9 +21,11 @@ cycles and thermals have streams of their own (`SPOT_STREAM`), apart from any ho
 The numbers: the random field at medium has about 0.5 thermals per km2 that would carry a cloud
 (zi 1850 m), and X-Plane drew cloud over 16 % of the ground under a 0.4 layer (E7, 2026-12-01). One
 spot per cell all cloud left about a twentieth of those (7 thermals against 340 blue ones in a
-45 x 26 km picture, the first check); the levels' counts put about 1 to 3 at once in a cell all
-cloud (0.3 to 0.9 a km2 of cloud), dense enough that a cloud works, not so dense that its thermals
-melt into one. That is in a sky 2000 m deep; in a deeper one each thermal is wider, and fewer of the
+45 x 26 km picture, the first check); the levels' counts put 1 to 2 at once in a cell all cloud
+(0.3 to 0.5 a km2 of cloud), dense enough that a cloud works, not so dense that its thermals melt
+into one. They are as wide as the level's stretch (`xpsky.LEVEL_KNOBS`): under a layer closed
+everywhere they cover a third of the ground on low, a fifth on medium, a tenth on high. That is in
+a sky 2000 m deep; in a deeper one each thermal is wider, and fewer of the
 spots' births happen, as many fewer as keeps the ground under them the same (`spot_keep`). The sink
 between thermals counts them over the map's own area, its points' cells (`area_km2`); a thermal not
 born for want of cloud (below) still counts there, so where many are not the sink is a little more
@@ -81,8 +83,11 @@ PROBE_KEEP_M = 100.0  # two maps asked within this of each other's height ask at
 
 # Per level: spots in a cell all cloud, and the share of the time each works (first guesses: "lift
 # under most clouds on low and about half on high", the spec's criterion), in a sky of this depth
-# (the levels' w* are set there too, `xpsky.ZI_REF_M`).
-LEVEL_SPOTS = {"low": (4, 0.8), "medium": (3, 0.7), "high": (2, 0.5)}
+# (the levels' w* are set there too, `xpsky.ZI_REF_M`). Two each since the thermals were widened to
+# 2.5 on low and 2.0 on medium (2026-12-05; they were 4 and 3 at 2.0 and 1.5): the ground they cover
+# went from 0.48 to 0.37 under a closed layer on low and from 0.18 to 0.21 on medium, where three
+# would have taken low over the field's cap (`field.MAX_SINK_FRAC`).
+LEVEL_SPOTS = {"low": (2, 0.8), "medium": (2, 0.7), "high": (2, 0.5)}
 SPOT_ZI_REF_M = 2000.0
 # X-Plane's clouds drift at this times the wind this high over the ground (E8).
 CLOUD_DRIFT_FACTOR = 1.75

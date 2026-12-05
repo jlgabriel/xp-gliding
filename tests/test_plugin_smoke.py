@@ -3379,7 +3379,7 @@ def test_xplanes_sky_reads_the_weather_and_lays_the_sky_out_in_it(plugin):
     inj = pi.injector
     assert inj.plan is not None and inj.plan.level == "medium"
     assert inj.weather.base_m == pytest.approx(2500.0 - 1116.0)  # X-Plane's cumulus base, not Espy's
-    assert inj.field.config.sky is sky_named("medium_carriers")
+    assert inj.field.config.sky.carrier_stretch == 2.0  # medium's width, not its profile's 1.5
     assert inj.field.config.zi_m == pytest.approx((2500.0 - 1116.0) / 0.75)
     assert inj.field.config.areas is not None  # medium: good and bad areas
     assert pi.settings.sky == "wide_carriers" and not pi.settings.areas_enabled  # the pilot's, kept
@@ -3412,7 +3412,7 @@ def test_xplanes_sky_on_a_blue_day_takes_espys_base_and_without_a_rate_the_level
     slow_frame(pi, data)
     inj = pi.injector
     assert inj.plan.level == "low" and inj.plan.base_msl_m is None
-    assert inj.weather.base_m is not None and inj.field.config.sky is sky_named("wide_carriers")
+    assert inj.weather.base_m is not None and inj.field.config.sky.carrier_stretch == 2.5
     assert inj.plan.wstar_for(inj.zi_m) > 3.0  # low, chosen with no rate
 
 
