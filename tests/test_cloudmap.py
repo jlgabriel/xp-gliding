@@ -556,6 +556,8 @@ def test_a_later_map_makes_the_births_from_when_it_is_used_and_the_earlier_ones_
     second.inherit(first, NOON)
     kept = second._tiles[f.INHERIT_KEY]
     assert {id(th) for th in kept} == set(alive)  # every one alive, none born later
+    # What the tug flies to: the new map's, none alive yet, and the ones that go on.
+    assert set(alive) <= {id(th) for th in second.spot_thermals()}
     th = max(kept, key=lambda t: t.wgain)
     assert second.lift_at(th.e, th.n, 800.0, NOON, 3.0, 2000.0) > 0.5
     last = max(t.death for t in kept)

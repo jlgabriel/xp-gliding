@@ -47,7 +47,7 @@ import time
 
 import xp
 
-LOGGER_VERSION = "0.14.0"
+LOGGER_VERSION = "0.14.1"
 FLUSH_EVERY_ROWS = 300
 
 # (column, dataref, type) read after the flight model
@@ -375,6 +375,10 @@ class PythonInterface:
 
     def XPluginEnable(self):
         xp.scheduleFlightLoop(self.auto_loop, 1.0, 1)
+        # X-Plane's first spoken line of a session holds the sim about 200 ms (12.4.4, 2026-12-05):
+        # "flight log on" just after lift-off did, and on tow X-Plane's rope went slack and snapped
+        # back. A silent line now, while X-Plane loads, takes that; the later ones cost ~20 ms.
+        xp.speakString(" ")
         return 1
 
     def XPluginDisable(self):
@@ -428,10 +432,12 @@ class PythonInterface:
     # --- recording ----------------------------------------------------------
 
     def start_recording(self):
+        t0 = time.perf_counter()
         folder = os.path.join(xp.getSystemPath(), "Output", "xp-gliding", "flightlogs")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime("flightlog_%Y%m%d_%H%M%S.csv"))
         self.file = open(path, "w", encoding="utf-8", newline="\n")
+        t_open = time.perf_counter()
         self.mark = 0
         acf_file, acf_path = xp.getNthAircraftModel(0)
         xp_version, xplm_version, _ = xp.getVersions()
@@ -447,8 +453,12 @@ class PythonInterface:
         self.file.write(",".join(COLUMNS) + "\n")
         xp.scheduleFlightLoop(self.pre_loop, -1, 1)
         xp.scheduleFlightLoop(self.post_loop, -1, 1)
+        t_speak = time.perf_counter()
         xp.speakString("flight log on")
-        print(f"[xp-gliding flightlog] recording to {path}")
+        t_end = time.perf_counter()
+        print(f"[xp-gliding flightlog] recording to {path} (started in {1000 * (t_end - t0):.1f} ms: "
+              f"file {1000 * (t_open - t0):.1f}, header {1000 * (t_speak - t_open):.1f}, "
+              f"voice {1000 * (t_end - t_speak):.1f})")
 
     def stop_recording(self):
         if self.file is None:

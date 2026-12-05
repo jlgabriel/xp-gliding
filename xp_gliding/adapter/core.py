@@ -605,8 +605,12 @@ class Injector:
         hotspots = self.hotspots
         areas = self.areas_on and hotspots is None  # the areas shape the random field only
         spots = self.spots if self.plan is not None and hotspots is None else None
+        # The plan's stretch too: two levels of X-Plane's sky share a profile and differ in their
+        # width only, and without a plan the depth follows the daily cycle again (Gemini's and
+        # ChatGPT's audits, 2026-12-05: a level changed in flight kept the old width).
+        stretch = None if self.plan is None else self.plan.stretch
         key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
-               areas, id(hotspots), id(spots))
+               areas, id(hotspots), id(spots), stretch)
         new_sky = self.jumped = self._jumped(s)
         if key == self._field_key:
             self.pending = self._pending_key = None  # the sky went back to the one in use

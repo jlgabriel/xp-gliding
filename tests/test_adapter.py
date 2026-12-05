@@ -7,7 +7,7 @@ from xp_gliding.adapter.clouds import MAX_BASES, CloudHeights
 from xp_gliding.adapter.core import (AircraftState, Injection, Injector, NativeThermalGuard)
 from xp_gliding.engine import injection as inj
 from xp_gliding.engine.clouds import CloudParams, carries_cloud
-from xp_gliding.engine.field import SKY_NAMES, Thermal, sky_named
+from xp_gliding.engine.field import SKY_NAMES, SkyProfile, Thermal, sky_named
 from xp_gliding.engine.wind import AirDrift
 
 # The wing parts of Laminar's ASK 21 (XP 12.4.3 ASK21.acf), lengths in feet.
@@ -323,6 +323,39 @@ def test_x_planes_sky_widens_its_thermals_by_the_levels_stretch():
     assert (sky_named("wide_carriers").carrier_stretch, sky_named("medium_carriers").carrier_stretch) == (2.0, 1.5)
     inj_.plan = None
     assert inj_._new_field(state(), KHOB[0], KHOB[1], False, None, None).config.sky is sky_named("wide_carriers")
+
+
+def test_a_level_changed_in_flight_changes_the_width_and_normal_flight_takes_its_own_back():
+    """Two levels share a profile and differ in width: a change of level in flight makes a new
+    field all the same, and Normal flight after X-Plane's sky has its profile's width and the
+    daily cycle's depth again (Gemini's and ChatGPT's audits, 2026-12-05)."""
+    from types import SimpleNamespace
+    from xp_gliding.engine.xpsky import LEVEL_KNOBS
+
+    def plan(level):
+        sky, stretch, wstar, areas, edges = LEVEL_KNOBS[level]
+        return SimpleNamespace(sky=sky, stretch=stretch, areas=areas, edges=edges,
+                               wstar_for=lambda zi_m, w=wstar: w)
+
+    inj_ = injector(blue_day=True, sky="wide_carriers", areas_enabled=False)
+    s = state()
+    for level in ("low", "medium", "high", "medium", None, "low", None):
+        inj_.plan = None if level is None else plan(level)
+        settled(inj_, s)
+        config = inj_.field.config
+        if level is None:
+            assert config.sky is sky_named("wide_carriers") and config.depth_cycle
+        else:
+            assert config.sky.carrier_stretch == LEVEL_KNOBS[level][1] and not config.depth_cycle
+        s.sky_t_s += 1.0
+
+
+def test_sky_profiles_refuse_a_width_of_zero_or_not_a_number():
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            sky_named("medium_carriers").with_carrier_stretch(bad)
+        with pytest.raises(ValueError):
+            SkyProfile(blue_stretch=bad)
 
 
 def test_lift_does_not_change_when_the_origin_moves():

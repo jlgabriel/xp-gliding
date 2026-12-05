@@ -98,6 +98,7 @@ class TugControl:
         self._next_probe = 0.0
         self._next_ai = 0.0
         self._next_target = 0.0
+        self._cloud_said = False
         self._clock = 0.0
         self._asked = None  # the route chosen in the menu when the tug became ours
 
@@ -170,6 +171,7 @@ class TugControl:
         self._seen_towing = False
         self._next_probe = self._next_ai = self._clock + PROBE_PERIOD_S
         self._next_target = 0.0
+        self._cloud_said = False
         self.log(f"tug pilot: ours, route {route}, tow at {tow_kmh:.0f} km/h (glider stall {stall_kmh:.0f} km/h, "
                  f"{mass:.0f} kg), release at {release_m:.0f} m")
 
@@ -195,7 +197,11 @@ class TugControl:
         if p.route == "clouds" and p.phase == TOWING and self.cloud is not None and self._clock >= self._next_target:
             self._next_target = self._clock + TARGET_PERIOD_S
             where = self.cloud()
-            inp.target = None if where is None else (where[0], -where[1])
+            before, inp.target = inp.target, None if where is None else (where[0], -where[1])
+            if not self._cloud_said or (before is None) != (inp.target is None):  # said at first and on a change
+                self._cloud_said = True
+                self.log("tug pilot: " + ("no cloud to fly to, out along the runway" if inp.target is None else
+                                          f"to a cloud {math.hypot(inp.target[0] - p.e, inp.target[1] - p.n) / 1000:.1f} km away"))
         for event in p.step(dt, inp):
             self._event(event, p)
         ve, vn, vu = p.velocity(inp)

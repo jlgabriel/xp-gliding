@@ -6,7 +6,7 @@ import pytest
 
 from xp_gliding.adapter.tow import (DATAREFS, GROUND_CLEAR_M, GROUND_SLACK_M, HALF_MAX_M,
                                     NATIVE_SLACK_M, NONE, OVERLAP_M, PIECE_M, RELEASED,
-                                    ROPE_LENGTH_M, SEGMENTS, TOWING, TRAIL_S, LineReading, TowRope,
+                                    SEGMENTS, TAUT_SLACK_M, TOWING, TRAIL_S, LineReading, TowRope,
                                     body_axes, to_rope)
 
 
@@ -255,9 +255,11 @@ def test_the_rope_object_matches_its_generator():
             assert f.read() == data, name
 
 
-def test_on_the_tow_the_drawn_rope_hangs_and_hangs_less_as_the_native_one_stretches():
-    sags = []
-    for span in (56.1, 56.8, 57.5):
+def test_in_the_air_the_drawn_rope_is_nearly_straight_while_the_native_one_pulls():
+    """As a real rope: a few decimetres of hang, not the 2-4 m of the 57 m rope it was before
+    (Juan Luis, 2026-12-05). Slack, nearer than 53 m, it hangs."""
+    sags = {}
+    for span in (50.0, 53.5, 56.1, 57.5):
         tow, io, objects, clock, logs = make()
         io.r.towing = True
         io.r.agl_m = 300.0
@@ -265,26 +267,16 @@ def test_on_the_tow_the_drawn_rope_hangs_and_hangs_less_as_the_native_one_stretc
         io.r.payload = [0.0, 400.0, -2.6 - span]
         io.r.glider = [0.0, 400.6, 0.0]
         run(tow, io, clock, 20.0)
-        sags.append(tow.status.sag_m)
-    assert 1.5 < sags[0] < 5.0
-    assert sags[1] < sags[0]
-    assert sags[2] < 0.05  # past its length it is straight
-
-
-def test_the_length_can_be_tuned_within_limits():
-    tow, io, objects, clock, logs = make()
-    tow.length_m = 100.0
-    assert tow.length_m == 62.0
-    tow.length_m = 10.0
-    assert tow.length_m == 53.0
-    tow.length_m = float("nan")
-    assert tow.length_m == 53.0
+        sags[span] = tow.status.sag_m
+        assert tow.rope.length_m == pytest.approx(max(NATIVE_SLACK_M, span + TAUT_SLACK_M))
+    assert all(sags[span] < 1.0 for span in (53.5, 56.1, 57.5))
+    assert sags[50.0] > 3.0  # the tug eased: slack, hanging
 
 
 def test_with_the_tug_well_above_the_rope_still_hangs_down():
     tow, io, objects, clock, logs = make()
     rope = tow.rope
-    rope.length_m, rope.rest_m = ROPE_LENGTH_M, ROPE_LENGTH_M / rope.segments  # the length in the air
+    rope.length_m, rope.rest_m = 57.0, 57.0 / rope.segments  # slack: 0.5 m longer than the ends are apart
     span, dz = 56.5, 30.0
     dy = math.sqrt(span ** 2 - dz ** 2)
     rope.reset((0.0, 0.0, 500.0), (0.0, dy, 500.0 + dz))
@@ -308,22 +300,26 @@ def test_on_the_runway_the_rope_is_as_long_as_the_hooks_are_apart_and_pays_out()
         io.r.tug[2] -= 3.0 / 60
         io.r.payload[2] -= 3.0 / 60
         frame(tow)
-    assert tow.rope.length_m == NATIVE_SLACK_M
-    assert tow.status.sag_m < 0.05
+    # Past 53 m the native rope pulls, and ours is as long as the hooks are apart.
+    hooks = math.dist(io.r.aircraft, io.r.payload)
+    assert hooks > NATIVE_SLACK_M and tow.rope.length_m == pytest.approx(hooks + TAUT_SLACK_M)
+    assert tow.status.sag_m < 1.0
 
 
-def test_on_the_ground_roll_the_rope_is_the_native_length_and_grows_after_lift_off():
+def test_the_rope_does_not_go_slack_at_lift_off():
+    """It grew from 53 to 57 m once the glider was 3 m up, and fell into a curve (Juan Luis,
+    2026-12-05). Pulled, it is as long as the hooks are apart on the roll and after."""
     tow, io, objects, clock, logs = make()
     io.r.towing = True
     io.r.payload[2] = io.r.aircraft[2] - 55.0  # the native rope pulling
     io.r.tug[2] = io.r.payload[2] - 4.3
+    hooks = math.dist(io.r.aircraft, io.r.payload)
     run(tow, io, clock, 2.0)
-    assert tow.rope.length_m == NATIVE_SLACK_M
+    assert tow.rope.length_m == pytest.approx(hooks + TAUT_SLACK_M)
     io.r.agl_m = 20.0
-    run(tow, io, clock, 5.0)
-    assert NATIVE_SLACK_M < tow.rope.length_m < ROPE_LENGTH_M
-    run(tow, io, clock, 10.0)
-    assert tow.rope.length_m == ROPE_LENGTH_M
+    run(tow, io, clock, 15.0)
+    assert tow.rope.length_m == pytest.approx(hooks + TAUT_SLACK_M)
+    assert tow.status.sag_m < 1.0
 
 
 class SlopedIO(FakeIO):
@@ -418,15 +414,15 @@ def test_each_segment_is_drawn_at_its_length():
     io.r.towing = True
     io.r.agl_m = 300.0
     io.r.aircraft = [0.0, 400.0, -2.6]
-    io.r.payload = [0.0, 400.0, -2.6 - 64.0]  # stretched past the drawn 57 m
+    io.r.payload = [0.0, 400.0, -2.6 - 64.0]  # farther than any climb stretches the native rope
     io.r.glider = [0.0, 400.6, 0.0]
     run(tow, io, clock, 2.0)
     poses = tow.rope.segment_poses()
     for inst, pose in zip(tow.instances, poses):
         assert objects.data[inst] == pytest.approx(pose[3] / 2)
-    assert all(pose[3] == pytest.approx(64.0 / SEGMENTS) for pose in poses)
-    # Lengths the object draws whole, without a gap or a piece past a joint: a stretched rope,
-    # a short one on the runway, and the longest the dataref allows, shortened or stretched.
+    assert all(pose[3] == pytest.approx((64.0 + TAUT_SLACK_M) / SEGMENTS, rel=5e-3) for pose in poses)
+    # Lengths the object draws whole, without a gap or a piece past a joint: a long rope, a
+    # short one on the runway, and 62 m, shortened or stretched.
     assert PIECE_M - 2 * OVERLAP_M < 64.0 / SEGMENTS < 2 * (PIECE_M - OVERLAP_M)
     assert PIECE_M - 2 * OVERLAP_M < 0.97 * 36.0 / SEGMENTS
     assert 2 * (PIECE_M - OVERLAP_M) > 1.08 * 62.0 / SEGMENTS

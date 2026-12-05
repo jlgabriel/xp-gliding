@@ -3001,9 +3001,9 @@ def test_the_tow_rope_draws_over_an_aerotow_and_gives_the_line_back(plugin):
     assert dataref(xp, "tow/state") == 1
     ropes = [inst for inst in xp.instances.values() if "rope" in xp.objects[inst[0]]]
     assert len(ropes) == 30 and all(inst[1] is not None for inst in ropes)
-    # Each segment drawn at its length: the drawn rope's 57 m in 30, hanging between ends 55 m apart.
+    # Each segment drawn at its length: the drawn rope as long as its ends, 55 m apart, in 30.
     assert all(inst[3] == ("xp_gliding/tow/half_m",) for inst in ropes)
-    assert all(inst[2][0] == pytest.approx(57.0 / 60, rel=0.03) for inst in ropes)
+    assert all(inst[2][0] == pytest.approx(55.0 / 60, rel=0.03) for inst in ropes)
     assert data["sim/graphics/misc/kill_tow_lines"] == 1
     # A replay takes ours away and gives X-Plane's line back.
     data["sim/time/is_in_replay"] = 1
@@ -4054,6 +4054,66 @@ def test_real_weather_changing_by_itself_is_not_the_pilots_change(cloud_map, cap
     assert pi.sky_key[1] == pi.io.weather_key()[1]  # followed: switching it off now compares with this
 
 
+def real_blue_sky_read_twice(env):
+    """X-Plane's sky on real weather with no cumulus at the aircraft, past its two readings."""
+    pi, data = env.pi, env.data
+    data["sim/weather/region/weather_source"] = 1
+    for where in ("aircraft", "region"):
+        cumulus_weather(data, cover=0.0, where=where)
+    tick(env, slow=True)
+    assert until(env, lambda: pi.injector.weather.reads >= 2, seconds=5.5, slow=True)
+    assert pi.injector.plan.day.blue and not env.sockets
+
+
+def test_cumulus_that_comes_with_real_weather_after_its_readings_makes_a_new_sky(cloud_map, capsys):
+    """Real weather's own updates are not acted on, so a blue sky stayed blue all flight under the
+    cumulus that came later, and X-Plane's clouds were never asked for (ChatGPT's review,
+    2026-12-05). Once every look has seen the layer for `CUMULUS_TURN_S`, the weather is read again."""
+    env = cloud_map
+    pi = env.pi
+    real_blue_sky_read_twice(env)
+    hold = sys.modules["xp_gliding.adapter.plugin"].CUMULUS_TURN_S
+    for where in ("aircraft", "region"):
+        cumulus_weather(env.data, where=where)
+    capsys.readouterr()
+    weather_looked_at(env, times=int(hold // 5.5))
+    assert pi.injector.plan.day.blue and not env.sockets  # not yet
+    weather_looked_at(env, times=2)
+    assert "a cumulus layer came to the aircraft" in capsys.readouterr().out
+    tick(env)  # read at the next frame
+    assert not pi.injector.plan.day.blue and pi.injector.weather.reads == 1
+    assert len(env.sockets) == 1 and pi.radar.busy  # X-Plane's clouds asked for
+    pi.stop_radar()
+
+
+def test_a_cumulus_cover_that_wavers_makes_no_new_sky(cloud_map, capsys):
+    env = cloud_map
+    pi = env.pi
+    real_blue_sky_read_twice(env)
+    for k in range(12):
+        cumulus_weather(env.data, cover=0.4 if k % 4 else 0.0)  # gone at one look in four
+        weather_looked_at(env)
+    assert "a cumulus layer" not in capsys.readouterr().out
+    assert pi.injector.plan.day.blue and pi.injector.weather.reads == 2
+
+
+def test_cumulus_that_leaves_with_real_weather_makes_a_blue_sky(cloud_map, capsys):
+    env = cloud_map
+    pi = env.pi
+    env.data["sim/weather/region/weather_source"] = 1
+    map_in_use(env)
+    assert until(env, lambda: pi.injector.weather.reads >= 2, seconds=5.5, slow=True)
+    pi.stop_radar()
+    for where in ("aircraft", "region"):
+        cumulus_weather(env.data, cover=0.0, where=where)
+    hold = sys.modules["xp_gliding.adapter.plugin"].CUMULUS_TURN_S
+    weather_looked_at(env, times=int(hold // 5.5) + 2)
+    assert "a cumulus layer left the aircraft" in capsys.readouterr().out
+    assert pi.injector.spots is None
+    tick(env)
+    assert pi.injector.plan.day.blue and pi.injector.field.spots is None
+
+
 @pytest.mark.parametrize("before, after", [(1, 2), (2, 1), (0, 2)])
 def test_switching_real_weather_on_or_off_or_another_source_is_the_pilots_change(cloud_map, capsys,
                                                                                   before, after):
@@ -4601,6 +4661,38 @@ def test_without_the_winchs_datarefs_the_tug_still_flies(plugin, monkeypatch):
     })
     launch_frame(pi)
     assert pi.tug.pilot is not None and not pi.launch_failed
+
+
+def test_the_tug_never_flies_to_a_cloud_a_normal_flight_left_behind(plugin):
+    """In X-Plane's sky our clouds are not drawn, so a catalog a Normal flight started stays as it
+    was: the tug flew towards its clouds, where there was none (Gemini's and ChatGPT's audits,
+    2026-12-05). Before X-Plane's clouds are mapped it flies straight out."""
+    pi, xp, data = plugin
+    first_clouds(pi, data)
+    fill_sky(pi, data)
+    assert pi.clouds.catalog.started and pi.tug_cloud() is not None
+    cumulus_weather(data)
+    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    slow_frame(pi, data)
+    assert pi.injector.plan is not None and pi.clouds.catalog.started
+    assert pi.tug_cloud() is None
+    pi.stop_radar()
+
+
+def test_the_tug_flies_to_the_thermals_of_x_planes_clouds(cloud_map):
+    env = cloud_map
+    pi = env.pi
+    assert pi.tug_cloud() is None  # no map yet
+    map_in_use(env)
+    inj, s = pi.injector, pi.state
+    thermals = inj.field.spot_thermals()
+    assert thermals
+    th, _ = pick_cloud(thermals, *inj.frame.to_enu(*inj.drift.to_air(s.lat, s.lon)), s.sky_t_s,
+                       pi.clouds.planner.params)
+    assert th is not None
+    lat, lon = inj.drift.to_ground(*inj.frame.to_latlon(th.e, th.n))
+    x, _, z = pi.launch_io.local_of(lat, lon)
+    assert pi.tug_cloud() == (x, z)
 
 
 def test_a_route_from_a_script_shows_in_the_menu_at_once(plugin):

@@ -17,16 +17,17 @@ Measured in X-Plane 12.4.4 (2026-11-21, ASK 21 behind the PA-18 at Tobalaba):
   from where the tug's hook was seen while towing.
 
 How much it hangs. A real rope pulling a glider hangs a few decimetres (0.04 kg/m over 60 m at
-1000 N: 0.2 m), so drawn at the native rope's length it was a straight line, and Juan Luis
-asked for the hang Condor and Aerofly FS4 show (2026-11-21). In the air ours is drawn longer
-than where the native one starts pulling, `ROPE_LENGTH_M`, so it always has some slack: a chord
-c with slack s hangs about sqrt(3 c s / 8). The slack comes from the native rope's stretch, so
-the hang follows the pull: 57 m over the 56.1-56.8 m of a climb hangs 2-4 m, less when the tug
-pulls harder, more when it eases. Past 57 m between the ends it is straight. On the runway it
-is as long as the hooks are apart, a little more (`GROUND_SLACK_M`), so that it does not lie in
-a wide curve, and pays out as the tug takes up the slack, up to the native rope's 53 m; it
-grows to 57 m once the glider is up (`GROUND_AGL_M`, `LENGTH_RATE_MS`). A departure from a real
-rope, for the eye; `length_m` (a dataref) changes the length in the air, to tune it.
+1000 N: 0.2 m). While the native rope pulls (its ends 53 m apart or more) ours is drawn as long
+as the hooks are apart and `TAUT_SLACK_M` more, on the runway and in the air: nearly straight
+(0.8 m of hang over 56 m, worked out offline: a chord c with slack s hangs about sqrt(3 c s / 8),
+and the rope's solver lets it stretch a little under its weight; with no slack at all it was a
+rod). Nearer than that the native rope is slack, and so is ours: on the runway as long as the
+hooks are apart and `GROUND_SLACK_M` more, paying out as the tug takes up the slack, so that it
+does not lie in a wide curve; in the air the native rope's 53 m, hanging as the tug eases. Until
+2026-12-05 it was drawn 57 m long in the air for a hang of 2-4 m (Juan Luis, 2026-11-21, after
+Condor and Aerofly FS4), grown to after lift-off; he saw it go slack and fall into a curve as the
+glider left the ground, and asked for it to go (2026-12-05). Most of that fall was X-Plane's own
+line going slack after the session's first spoken line held the sim (see `plugin.XPluginEnable`).
 
 States: no rope; on the tow (both ends X-Plane's); released (the glider's end free, the other
 on the tug while the tug can be seen, for `TRAIL_S` seconds). A new flight starts over (the
@@ -52,14 +53,12 @@ from ..engine.rope import DRAG_CD, Rope
 
 OBJECT_NAME = "segment"
 NATIVE_SLACK_M = 53.0  # where the native rope starts pulling (measured above)
-ROPE_LENGTH_M = 57.0  # ours, drawn: see "How much it hangs" above
-LENGTH_RANGE_M = (NATIVE_SLACK_M, 62.0)
+TAUT_SLACK_M = 0.01  # ours, while the native one pulls: this longer than the hooks are apart
 # The air on our rope, as a share of a real rope's. Across a rope climbing to a tug 30 m above,
-# a real rope's drag is two or three times its weight, and it bowed our longer rope up and
-# back (Juan Luis, 2026-11-21: "the curve is the wrong way round"). Our hang is there for the
-# eye, so gravity must lead: at a fifth it hangs down with the tug level, 15 m or 30 m above (offline: 3.6,
-# 3.4 and 2.3 m under the chord), and after release it still streams behind the tug, about
-# 30 degrees down.
+# a real rope's drag is two or three times its weight, and it bowed a longer rope of ours up and
+# back (Juan Luis, 2026-11-21: "the curve is the wrong way round"). At a fifth gravity leads: a
+# slack rope hangs down with the tug level, 15 m or 30 m above, and after release it still
+# streams behind the tug, about 30 degrees down.
 DRAG_SHARE = 0.2
 SEGMENTS = 30
 HOOK_REACH_M = 10.0  # the line's glider end is this close to the glider while it is real
@@ -72,7 +71,7 @@ MAX_DT_S = 0.1
 PROBE_PERIOD_S = 1.0  # the ground under the rope is probed this often
 FLOOR_RATE_MS = 0.5  # and the rope's floor follows a new probe this fast, never by a jump
 GROUND_AGL_M = 3.0  # the glider is on its ground roll below this
-LENGTH_RATE_MS = 0.4  # the drawn length goes from the native rope's to the hanging one this fast
+LENGTH_RATE_MS = 0.4  # a slack rope shortens this fast, never by a jump
 # Waiting on the runway the tug is often nearer than NATIVE_SLACK_M, and a rope that long lay in
 # a wide arc to one side (Juan Luis, 2026-11-22: "súper curva"). There it is drawn as long as
 # the hooks are apart and this much more, and pays out as the tug takes up the slack.
@@ -174,7 +173,7 @@ class TowRope:
         self.log = log
         self.clock = clock
         self.status = TowStatus()
-        self.rope = Rope(ROPE_LENGTH_M, SEGMENTS, cd=DRAG_CD * DRAG_SHARE)
+        self.rope = Rope(NATIVE_SLACK_M, SEGMENTS, cd=DRAG_CD * DRAG_SHARE)
         self.obj = None
         self.loading = False
         self.instances = []
@@ -193,27 +192,11 @@ class TowRope:
         self._floor_target = None
         self._floor_nodes = [0.0] * (SEGMENTS + 1)  # every node's, handed to the rope
         self._next_probe = 0.0
-        self._air_length = ROPE_LENGTH_M
         self._paid_out = NATIVE_SLACK_M  # on the runway, the drawn length so far
 
     @property
     def state(self):
         return self.status.state
-
-    @property
-    def length_m(self):
-        """The drawn length in the air, within LENGTH_RANGE_M (a dataref, to tune the hang). On
-        the runway the rope is as long as the hooks are apart, paying out to the native one's
-        length, so that it lies nearly straight between the glider and the tug (Juan Luis,
-        2026-11-21 and 22: all curved on the runway); it grows to this one after lift-off at
-        LENGTH_RATE_MS."""
-        return self._air_length
-
-    @length_m.setter
-    def length_m(self, value):
-        value = float(value)
-        if value == value:  # not NaN
-            self._air_length = min(LENGTH_RANGE_M[1], max(LENGTH_RANGE_M[0], value))
 
     def _set_rope_length(self, value):
         self.rope.length_m = value
@@ -308,15 +291,8 @@ class TowRope:
 
         wind = (line.wind_x, -line.wind_z, 0.0)
         dt = min(MAX_DT_S, max(0.0, dt))
-        if state == TOWING and line.agl_m < GROUND_AGL_M:
-            # On the runway: paying out as the tug takes up the slack, never shorter.
-            self._paid_out = max(self._paid_out, self._ground_length(a, b))
-            if self._paid_out > self.rope.length_m:
-                self._set_rope_length(self._paid_out)
-            else:
-                self._length_toward(self._paid_out, dt)
-        else:
-            self._length_toward(self._air_length, dt)
+        if state == TOWING:
+            self._towing_length(a, b, line, dt)
         ground = self._ground_under(line, dt)
         if state == TOWING:
             self._learn_hook(line, b)
@@ -340,6 +316,23 @@ class TowRope:
     @staticmethod
     def _ground_length(a, b):
         return min(NATIVE_SLACK_M, _dist(a, b) + GROUND_SLACK_M)
+
+    def _towing_length(self, a, b, line, dt):
+        """The drawn length on the tow (see "How much it hangs"): the hooks' distance while the
+        native rope pulls; slack, on the runway paying out and never shorter, in the air the
+        native rope's length. After release it stays as it was."""
+        taut = _dist(a, b) + TAUT_SLACK_M
+        if taut >= NATIVE_SLACK_M:
+            self._set_rope_length(taut)
+            self._paid_out = NATIVE_SLACK_M  # all paid out
+        elif line.agl_m < GROUND_AGL_M:
+            self._paid_out = max(self._paid_out, self._ground_length(a, b))
+            if self._paid_out > self.rope.length_m:
+                self._set_rope_length(self._paid_out)
+            else:
+                self._length_toward(self._paid_out, dt)
+        else:
+            self._length_toward(NATIVE_SLACK_M, dt)
 
     def _ends_jumped(self, a, b, dt):
         reach = max(END_JUMP_M, END_JUMP_MS * max(0.0, dt))
@@ -379,7 +372,8 @@ class TowRope:
     def _attach(self, a, b, line):
         self._floor = self._floor_target = None
         self._paid_out = self._ground_length(a, b)
-        self._set_rope_length(self._paid_out if line.agl_m < GROUND_AGL_M else self._air_length)
+        self._set_rope_length(max(self._paid_out, _dist(a, b) + TAUT_SLACK_M) if line.agl_m < GROUND_AGL_M
+                              else max(NATIVE_SLACK_M, _dist(a, b) + TAUT_SLACK_M))
         self.rope.reset(a, b)
         self._hook = None
         self._released_at = None

@@ -97,7 +97,7 @@ from ..engine.airstart import SPEED_MS, clouds_from, pick_cloud, place_near, sta
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
-from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather, cumulus_layer
+from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather, cloud_layers, cumulus_layer
 from ..engine.cloudmap import LEVEL_SPOTS, MapBuild, cloud_drift
 from ..engine.wind import AirDrift
 from ..engine.field import INHERIT_KEY, SPOT_KEY, hotspot_keys
@@ -146,6 +146,10 @@ PLACED_GRACE_S = 15.0  # after putting the glider near a cloud, a new flight's m
 WEATHER_KEY_PERIOD_S = 5.0
 # After a change, read again once X-Plane has moved its weather to it (about a minute), or this late.
 WEATHER_SETTLE_MAX_S = 120.0
+# A cumulus layer come or gone at the aircraft without the pilot's change (real weather updating
+# itself, or flown into) makes a new sky once every look has seen it for this long: not on a cover
+# that wavers around the least a layer needs (ChatGPT's review, 2026-12-05).
+CUMULUS_TURN_S = 30.0
 # The clouds at the aircraft are the pilot's setting within these (`clouds_reached`). X-Plane 12.4.4
 # reaches it exactly, about 40 m a look on the way for a base moved 500 m: 50 m read the base 45 m
 # short, which no later reading moves (seen 2026-12-03).
@@ -187,7 +191,6 @@ DATAREFS = (
     ("tow/frame_us", "tow", "status.frame_us", "f", 0),
     ("tow/sag_m", "tow", "status.sag_m", "f", 0),
     ("tow/span_m", "tow", "status.span_m", "f", 0),
-    ("tow/length_m", "tow", "length_m", "f", 1),  # the drawn rope's length, to tune its hang
     ("tow/half_m", "tow", "status.half_dummy", "f", 0),  # per instance in the rope's object
     # Our tug pilot and winch driver (tug.py, winch.py). The route's place in tug.ROUTE_CHOICES can
     # be written, for the test pilot (not saved).
@@ -648,6 +651,7 @@ class PythonInterface:
         self.sky_key = None  # the fingerprint of the pilot's weather X-Plane's sky was last read from
         self.next_sky_key = 0.0  # when it is looked at again (`weather_changed`)
         self.sky_change = None  # when the pilot's last change of the weather was seen, until acted on
+        self.cumulus_turn = None  # since when the looks have seen a cumulus layer come or go (`cumulus_turned`)
         self.output_folder = folder
         self.sky_items = None  # the menu's two lines for the last reading of the weather
         self.markers = TrainingMarkers(SkyObjects(), lambda text: print(f"{TAG} {text}"))
@@ -905,6 +909,11 @@ class PythonInterface:
         self.use_cable_length()
         self.hud.enable()
         self.computer.enable()
+        # X-Plane's first spoken line of a session holds the sim about 200 ms (12.4.4, measured
+        # 2026-12-05); on tow X-Plane's rope then went slack and snapped back. A silent line here,
+        # while X-Plane loads, takes that, so the tug's "release height" in flight does not; the
+        # later lines cost about 20 ms.
+        xp.speakString(" ")
         return 1
 
     def XPluginDisable(self):
@@ -1239,6 +1248,7 @@ class PythonInterface:
             for th, r in field.alive_within(e0, n0, s.sky_t_s, 15000.0):
                 lat, lon = injector.drift.to_ground(*injector.frame.to_latlon(th.e, th.n))
                 found.append({"lat": lat, "lon": lon, "spot": is_spot(th), "distance_m": r, "stretch": th.stretch,
+                              "birth_s": th.birth - s.sky_t_s, "death_s": th.death - s.sky_t_s,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
                                                        injector.wstar_ms, injector.zi_m)})
             path = os.path.join(self.output_folder, "thermals.json")
@@ -1246,7 +1256,7 @@ class PythonInterface:
                 json.dump({"lat": s.lat, "lon": s.lon, "sky_t_s": s.sky_t_s, "zi_m": injector.zi_m,
                            "spots": self.xpsky.spots, "thermals": found}, f)
             print(f"{TAG} write_thermals: {len(found)} thermals ({sum(t['spot'] for t in found)} from cloud spots) "
-                  f"to {path}")
+                  f"to {path}; the tug's cloud {self.tug_cloud()}")
             if injector.spots is not None:
                 self.write_cloud_map(injector.spots)
         except Exception:
@@ -1543,6 +1553,7 @@ class PythonInterface:
             # audit, 2026-12-03). A second in the middle of X-Plane moving its weather to the
             # pilot's leaves that waiting.
             self.sky_change = None
+            self.cumulus_turn = None
             self.sky_key = self.io.weather_key()
             self.next_sky_key = now + WEATHER_KEY_PERIOD_S
         day = self.read_day()
@@ -1866,6 +1877,41 @@ class PythonInterface:
         except OSError as exc:
             print(f"{TAG} could not write {path}: {exc}")
 
+    def cumulus_turned(self, now):
+        """At a look of `weather_changed` that found no change of the pilot's: has a cumulus layer
+        come to the aircraft on a blue plan, or gone from it under cumulus, at every look for
+        `CUMULUS_TURN_S`? Real weather updates itself and differs from place to place, and its
+        changes are followed, not acted on (`real_weather_drift`), so a blue sky stayed blue all
+        flight under cumulus that came after its readings, and no cloud map was asked for
+        (ChatGPT's review, 2026-12-05). Then the weather is read again, a new sky, as the pilot's
+        change makes one; the guard's rate is not touched, it is the same weather. A look whose
+        layers have a problem tells nothing. True in the update it is acted on."""
+        plan = self.injector.plan
+        if plan is None:
+            self.cumulus_turn = None
+            return False
+        problems = []
+        layers = cloud_layers(self.io.cloud_layers(), problems)[0]
+        if problems:
+            return False
+        cumulus = any(layer.is_cumulus for layer in layers)
+        if cumulus != plan.day.blue:
+            self.cumulus_turn = None  # as the plan has it
+            return False
+        if self.cumulus_turn is None:
+            self.cumulus_turn = now
+            return False
+        if now - self.cumulus_turn < CUMULUS_TURN_S:
+            return False
+        print(f"{TAG} X-Plane's sky: a cumulus layer {'came to' if cumulus else 'left'} the aircraft "
+              f"{now - self.cumulus_turn:.0f} s ago without a change of the pilot's; read again, a new sky")
+        self.cumulus_turn = None
+        self.forget_cloud_map()  # a map of clouds that left, or none
+        self.injector.weather.reset(now)  # read now
+        self.sky_key = None  # until it is read
+        self.next_slow = 0.0
+        return True
+
     def weather_changed(self, now):
         """Once a slow update in X-Plane's sky, every `WEATHER_KEY_PERIOD_S`: has the pilot changed
         X-Plane's weather since the sky was read from it (its fingerprint, `XPlaneIO.weather_key`)?
@@ -1888,7 +1934,8 @@ class PythonInterface:
         changed = key != old and not real_weather_drift(old, key)
         if self.sky_change is None or changed:
             if not changed:
-                return False
+                return self.cumulus_turned(now)
+            self.cumulus_turn = None  # the pilot's change is acted on instead
             again = "" if self.sky_change is None else " again"
             print(f"{TAG} X-Plane's sky: the pilot changed X-Plane's weather{again}; read again once "
                   f"it reaches the aircraft")
@@ -2055,17 +2102,29 @@ class PythonInterface:
 
     def tug_cloud(self):
         """Where the tug flies on the clouds route: the local (x, z) of the nearest cloud worth flying
-        to, as for *Put me near a cloud*, or None while there is none."""
+        to, as for *Put me near a cloud*, or None while there is none. In X-Plane's sky the clouds
+        are X-Plane's: the thermals its cloud maps fired under them (`ThermalField.spot_thermals`),
+        never our catalog, which a Normal flight before may have left behind (Gemini's and
+        ChatGPT's audits, 2026-12-05)."""
         st = self.settings
-        if not (st.enabled and self.eligible and st.thermals_enabled and st.clouds_enabled and not st.blue_day
-                and not self.failed):
+        if not (st.enabled and self.eligible and st.thermals_enabled and not self.failed):
             return None
-        catalog, frame, s = self.clouds.catalog, self.injector.frame, self.state
-        if catalog is None or not catalog.started or frame is None or getattr(s, "sky_t_s", None) is None:
+        injector, s = self.injector, self.state
+        frame = injector.frame
+        if frame is None or getattr(s, "sky_t_s", None) is None:
             return None
-        drift, t = self.injector.drift, s.sky_t_s
+        if st.xpsky_level:
+            if injector.plan is None or injector.spots is None or injector.field is None:
+                return None  # a blue day, or X-Plane's clouds not mapped yet: straight out
+            thermals = injector.field.spot_thermals()
+        else:
+            catalog = self.clouds.catalog
+            if not st.clouds_enabled or st.blue_day or catalog is None or not catalog.started:
+                return None
+            thermals = self.clouds.thermals()
+        drift, t = injector.drift, s.sky_t_s
         e, n = frame.to_enu(*drift.to_air(s.lat, s.lon))
-        th, _ = pick_cloud(self.clouds.thermals(), e, n, t, self.clouds.planner.params)
+        th, _ = pick_cloud(thermals, e, n, t, self.clouds.planner.params)
         if th is None:
             return None
         lat, lon = drift.to_ground(*frame.to_latlon(th.e, th.n))

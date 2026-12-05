@@ -245,6 +245,12 @@ class SkyProfile:
         self.blue_keep = float(blue_keep)
         self.blue_gain = float(blue_gain)
         self.blue_stretch = float(blue_stretch)
+        # A width of 0, below or not a number divides by zero or breaks the field's reach
+        # (Gemini's audit, 2026-12-05): said at once, not in the first lift asked.
+        for name in ("carrier_stretch", "blue_stretch"):
+            v = getattr(self, name)
+            if not (math.isfinite(v) and v > 0.0):
+                raise ValueError(f"SkyProfile {name} must be finite and above 0, not {v}")
         self.cloud_base_zzi = float(cloud_base_zzi)
         self.carrier_keep = float(carrier_keep)
 
@@ -650,11 +656,21 @@ class ThermalField:
                      if th.death > t and (t_from is None or th.birth < t_from)]
         if not kept:
             return
+        # Thermals of a wider level are looked for as far as they reach (Gemini's audit, 2026-12-05).
+        self._max_stretch = max(self._max_stretch, max(th.stretch for th in kept))
         self._tiles.pop(INHERIT_KEY, None)
         for th in kept:
             th.e, th.n = self.frame.to_enu(th.lat, th.lon)
             self._grid_add(th)
         self._tiles[INHERIT_KEY] = kept
+
+    def spot_thermals(self):
+        """The thermals cloud spots fired under X-Plane's clouds, the earlier maps' that live on
+        too: what the tug flies to. Without those, the sweep after the second reading left none,
+        since the new map's are born from when it is used (seen in X-Plane, 2026-12-05: the tug
+        had a cloud 8.7 km away, then none for the rest of the tow)."""
+        return [th for key, thermals in self._tiles.items() if key[0] == SPOT_KEY or key == INHERIT_KEY
+                for th in thermals]
 
     def _drop_dead_inherited(self, t):
         inherited = self._tiles.get(INHERIT_KEY)
