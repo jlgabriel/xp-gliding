@@ -2,6 +2,36 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.6.2 — 2026-12-04
+
+- **The winch's power no longer jumps on the ground run.** Holding the pull under the weak link, the driver could cut the power nearly to nothing, faster at a higher frame rate, then give it all back in a single frame: 0.5 to 207 bhp at 120 frames a second. It now comes back up as it rose after "all out!", and is cut the same way at any frame rate.
+- **The tug no longer flies its circuit at the height of the grass.** Released a few metres after lift-off, it turned away at 30° of bank 6 m over the ground and flew its whole circuit there. Released low, it now climbs straight ahead to 120 m before turning away, and climbs to its circuit's height on the way back.
+- **The tug lands on a runway that slopes down.** It held the height of its touchdown point over the runway, went round again and again, and never landed.
+- **The tug no longer jumps up as it goes round again or over a steep hill.** Low after a missed landing it was put 45 m higher in a single frame. Under its height over the ground it now climbs back to it.
+- **A traffic plugin that takes X-Plane's AI aircraft during a tow gets the tug,** within a second. Before, both moved it.
+- **A cable spent on the ground stays spent** when the plugin is turned off and on again, or a replay comes, in the seconds after the launch ended: it was taken up again as a new launch.
+- ***Cable break practice* ticked or unticked while you wait on the brake** counts for that launch.
+- **X-Plane's winch cable length comes back** for an aircraft that is not a glider and after an error, not only when the plugin is turned off. A cable under 400 m from `config.json` is said in the log.
+- **An X-Plane without the winch's datarefs leaves only the winch to X-Plane,** not the tug and the wake too.
+- **A tow route chosen from a dataref shows in the menu at once.**
+
+## 2.6.1 — 2026-12-04
+
+- **A winch launch that ended on the ground no longer starts again by itself.** With the glider stopped next to the cable's end, after a weak link broke on the ground run or a release there, the plugin took the same cable for a new launch: "release the wheel brake", "take up slack" and "all out!" again, with no cable on the glider.
+- **The wheel brake put on again while the slack is taken up holds the winch.** Before, the driver went to "all out!" and full power 10 s later anyway.
+- **A cable X-Plane lets go of is seen at any frame rate.** At 90 to 144 frames a second, in VR or on a fast screen, its last pull could count as a broken weak link.
+- **"All out!" no longer drops the winch's power** for a moment before it rises.
+- **The tug comes back to land over high ground.** A hill under its circuit higher than the circuit's height kept it circling there for good; it now comes down to 60 m over the hill and flies on.
+- **With a traffic plugin that controls X-Plane's AI aircraft, X-Plane flies the tug,** and the plugin leaves it alone.
+- **X-Plane's winch cable length is left alone while the menu says *X-Plane's own*,** and is put back when the plugin is turned off. A length set from a dataref counts at once.
+- **The tug and the winch do nothing on aircraft with engines**, unless you choose *Treat this aircraft as a glider*.
+
+## 2.6 — 2026-12-03
+
+- **Tow routes: a tug that flies the tow you choose.** In X-Plane's aerotow the plugin now flies X-Plane's tug, with X-Plane's rope and its pull. It waits until you release the wheel brake, takes up the slack, lifts off at its own speed, stays low while you are still on the runway, then climbs at a steady 2.5 m/s at a tow speed for your glider (115 km/h for the ASK 21), not for the tug. Choose where it takes you in *Plugins → XP-Gliding → Tow route*: straight out, a left or right circuit over the field, out then left or right, towards the clouds (the default: it tows you to the nearest cloud worth flying to and circles under it), or one of these at random. *X-Plane's tug pilot* gives the tug back to X-Plane. You can choose it after the flight has loaded, while the tug waits on the runway. At the *Tow release height* (300 to 900 m, 600 m by default) it levels off and says so; 45 s later it rocks its wings, and 30 s after that it releases you itself. Then it flies a circuit, lands on the runway it left from, and taxis off it to park beside it, out of your way.
+- **Less of the tug's wake on tow.** X-Plane's wake turbulence behind the tug can throw the glider about on the take-off. While on tow the plugin now scales the wake on your glider to a quarter, or to none, from *Tug's wake on the glider* in the menu, and brings your own setting back after you release. *X-Plane's, in full* leaves it alone.
+- **A winch driver for X-Plane's winch launch.** X-Plane's winch reels in at its set speed until its power runs out, so an ASK 21 reached 192 km/h with 12 kN on the cable. The plugin now drives it: the winch waits until you release the wheel brake, then you hear "take up slack" and "all out!", and the driver keeps you near your glider's winch speed (108 km/h for the ASK 21) and eases off near the top. The cable has a weak link, 1.5 times the glider's weight, that breaks if the pull stays over it, and the hook lets go by itself with the cable steeper than 75°. *Cable break practice* breaks the cable once, at a random height, in each launch. *Winch cable length* sets the cable at 800 to 1500 m, or leaves X-Plane's. *Our winch driver* in the menu gives the winch back to X-Plane.
+
 ## 2.5.1 — 2026-11-29
 
 - **Clouds grow from their core and shrink back to it.** A forming cloud started as a few single puffs scattered through its whole size, and a dying one left its last puffs loose where its edges had been: small round puffs around the clouds. A forming cloud now starts at about a third of its size around its centre and grows to full size over three minutes. As its thermal weakens it shrinks back toward its centre with the lift, so its outer puffs go first and the last ones left are near the centre. This works with every cloud style, your own included.

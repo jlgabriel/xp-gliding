@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky. This guide is for version 2.5.1. Its known limits are listed at the end.
+How to install XP-Gliding, make a first flight and read its sky. This guide is for version 2.6.2. Its known limits are listed at the end.
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky. This guide is f
 
 ## Installing
 
-1. Download `xp-gliding-2.5.1.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.6.2.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -190,7 +190,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Kind of flight, with Instrument open and Soaring HUD ticked, and the status line at the bottom](images/menu.png)
+![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Hotspot flight, with Tow route open and Towards the clouds ticked, and the status line at the bottom](images/menu.png)
 
 | Item | What it does | Command |
 | --- | --- | --- |
@@ -205,7 +205,9 @@ Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next
 | Training markers | A ring at your height over each nearby thermal, and a column up to its cloud | `xp_gliding/markers/toggle` |
 | Cumulus clouds | The plugin's clouds | `xp_gliding/clouds/toggle` |
 | Cloud base from X-Plane's weather (experiment) | The clouds' height from the temperature and dew point of the weather you fly, kept between 1000 m and 3500 m above the ground, in place of the depth below, which is greyed out, and of a named day's height (said when you choose one). A cumulus layer set in X-Plane's weather moves it too, though our clouds can sit a few hundred metres off that layer. Off by default | `xp_gliding/day/weather/toggle` |
-| Our tow rope (experiment) | In X-Plane's aerotow, a rope drawn by the plugin in place of X-Plane's straight line. It lies on the runway before the roll, nearly straight to the tug, goes taut as the tug pulls, hangs a few metres once you are flying, more when the tug eases and less when it pulls, and after you release it trails behind the tug for a minute and a half. Only the look changes: the tug, how it flies and its pull on the glider stay X-Plane's. On by default | `xp_gliding/tow/rope/toggle` |
+| Our tow rope (experiment) | In X-Plane's aerotow, a rope drawn by the plugin in place of X-Plane's straight line. It lies on the runway before the roll, nearly straight to the tug, goes taut as the tug pulls, hangs a few metres once you are flying, more when the tug eases and less when it pulls, and after you release it trails behind the tug for a minute and a half. Only the look changes: the rope's pull on the glider stays X-Plane's. On by default | `xp_gliding/tow/rope/toggle` |
+| Our winch driver | In X-Plane's winch launch, the plugin drives the winch: see [Launching](#launching). Off: X-Plane's winch reels in at its own speed and power. On by default | `xp_gliding/winch/driver/toggle` |
+| Cable break practice | In each winch launch the cable breaks once, at a random height between 50 m and about two-thirds of the way to the top: lower the nose at once and land ahead or fly a short circuit. Needs *Our winch driver*. Off by default | `xp_gliding/winch/break_practice/toggle` |
 | X-Plane's audio vario | X-Plane's own audio vario on or off: the same switch as the AUDIO on the ASK 21's panel, for gliders without one. The tick follows the panel's switch. X-Plane's setting, not saved by the plugin | `xp_gliding/audio_vario/toggle` |
 | Treat this aircraft as a glider | For a motor glider: the plugin acts on the aircraft loaded, with its engine running or not, and remembers it by its file. Ticked and greyed out for a glider | `xp_gliding/aircraft/glider/toggle` |
 | Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts | `xp_gliding/airstart/near_cloud` |
@@ -215,6 +217,10 @@ Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next
 | Strength of the day (w\*) | How strong the thermals are at the best time of the day, with *Daily cycle* on, or all day with it off. 3 m/s by default | |
 | Depth of the thermal layer (zi) | How high they go, and so the height of the clouds: in the afternoon, with *Daily cycle* on. 2000 m by default | |
 | Seed of the sky | Another arrangement of thermals | |
+| Tow route | Where the tug takes you in X-Plane's aerotow: *X-Plane's tug pilot* (X-Plane flies it), *Straight out*, *Left circuit over the field*, *Right circuit over the field*, *Out, then left*, *Out, then right*, *Towards the clouds* (the default) or *Any of these, at random*. See [Launching](#launching) | |
+| Tow release height | Where the tug levels off and tells you to release: 300, 400, 600 (the default) or 900 m above the field | |
+| Tug's wake on the glider | X-Plane simulates the wake turbulence of the aircraft around you, the tug's included, and on tow you fly in it. While on tow the plugin scales it to *A quarter* (the default) or *None*, and brings your own setting back over 5 s after you release. *X-Plane's, in full* leaves it alone. It works with X-Plane's tug pilot too | |
+| Winch cable length | X-Plane's own (1425 m unless changed in X-Plane), 800, 1000, 1200 or 1500 m. A longer cable gives a higher launch: about a quarter to a third of its length. It counts from the next winch launch. *X-Plane's own*, or the plugin turned off, puts X-Plane's length back | |
 | Units | For both instruments: metric (m/s, m and km/h, the default) or aviation (knots, feet and nautical miles). The wind is in knots with both | |
 | Cloud style | How the cumulus look, as a livery for the sky: *Standard* (the default), *Cotton*, *Cauliflower*, *Popcorn*, *Billow*, *Billow light*, and for VR *VR Smooth*, *VR Ragged* and *VR Grain*, whose clouds do not turn as you tilt your head, and any style you install. Only the look changes, never where the clouds are or what they say about their thermals. See [Cloud styles](cloud-styles.md). The command, not in the menu, steps to the next style, for a key to compare them | `xp_gliding/clouds/style/next` |
 | Kind of flight | *Normal flight* (the default), *X-Plane's sky* at one of three difficulties (under study: X-Plane draws the clouds and the thermals are laid out in its weather, reaching its cloud base all day: there *Daily cycle* sets only their strength; not ready to fly yet. It reads where X-Plane draws its clouds over the network, at X-Plane's receive port, 49000; if you changed that port in X-Plane's Network settings, set `xplane_udp_port` to the same in `Output/xp-gliding/config.json` with X-Plane closed), or a file of hotspots: then the only thermals are the ones its hotspots start (see *A hotspot flight* below). The files found when X-Plane starts are listed | |
@@ -224,6 +230,12 @@ Markers appear for up to 20 thermals within 3 km with at least 1.5 m/s at the co
 Choosing another sky, seed, depth or cloud style in flight replaces the clouds at once, and new ones fill in.
 
 The menu's last line, greyed out, says what the plugin is doing: how many thermals are within reach and the depth of the day in use (with *Daily cycle* on, the depth now and the afternoon's), or why there are none.
+
+## Launching
+
+**Aerotow.** Start an aerotow from X-Plane's flight configuration. With a *Tow route* other than *X-Plane's tug pilot*, the plugin flies X-Plane's tug; you can choose the route and the release height after the flight has loaded, while the tug waits on the runway. Release the wheel brake when you are ready: the tug takes up the slack and accelerates. It lifts off at its own speed, before you or after you as you fly it; while you are still on the runway it stays within 5 m of the ground. Hold the glider a little above the tug's height. The tug climbs at 2.5 m/s at a tow speed for your glider: 1.45 times its stall speed as X-Plane gives it, between 100 and 140 km/h, 115 km/h for the ASK 21. It turns at 20° of bank, and not below 120 m. At the release height you hear "release height, release when ready". If you have not released 45 s later, it rocks its wings, and 30 s after that it releases you. After the release it turns away to the left and down (released low, it first climbs straight ahead to 120 m), flies a circuit, lands on the runway it left from and taxis off it to park beside it. On *Towards the clouds* it tows you to the nearest cloud that will last a few minutes more and circles under it, to the left; it needs *Cumulus clouds* on, and without a cloud it flies straight out. While a traffic plugin controls X-Plane's AI aircraft, X-Plane flies the tug, also if the plugin takes them during the tow.
+
+**Winch.** Start a winch launch from X-Plane's flight configuration. With *Our winch driver* on, the winch waits until you release the wheel brake: "take up slack", then "all out!". Put the brake on again before "all out!" and the winch waits again. The ground run takes about 5 s; let the glider lift off, then raise the nose gradually to the climb. The driver keeps your airspeed near the glider's winch speed: 1.35 times its stall speed as X-Plane gives it, between 90 and 125 km/h, 108 km/h for the ASK 21. It eases off as the cable steepens near the top. Release when the climb flattens out, or the hook lets go by itself with the cable steeper than 75°. Pulled too hard for too long, the weak link breaks: "weak link broken". With *Cable break practice* on you hear "cable break!" once in each launch; ticked or unticked while you wait on the brake, it counts for that launch. Measured by script in X-Plane 12.4.4, the Laminar ASK 21 at 541 kg on a 1425 m cable in calm air: 108 to 112 km/h through the climb and about 395 m when released at 70°.
 
 ## A hotspot flight
 
@@ -266,7 +278,9 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **The Laminar ASK 21 is the reference.** Other gliders get the lift, and no netto on the HUD. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.
 - **A glider flies as well as its own flight model allows.** The Laminar ASK 21 sinks about 2.1 m/s circling at 45°, measured by a scripted autopilot in X-Plane 12.4.3, so steep turns cost a lot of climb.
 - **Lift is a push on the aircraft, not moving air,** since a plugin has no way to move X-Plane's air at a point. A climbing turn tends to overbank a little, and a glider's own netto instrument may read wrong. Its total energy vario reads right.
-- **The tow rope only changes how an aerotow looks.** The tug, how it flies and its pull are X-Plane's, and the rope is drawn from where X-Plane pulls. A tug whose aircraft file sets no tow hook pulls from its middle, and the rope comes out of its belly: Laminar's PA-18 and Cessna 172 set one at the tail, the Cirrus SR22 does not. In a replay X-Plane's own straight line shows instead.
+- **The rope's pull is X-Plane's.** The plugin flies the tug and draws the rope, but the rope and its pull on the glider are X-Plane's, and the rope is drawn from where X-Plane pulls. A tug whose aircraft file sets no tow hook pulls from its middle, and the rope comes out of its belly: Laminar's PA-18 and Cessna 172 set one at the tail, the Cirrus SR22 does not. In a replay X-Plane's own straight line shows instead, and X-Plane flies the tug.
+- **A winch cable released before the glider moves is not seen.** On a winch X-Plane gives no sign of a release while the cable's end stays at the hook, so released with the wheel brake still on, you hear "take up slack" and "all out!" when you let the brake off, until the glider has rolled a few decimetres. Put the brake on and start a new flight instead.
+- **The tow and winch speeds come from X-Plane's stall speed for the glider,** the number its author gave it. For the ASK 21 it is 43 kt (80 km/h), above the real glider's 65 km/h, and the factors are set for it. A glider whose stall speed is given lower or higher gets slower or faster tows and launches, within the limits above.
 - **Two pilots at the same place and time do not see the same sky.**
 
 ## Reporting a problem

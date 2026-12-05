@@ -4,4 +4,4 @@ The `engine` subpackage is pure Python and never imports `xp`; it can be
 tested and plotted outside the simulator. License: GPL-3.0-or-later.
 """
 
-__version__ = "2.5.1"
+__version__ = "2.6.2"

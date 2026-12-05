@@ -40,6 +40,17 @@ DEFAULTS = {
     "clouds_enabled": True,  # cumulus over the thermals that carry one
     # Our tow rope drawn over X-Plane's aerotow in place of its straight line (adapter/tow.py).
     "tow_rope_enabled": True,
+    # Our tug pilot (adapter/tug.py): X-Plane's tug flown along a route, a name in TOW_ROUTES:
+    # "xplane" leaves it to X-Plane. Towards the clouds by default: the tug takes the glider to lift.
+    "tow_route": "clouds",
+    "tow_release_m": 600.0,  # the height above the field at which the tug says to release
+    # X-Plane's wake turbulence on the glider while on tow (adapter/wake.py), a share of X-Plane's:
+    # 1 leaves it alone.
+    "tow_wake_share": 0.25,
+    # Our winch driver (adapter/winch.py): X-Plane's winch driven through a launch.
+    "winch_driver_enabled": True,
+    "winch_break_practice": False,  # a cable break, once, somewhere in each launch
+    "winch_cable_m": 0.0,  # the winch cable's length; 0 leaves X-Plane's own
     # How the cumulus look: a style's folder name (`styles.py`). One that is not there, removed
     # since, say, is drawn as the standard style and kept, for when it is back. Standard, the first
     # in the menu, by default; Billow light from 1.1.1 to 2.4. A saved choice is kept.
@@ -100,6 +111,9 @@ LIMITS = {
     "range_m": (2000.0, 30000.0),
     "recentre_m": (5000.0, 50000.0),
     "seed": (-2**31, 2**31 - 1),  # an int dataref
+    "tow_release_m": (100.0, 3000.0),
+    "tow_wake_share": (0.0, 1.0),
+    "winch_cable_m": (0.0, 3000.0),
     "xpsky_level": (0, 3),
     "xplane_udp_port": (1, 65535),
 }
@@ -109,8 +123,10 @@ UNIT_NAMES = ("metric", "aviation")
 COMPUTER_VIEWS = ("map", "flight", "task")  # THERMAL joins with its stage
 COMPUTER_LAYOUTS = ("flight", "glide")
 COMPUTER_SCREENS = ("glide", "info", "thermal")
+# Kept here as names, as the tug's adapter's ROUTE_CHOICES: the settings import nothing of X-Plane's.
+TOW_ROUTES = ("xplane", "straight", "left_circuit", "right_circuit", "out_left", "out_right", "clouds", "random")
 NAMES = {"sky": tuple(SKIES), "hud_units": UNIT_NAMES, "computer_view": COMPUTER_VIEWS,
-         "computer_layout": COMPUTER_LAYOUTS, "computer_screen": COMPUTER_SCREENS}
+         "computer_layout": COMPUTER_LAYOUTS, "computer_screen": COMPUTER_SCREENS, "tow_route": TOW_ROUTES}
 WINDOW_LIMIT = 100000  # no coordinate of a saved window is further out than this (pop-out windows go to 100000)
 
 # Named days: each sets the sky, the strength and depth of the day, and whether it is blue, which
@@ -149,6 +165,26 @@ MENU_CHOICES = (
         ("1000 m", 1000.0), ("1500 m", 1500.0), ("2000 m", 2000.0), ("2500 m", 2500.0), ("3000 m", 3000.0),
     )),
     ("Seed of the sky", "seed", tuple((str(k), k) for k in range(1, 6))),
+    ("Tow route", "tow_route", (
+        ("X-Plane's tug pilot", "xplane"),
+        ("Straight out", "straight"),
+        ("Left circuit over the field", "left_circuit"),
+        ("Right circuit over the field", "right_circuit"),
+        ("Out, then left", "out_left"),
+        ("Out, then right", "out_right"),
+        ("Towards the clouds", "clouds"),
+        ("Any of these, at random", "random"),
+    )),
+    ("Tow release height", "tow_release_m", (
+        ("300 m (1000 ft)", 300.0), ("400 m (1300 ft)", 400.0), ("600 m (2000 ft)", 600.0),
+        ("900 m (3000 ft)", 900.0),
+    )),
+    ("Tug's wake on the glider", "tow_wake_share", (
+        ("X-Plane's, in full", 1.0), ("A quarter", 0.25), ("None", 0.0),
+    )),
+    ("Winch cable length", "winch_cable_m", (
+        ("X-Plane's own", 0.0), ("800 m", 800.0), ("1000 m", 1000.0), ("1200 m", 1200.0), ("1500 m", 1500.0),
+    )),
     ("Units", "hud_units", (
         ("Metric: m/s, m and km/h", "metric"),
         ("Aviation: knots, feet and nm", "aviation"),
