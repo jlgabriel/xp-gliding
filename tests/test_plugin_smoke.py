@@ -4726,6 +4726,26 @@ def test_the_tug_flies_to_the_thermals_of_x_planes_clouds(cloud_map):
     assert pi.tug_cloud(thermal_key(others[0]))[2] == thermal_key(others[0])
 
 
+def test_written_thermals_carry_their_key_and_the_tugs(cloud_map):
+    """check_xpsky_tow measures the circle round the thermal the tug flies to, told as the tug tells
+    it (ChatGPT's review of 3675a6a, 2026-12-05)."""
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    map_in_use(env)
+    pi.tug.target_key = pi.tug_cloud()[2]
+    handler, refcon = xp.handlers["xp_gliding/debug/write_thermals"]
+    handler("xp_gliding/debug/write_thermals", xp.CommandBegin, refcon)
+    with open(os.path.join(pi.output_folder, "thermals.json"), encoding="utf-8") as f:
+        sky = json.load(f)
+    keys = [tuple(th["key"]) for th in sky["thermals"]]
+    assert tuple(sky["tug_target"]) in keys and len(set(keys)) == len(keys)
+    pi.tug.target_key = None
+    handler("xp_gliding/debug/write_thermals", xp.CommandBegin, refcon)
+    with open(os.path.join(pi.output_folder, "thermals.json"), encoding="utf-8") as f:
+        assert json.load(f)["tug_target"] is None
+    pi.stop_radar()
+
+
 def test_a_route_from_a_script_shows_in_the_menu_at_once(plugin):
     pi, xp, data = plugin
     from xp_gliding.adapter.tug import ROUTE_CHOICES

@@ -153,26 +153,70 @@ def test_a_mission_gives_the_logger_back(monkeypatch):
     assert api.auto == 1
 
 
-def test_the_tow_check_passes_a_circle_round_one_thermal_only():
+def test_the_tow_check_passes_a_circle_round_the_tugs_thermal_only():
     """check_xpsky_tow passed a tug parked near a thermal (ChatGPT's review, 2026-12-05): now the
-    tug has to go round one thermal, flying, within `CIRCLING_M`."""
+    tug has to go round the thermal it flies to, flying, within `CIRCLING_M`."""
     from check_xpsky_tow import Sweep
-    circle = Sweep([(0.0, 0.0), (400.0, 0.0)])  # a second thermal 400 m off, as near on part of it
-    for k in range(80):
-        a = math.radians(5.0 * k)
-        circle.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
-    assert circle.best >= 360.0 and circle.which == 0
-    past = Sweep([(0.0, 0.0)])
+
+    def circle(target, flying=True, radius=350.0):
+        sweep = Sweep()
+        sweep.place({"a": (0.0, 0.0), "b": (400.0, 0.0)}, 0.0, target)  # b as near on part of it
+        for k in range(80):
+            a = math.radians(5.0 * k)
+            r = radius(k) if callable(radius) else radius
+            sweep.add(r * math.sin(a), r * math.cos(a), flying)
+        return sweep
+
+    sweep = circle("a")
+    assert sweep.best >= 360.0 and sweep.which == "a"
+    assert circle("b").best < 360.0  # round a, flying to b
+    assert circle(None).best == 0.0  # flying to none
+    assert circle("a", flying=False).best == 0.0  # on the ground
+    assert circle("a", radius=lambda k: 350.0 if k % 20 else 1500.0).best < 100.0  # out of reach now and then
+    past = Sweep()
+    past.place({"a": (0.0, 0.0)}, 0.0, "a")
     for k in range(200):
         past.add(-2000.0 + 20.0 * k, 100.0, True)
     assert past.best < 180.0  # a straight line by it
-    parked = Sweep([(0.0, 0.0)])
-    for _ in range(200):
-        parked.add(50.0, 50.0, False)
-    assert parked.best == 0.0
-    away = Sweep([(0.0, 0.0)])
+
+
+def test_the_tow_check_starts_again_round_a_new_thermal():
+    """Degrees round two thermals never add up (ChatGPT, 2026-12-05): half round a, then half round
+    b once the tug takes it, is half a circle."""
+    from check_xpsky_tow import Sweep
+    sweep = Sweep()
+    sweep.place({"a": (0.0, 0.0), "b": (0.0, 0.0)}, 0.0, "a")  # the same place: only the target tells
     for k in range(80):
+        if k == 40:
+            sweep.place({}, 0.0, "b")
         a = math.radians(5.0 * k)
-        r = 350.0 if k % 20 else 1500.0  # out of reach now and then: from nothing again
-        away.add(r * math.sin(a), r * math.cos(a), True)
-    assert away.best < 100.0
+        sweep.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
+    assert 180.0 <= sweep.best < 200.0 and sweep.targets == ["a", "b"]
+
+
+def test_the_tow_check_follows_a_thermal_born_later_as_it_drifts():
+    """Asked once before the tow, a thermal of a later cloud map was never one the check knew, and
+    in a wind the circle was measured round where a thermal had been (ChatGPT's review of 3675a6a,
+    2026-12-05). Asked again every 10 s, each moving on between asks as it moved since the last."""
+    from check_xpsky_tow import REFRESH_S, Sweep
+    drift = 5.0  # m/s east, 10 kt
+
+    def fly(asks):
+        sweep = Sweep()
+        sweep.place({"old": (-5000.0, 0.0)}, 0.0)
+        t, asked = 0.0, -REFRESH_S
+        while t < 250.0:  # there at 150 s, as the tug reaches a cloud 2-4 km off
+            if asks and t >= asked + REFRESH_S:  # the second map's thermal, drifting
+                asked = t
+                sweep.place({"new": (drift * t, 2000.0)}, t, "new")
+            elif not asks and t == 0.0:
+                sweep.place({"new": (0.0, 2000.0)}, t, "new")  # seen once, where it was
+            a = math.radians(4.5 * t)  # a circle in 80 s round the drifting thermal
+            sweep.add(drift * t + 350.0 * math.sin(a), 2000.0 + 350.0 * math.cos(a), t >= 150.0, t)
+            t += 0.5
+        return sweep
+
+    sweep = fly(asks=True)
+    assert sweep.which == "new" and sweep.best >= 360.0
+    assert sweep.first == {"old"} and set(sweep.places) == {"old", "new"}
+    assert fly(asks=False).best < 360.0  # 750 m from where it was seen before the tow

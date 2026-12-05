@@ -1231,8 +1231,9 @@ class PythonInterface:
 
     def on_write_thermals(self, commandRef, phase, refcon):
         """The thermals alive within 15 km of the aircraft to Output/xp-gliding/thermals.json, each
-        where it is over the ground now, and whether a cloud spot fired it; and the cloud map's spots
-        to xpsky-clouds.csv. For checks; logged if it fails."""
+        where it is over the ground now, its `thermal_key` and whether a cloud spot fired it, with
+        the key of the thermal the tug flies to (`tug_target`, null without one); and the cloud
+        map's spots to xpsky-clouds.csv. For checks; logged if it fails."""
         if phase != xp.CommandBegin:
             return 1
         try:
@@ -1247,14 +1248,15 @@ class PythonInterface:
             found = []
             for th, r in field.alive_within(e0, n0, s.sky_t_s, 15000.0):
                 lat, lon = injector.drift.to_ground(*injector.frame.to_latlon(th.e, th.n))
-                found.append({"lat": lat, "lon": lon, "spot": is_spot(th), "distance_m": r, "stretch": th.stretch,
+                found.append({"lat": lat, "lon": lon, "key": thermal_key(th), "spot": is_spot(th),
+                              "distance_m": r, "stretch": th.stretch,
                               "birth_s": th.birth - s.sky_t_s, "death_s": th.death - s.sky_t_s,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
                                                        injector.wstar_ms, injector.zi_m)})
             path = os.path.join(self.output_folder, "thermals.json")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"lat": s.lat, "lon": s.lon, "sky_t_s": s.sky_t_s, "zi_m": injector.zi_m,
-                           "spots": self.xpsky.spots, "thermals": found}, f)
+                           "spots": self.xpsky.spots, "tug_target": self.tug.target_key, "thermals": found}, f)
             print(f"{TAG} write_thermals: {len(found)} thermals ({sum(t['spot'] for t in found)} from cloud spots) "
                   f"to {path}; the tug's cloud {self.tug_cloud(self.tug.target_key)}")
             if injector.spots is not None:
