@@ -347,7 +347,25 @@ def test_a_level_changed_in_flight_changes_the_width_and_normal_flight_takes_its
             assert config.sky is sky_named("wide_carriers") and config.depth_cycle
         else:
             assert config.sky.carrier_stretch == LEVEL_KNOBS[level][1] and not config.depth_cycle
+            assert config.sky.blue_stretch == LEVEL_KNOBS[level][1]  # between the clouds too
         s.sky_t_s += 1.0
+
+
+@pytest.mark.parametrize("level", ["low", "medium", "high"])
+def test_wider_blue_thermals_are_fewer_and_lift_as_much_air(level):
+    """2026-12-06: a blue thermal at 0.75 gave nothing 75 m from its core 400 m above the ground,
+    inside any glider's circle. As wide as the level's, fewer by the square, the sink the same."""
+    from xp_gliding.engine.field import FieldConfig, mean_flux_gain
+    from xp_gliding.engine.xpsky import LEVEL_KNOBS
+    stretch = LEVEL_KNOBS[level][1]
+    before = sky_named(LEVEL_KNOBS[level][0]).with_carrier_stretch(stretch).without_carriers()
+    after = before.with_blue_stretch(stretch)
+    assert after.blue_stretch == stretch and after.blue_keep < before.blue_keep
+    assert (after.carrier_stretch, after.carrier_keep) == (before.carrier_stretch, before.carrier_keep)
+    flux = [mean_flux_gain(FieldConfig(seed=1, day=305, zi_m=1571.0, sky=sky)) for sky in (before, after)]
+    assert flux[1] == pytest.approx(flux[0])
+    with pytest.raises(ValueError):
+        before.with_blue_stretch(0.0)
 
 
 def test_sky_profiles_refuse_a_width_of_zero_or_not_a_number():
@@ -391,11 +409,17 @@ def real_drift(before, after):
     return before.startswith("real") and after.startswith("real")
 
 
+def same_source(before, after):
+    """Two fake fingerprints from the same source: "custom ..." both or "real ..." both."""
+    return before.split()[0] == after.split()[0]
+
+
 def guarded(rate, weather="custom A"):
     """A guard over a fake X-Plane rate and a fake weather fingerprint, engaged at t=0."""
     store = {"v": rate, "weather": weather}
     guard = NativeThermalGuard(lambda: store["v"], lambda v: store.update(v=v), period_s=5.0,
-                               weather_key=lambda: store["weather"], drifts=real_drift, settle_s=120.0)
+                               weather_key=lambda: store["weather"], drifts=real_drift, settle_s=120.0,
+                               same_source=same_source)
     guard.want(True, 0.0)
     assert guard.saved == pytest.approx(rate) and store["v"] == 0.0
     return guard, store
@@ -485,11 +509,29 @@ def test_a_new_weather_after_real_weather_moved_brings_its_own_zero():
     assert guard.saved == 0.0 and not guard.waiting
 
 
+def test_the_weather_windows_zero_given_back_keeps_the_rate():
+    # Juan Luis's flight, 2026-12-06: the window shows the guard's 0 and writes it back with the
+    # rest; changing only the wind lost 400 ft/min (2.032 m/s), and the level's default came.
+    guard, store = guarded(2.032)
+    store["weather"] = "custom B"  # the wind changed, the rate field left at the 0 it showed
+    guard.want(True, 5.0)
+    assert guard.saved == 2.032 and not guard.waiting
+    guard.weather_settled()
+    guard.want(True, 200.0)
+    assert guard.saved == 2.032 and guard.rate() == 2.032
+    store["weather"], store["v"] = "custom C", 1.0  # a rate typed in the window is taken
+    guard.want(True, 205.0)
+    assert guard.saved == 1.0 and store["v"] == 0.0
+    guard.want(False, 206.0)
+    assert store["v"] == 1.0
+
+
 def test_a_new_weather_seen_by_the_guard_alone_settles_to_zero_after_a_while():
     # Gemini's audit, 2026-12-03: a weather changed in a normal flight, or while X-Plane's sky was
     # interrupted (a level changed, a jump), was never settled, and kept the last weather's rate.
+    # Since 2026-12-06 only a change of source waits (real weather turned on or off).
     guard, store = guarded(2.032)
-    store["weather"] = "custom B"
+    store["weather"] = "real 1"
     guard.want(True, 5.0)
     assert guard.saved == 2.032 and guard.waiting
     guard.want(True, 120.0)
@@ -515,7 +557,7 @@ def test_given_back_while_a_new_weather_waits_for_its_rate_gives_zero():
     # Gemini's audit, 2026-12-03: Enabled unticked during the change wrote the old weather's rate
     # over the new one's.
     guard, store = guarded(0.62)
-    store["weather"] = "custom B"
+    store["weather"] = "real 1"
     guard.want(True, 5.0)
     guard.want(False, 6.0)
     assert store["v"] == 0.0 and not guard.engaged
@@ -527,7 +569,7 @@ def test_a_second_change_before_the_first_settled_brings_its_own_rate():
     # Gemini's audit, 2026-12-03: W1 -> W2 (1.5) -> W3 (0) kept 1.5 on W3; W1 -> W2 -> W1 with a
     # new 3.0 lost it to 0, its fingerprint being the one before the first change.
     guard, store = guarded(0.62, weather="custom 1")
-    store["weather"], store["v"] = "custom 2", 1.5
+    store["weather"], store["v"] = "real 2", 1.5
     guard.want(True, 5.0)
     assert guard.saved == 1.5
     store["weather"] = "custom 3"

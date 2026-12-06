@@ -205,8 +205,14 @@ class NativeThermalGuard:
     - A 0 read while engaged is the guard's own, and the saved value stays while the weather is
       the one it was saved under. Real weather changing by itself (`drifts`, given the fingerprints
       before and after) is still that weather: followed, the value kept.
-    - Another weather, seen by the guard itself at a check (the pilot's in flight, in any kind of
-      flight), brings its own rate, or none: X-Plane may write it a while after the settings,
+    - Another weather of the same source (`same_source`: the pilot's own weather edited in flight
+      in the weather window, a preset chosen there too) keeps the value, and a positive one read
+      with it replaces it.
+      The window shows X-Plane's rate, which is the guard's own 0, and writes it back with the
+      rest when the pilot leaves it: changing only the wind lost 400 ft/min to that 0, and the
+      level's stronger default took its place (Juan Luis's flight, 2026-12-06).
+    - Another weather of another source (real weather turned on or off), seen by the guard itself
+      at a check, brings its own rate, or none: X-Plane may write it a while after the settings,
       so the value stays until a positive one comes, or 0 is saved when the change has settled
       at the aircraft (`weather_settled`, X-Plane's sky), after `settle_s`, or when given back.
       The guard once learnt of such a change only from the plugin, in X-Plane's sky, and lost it
@@ -217,17 +223,20 @@ class NativeThermalGuard:
       set to 0 after one set to 400 ft/min kept 2.032 m/s (found 2026-11-29); a new flight with
       the same weather (another airport, the plugin putting the glider near a cloud) keeps the
       value (audit, 2026-11-29).
-    - Left: the pilot setting 0 by hand in flight, over a rate the guard holds at 0, without
-      changing anything else, cannot be told from the guard's own 0, and keeps the old rate.
+    - Left: the pilot setting 0 by hand in flight, over a rate the guard holds at 0, cannot be
+      told from the guard's own 0 that the window shows and gives back, and keeps the old rate;
+      a new flight with its weather takes 0.
     """
 
-    def __init__(self, read, write, period_s=5.0, weather_key=None, drifts=None, settle_s=120.0):
+    def __init__(self, read, write, period_s=5.0, weather_key=None, drifts=None, settle_s=120.0,
+                 same_source=None):
         self.read = read
         self.write = write
         self.period_s = period_s
         self.settle_s = settle_s
         self.weather_key = weather_key or (lambda: None)
         self.drifts = drifts or (lambda before, after: False)
+        self.same_source = same_source or (lambda before, after: False)
         self.engaged = False
         self.saved = 0.0
         self._next = 0.0
@@ -299,6 +308,8 @@ class NativeThermalGuard:
             if self._renewing:
                 new_flight = True
                 self._waiting = None
+            elif self.same_source(self._key, key):
+                self._waiting = None  # the window's edit: its 0 is the guard's own, given back
             elif not self.drifts(self._key, key):
                 self._waiting = self._now  # a second change waits from its own start
             self._key = key
@@ -673,7 +684,10 @@ class Injector:
         st = self.settings
         sky = sky_named(self.sky_name)
         if self.plan is not None:
-            sky = sky.with_carrier_stretch(self.plan.stretch)  # the level's width under X-Plane's clouds
+            # The level's width under X-Plane's clouds and between them: a blue thermal at 0.75 was
+            # narrower low down than any glider's circle (lift 0 at 75 m from a 1.8 m/s core 400 m
+            # above the ground, flown 2026-12-06), so the blue ones are as wide, and fewer.
+            sky = sky.with_carrier_stretch(self.plan.stretch).with_blue_stretch(self.plan.stretch)
         if spots is not None:
             sky = sky.without_carriers()  # the clouds are X-Plane's, and its spots carry them
         # In X-Plane's sky the depth is its weather's, whole from the start: X-Plane draws its clouds

@@ -264,6 +264,16 @@ class SkyProfile:
         return SkyProfile(stretch, self.carrier_gain, self.blue_keep, self.blue_gain,
                           self.blue_stretch, self.cloud_base_zzi, self.carrier_keep)
 
+    def with_blue_stretch(self, stretch):
+        """The same sky with the thermals that carry no cloud widened by `stretch` instead, and
+        fewer of them, by the square of the change, so that they lift as much air as before and
+        the sink between thermals stays (`mean_flux_gain`)."""
+        stretch = float(stretch)
+        ok = math.isfinite(stretch) and stretch > 0.0  # else refused by SkyProfile, said at once
+        keep = min(1.0, self.blue_keep * (self.blue_stretch / stretch) ** 2) if ok else self.blue_keep
+        return SkyProfile(self.carrier_stretch, self.carrier_gain, keep, self.blue_gain,
+                          stretch, self.cloud_base_zzi, self.carrier_keep)
+
     @property
     def max_stretch(self):
         return max(self.carrier_stretch, self.blue_stretch)

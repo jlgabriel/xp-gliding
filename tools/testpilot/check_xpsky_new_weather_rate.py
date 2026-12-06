@@ -1,5 +1,7 @@
-"""Check a fix of Gemini's audit of X-Plane's sky (2026-12-03) in X-Plane: a weather the pilot puts
-in flight with no thermal rate brings none, the guard seeing the change by itself.
+"""Check in X-Plane that a weather the pilot edits in flight in the weather window keeps the
+pilot's thermal rate: the window shows the guard's 0 and gives it back with the rest (Juan Luis's
+flight, 2026-12-06: changing only the wind lost 400 ft/min). Before, after Gemini's audit of
+2026-12-03, such a weather was checked to bring no rate.
 
 Usage (X-Plane running, xp-gliding installed):
     python tools/testpilot/check_xpsky_new_weather_rate.py [--wait S]
@@ -9,7 +11,7 @@ The ASK 21 started over Hobbs at 14:00 local under cumulus 0.4 at 2500-3500 m MS
 cumulus layer's base is moved to 3000 m in the region's weather, as the weather window would, with
 the region's rate left as the guard holds it, 0, and written at once (`update_immediately`). The
 plugin must take it as the pilot's change, read the weather again once it holds at the aircraft,
-and say the rate is not set: the old weather's 200 ft/min no longer counts.
+and still say 200 ft/min.
 Measurement tool, not part of the plugin. License: GPL-3.0-or-later.
 """
 import argparse
@@ -58,18 +60,20 @@ def main():
                     if what in line and what not in seen:
                         seen[what] = now
                         print(f"    {now:.0f} s: {what}", flush=True)
-            return api.get(G + "xpsky/thermal_rate_ms") == 0.0
+            return "a new sky" in seen
 
         took = wait(done, args.wait, step_s=2.0)
+        time.sleep(10.0)  # past the guard's next look
+        rate = api.get(G + "xpsky/thermal_rate_ms")
         lines = log_since(mark)
         changed = any("the pilot changed" in line for line in lines)
-        read = any("a new sky" in line for line in lines)
-        ok = took is not None and changed and read
+        kept = abs(rate - 200.0 * FPM) < 0.01
+        ok = took is not None and changed and kept
         passed.append(ok)
-        print(f"{'PASS' if ok else 'FAIL'} the base moved in flight, no rate with it: "
-              f"{'rate still set' if took is None else f'rate not set after {took:.0f} s'}, "
+        print(f"{'PASS' if ok else 'FAIL'} the base moved in flight with the window's 0: "
+              f"rate {rate / FPM:.0f} ft/min, "
               f"{'seen as the pilot change' if changed else 'not seen as a change'}, "
-              f"{'read again' if read else 'not read again'}", flush=True)
+              f"{'not read again' if took is None else f'read again after {took:.0f} s'}", flush=True)
         for line in lines:
             print("    " + line.split("[xp-gliding] ", 1)[1], flush=True)
     finally:

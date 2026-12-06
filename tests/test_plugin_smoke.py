@@ -4010,7 +4010,7 @@ def test_a_weather_changed_in_flight_is_read_again_and_makes_a_new_sky(cloud_map
     capsys.readouterr()
     pilot_sets_cumulus(env, 3000.0)
     weather_looked_at(env)
-    assert "the pilot changed X-Plane's weather; read again once it reaches the aircraft" in capsys.readouterr().out
+    assert "the pilot changed X-Plane's weather (source 2 to 2); read again once it reaches the aircraft" in capsys.readouterr().out
     assert pi.injector.spots is spots  # never at the look that sees the change
     weather_looked_at(env)
     assert "X-Plane's weather reached the aircraft after 6 s; read again, a new sky" in capsys.readouterr().out
@@ -4338,10 +4338,13 @@ def test_a_thermal_rate_set_in_flight_is_flown_at_once_without_a_new_sky(cloud_m
 
 
 @pytest.mark.parametrize("brings, when", [(0.0, None), (1.5, "with"), (1.5, "later")])
-def test_a_new_weather_in_flight_brings_its_own_rate_or_none(cloud_map, brings, when):
-    """A new weather with no rate kept the last weather's: the guard's fingerprint followed the
-    change before the new weather was read. X-Plane writes a rate the new weather has as the pilot
-    puts it in ("with", maybe before the change is seen) or a while after ("later")."""
+def test_a_new_weather_in_flight_brings_its_own_rate_or_keeps_the_pilots(cloud_map, brings, when):
+    """A weather edited in flight in the window brings the rate typed there; X-Plane writes it as
+    the pilot puts it in ("with", maybe before the change is seen) or a while after ("later").
+    With none (0, the guard's own that the window shows and gives back) the pilot's rate stays:
+    changing only the wind lost 400 ft/min (Juan Luis's flight, 2026-12-06). Before, a 0 was taken
+    as the new weather's, once the guard's fingerprint was kept from following the change too
+    early (Gemini's audit, 2026-12-03)."""
     env = cloud_map
     pi = env.pi
     map_in_use(env)
@@ -4361,10 +4364,20 @@ def test_a_new_weather_in_flight_brings_its_own_rate_or_none(cloud_map, brings, 
     weather_looked_at(env)  # there
     tick(env)  # read: a new sky
     assert pi.sky_change is None and pi.injector.weather.base_m == pytest.approx(3000.0 - 1116.0)
-    want = None if not brings else pytest.approx(brings)
-    assert pi.injector.plan.rate_ms == want
-    assert dataref(env.xp, "xpsky/thermal_rate_ms") == pytest.approx(brings)
+    want = brings or 0.62
+    assert pi.injector.plan.rate_ms == pytest.approx(want)
+    assert dataref(env.xp, "xpsky/thermal_rate_ms") == pytest.approx(want)
     pi.stop_radar()
+
+
+@pytest.mark.parametrize("before, after, same", [(2, 2, True), (2, 0, True), (0, 3, True), (1, 1, True),
+                                                 (2, 1, False), (1, 0, False)])
+def test_the_weather_windows_edits_are_one_source_real_weather_another(cloud_map, before, after, same):
+    """A preset chosen in the weather window shows the guard's 0 as an edit of the pilot's weather
+    does, so both keep the pilot's rate; real weather turned on or off brings its own."""
+    module = sys.modules["xp_gliding.adapter.plugin"]
+    assert module.same_weather_source((before, ()), (after, ())) is same
+    assert not module.same_weather_source(None, (after, ()))
 
 
 def settled_to_a_new_weather(env, base_msl):
@@ -4396,11 +4409,13 @@ def test_real_weather_that_moved_then_a_weather_with_no_rate_brings_none(cloud_m
 @pytest.mark.parametrize("how", ["level", "enabled"])
 def test_a_weather_change_cut_short_still_brings_its_own_rate(cloud_map, how):
     """Gemini's audit, 2026-12-03: a level chosen, or Enabled unticked and ticked, while X-Plane
-    moved the pilot's new weather to the aircraft left the old weather's rate on the new one."""
+    moved the pilot's new weather to the aircraft left the old weather's rate on the new one.
+    Real weather turned on here: an edit in the window keeps the pilot's rate since 2026-12-06."""
     env = cloud_map
     pi = env.pi
     map_in_use(env)
     cumulus_weather(env.data, base_msl=3000.0, where="region")  # no rate with it
+    env.data["sim/weather/region/weather_source"] = 1
     weather_looked_at(env)
     assert pi.sky_change is not None
     if how == "level":
@@ -4428,7 +4443,8 @@ def test_a_weather_changed_in_a_normal_flight_brings_its_own_rate_to_x_planes_sk
     env.data["sim/weather/region/thermal_rate_ms"] = 2.032
     tick(env, seconds=pi.guard.period_s + 0.5, slow=True)
     assert pi.guard.saved == pytest.approx(2.032)
-    pilot_sets_cumulus(env, 3000.0)  # its own weather, rate 0
+    pilot_sets_cumulus(env, 3000.0)  # real weather turned on, rate 0
+    env.data["sim/weather/region/weather_source"] = 1
     tick(env, seconds=pi.guard.period_s + 0.5, slow=True)
     choose(env.xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
     tick(env, slow=True)
@@ -4438,10 +4454,11 @@ def test_a_weather_changed_in_a_normal_flight_brings_its_own_rate_to_x_planes_sk
     assert pi.guard.saved == 0.0
 
 
-@pytest.mark.parametrize("second, want", [((3200.0, 0.0), None), ((None, 3.0), 3.0)])
+@pytest.mark.parametrize("second, want", [((3200.0, 0.0), 1.5), ((None, 3.0), 3.0)])
 def test_a_second_change_before_the_first_settles_brings_its_own_rate(cloud_map, second, want):
-    """Gemini's audit, 2026-12-03: a weather with 1.5 m/s, then before it settled another with none,
-    kept 1.5; going back to the first weather with a new 3.0 m/s lost it."""
+    """Gemini's audit, 2026-12-03: going back to the first weather with a new 3.0 m/s lost it.
+    A second edit in the window with the 0 it shows keeps the 1.5 m/s the first brought (since
+    2026-12-06: the window gives back the guard's own 0)."""
     env = cloud_map
     pi = env.pi
     map_in_use(env)

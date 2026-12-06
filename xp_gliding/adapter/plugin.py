@@ -460,6 +460,15 @@ def real_weather_drift(before, after):
             and before[0] == REAL_WEATHER_SOURCE and after[0] == REAL_WEATHER_SOURCE)
 
 
+def same_weather_source(before, after):
+    """Are two of X-Plane's weather fingerprints (`XPlaneIO.weather_key`) real weather both, or
+    the pilot's own both (a preset, the control pad, a plugin), so that the change between them is
+    an edit in the weather window (or real weather's own update), not real weather turned on or
+    off? A preset chosen in the window is an edit too: the window shows the guard's 0 for it."""
+    return (before is not None and after is not None
+            and (before[0] == REAL_WEATHER_SOURCE) == (after[0] == REAL_WEATHER_SOURCE))
+
+
 def clouds_reached(at, setting):
     """Are the cloud layers at the aircraft (`XPlaneIO.cloud_layers`) the pilot's setting
     (`XPlaneIO.cloud_layers_set`) yet: each layer's cover within `CLOUD_REACHED_COVER` and, if the
@@ -632,7 +641,7 @@ class PythonInterface:
         self.injector = Injector(self.settings, DEFAULT_GEOMETRY)
         self.guard = NativeThermalGuard(self.io.read_native_thermals, self.io.write_native_thermals,
                                         weather_key=self.io.weather_key, drifts=real_weather_drift,
-                                        settle_s=WEATHER_SETTLE_MAX_S)
+                                        settle_s=WEATHER_SETTLE_MAX_S, same_source=same_weather_source)
         self.state = AircraftState()
         self.out = Injection()
         self.status = Status()
@@ -1945,8 +1954,8 @@ class PythonInterface:
                 return self.cumulus_turned(now)
             self.cumulus_turn = None  # the pilot's change is acted on instead
             again = "" if self.sky_change is None else " again"
-            print(f"{TAG} X-Plane's sky: the pilot changed X-Plane's weather{again}; read again once "
-                  f"it reaches the aircraft")
+            print(f"{TAG} X-Plane's sky: the pilot changed X-Plane's weather{again} (source "
+                  f"{old[0] if old else '?'} to {key[0]}); read again once it reaches the aircraft")
             self.sky_change = now  # the guard sees the change itself, for its rate
             return False
         since = self.sky_change
