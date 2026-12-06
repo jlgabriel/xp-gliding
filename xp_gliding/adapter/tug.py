@@ -69,13 +69,17 @@ def _finite(r):
 class TugStatus:
     """Published as datarefs, for the test pilot."""
 
-    __slots__ = ("phase", "route", "height_m", "speed_kmh")
+    __slots__ = ("phase", "route", "height_m", "speed_kmh", "target_changes")
 
     def __init__(self):
         self.phase = -1  # engine.tug's phase while ours, -1 while X-Plane's
         self.route = -1  # its place in ROUTE_CHOICES
         self.height_m = 0.0
         self.speed_kmh = 0.0
+        # Up by one whenever the thermal the tug flies to changes (`TugControl.target_key`), never
+        # down: a check that reads the key now and then tells by it that the tug took another
+        # between its reads, even one it left again (ChatGPT's review of 09e4d53, 2026-12-06).
+        self.target_changes = 0
 
 
 class TugControl:
@@ -174,9 +178,15 @@ class TugControl:
         self._next_probe = self._next_ai = self._clock + PROBE_PERIOD_S
         self._next_target = 0.0
         self._cloud_said = False
-        self.target_key = None
+        self._aim(None)
         self.log(f"tug pilot: ours, route {route}, tow at {tow_kmh:.0f} km/h (glider stall {stall_kmh:.0f} km/h, "
                  f"{mass:.0f} kg), release at {release_m:.0f} m")
+
+    def _aim(self, key):
+        """The thermal flown to is the one of this key (None for none), counted if another."""
+        if key != self.target_key:
+            self.target_key = key
+            self.status.target_changes += 1
 
     def _step(self, dt, r):
         p, inp = self.pilot, self.inputs
@@ -201,7 +211,7 @@ class TugControl:
             self._next_target = self._clock + TARGET_PERIOD_S
             where = self.cloud(self.target_key)
             before, inp.target = self.target_key, None if where is None else (where[0], -where[1])
-            self.target_key = None if where is None else where[2]
+            self._aim(None if where is None else where[2])
             if not self._cloud_said or self.target_key != before:  # said at first and on every change
                 said, self._cloud_said = self._cloud_said, True
                 self.log("tug pilot: " + ("no cloud to fly to, out along the runway" if inp.target is None else

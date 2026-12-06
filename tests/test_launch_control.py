@@ -675,7 +675,8 @@ def test_a_wake_setting_without_a_number_is_not_kept():
 def test_the_tug_asks_for_the_cloud_it_flies_to_and_says_every_change():
     """The tug keeps the thermal it flies to (`Plugin.tug_cloud` is given its key) and says when it
     takes another: the nearest alone swapped thermals in mid-circle unseen (ChatGPT's review,
-    2026-12-05). A new tow starts with none."""
+    2026-12-05). A new tow starts with none. Each change is counted (`status.target_changes`), for
+    a check that reads the key only now and then (ChatGPT's review of 09e4d53, 2026-12-06)."""
     asked, answers = [], iter([(0.0, -3000.0, "A"), (0.0, -3000.0, "A"), (400.0, -3000.0, "B"), None,
                                (0.0, -2000.0, "C")])
     io, said, logged = FakeIO(), [], []
@@ -690,7 +691,7 @@ def test_the_tug_asks_for_the_cloud_it_flies_to_and_says_every_change():
     lines = [line for line in logged if "cloud" in line and "route" not in line]
     assert lines == ["tug pilot: to a cloud 2.9 km away", "tug pilot: to another cloud 3.0 km away",
                      "tug pilot: no cloud to fly to, out along the runway", "tug pilot: to a cloud 1.9 km away"]
-    assert tug.target_key == "C"
+    assert tug.target_key == "C" and tug.status.target_changes == 4  # A, B, none, C
     tug.new_flight()
     tug.update(DT, Reading(), "clouds", 600.0)
-    assert tug.pilot is not None and tug.target_key is None
+    assert tug.pilot is not None and tug.target_key is None and tug.status.target_changes == 5

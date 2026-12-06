@@ -17,9 +17,15 @@ between asks as it moved since the last: a thermal of a later cloud map counts a
 and in a wind the circle is measured round the thermal as it drifts. A tug that takes another
 thermal starts its circle from nothing: degrees round two thermals never add up. Asked once before
 the tow, a thermal born after it was never one the check knew of (ChatGPT's review of 3675a6a,
-2026-12-05). Being near one is not enough: a tug parked on the runway
-near a thermal passed (ChatGPT's review, 2026-12-05). The run ends once the tug has gone round;
-exit status 1 if it has not. At Tobalaba the tug turns to its cloud at 120 m, about 85 s after the
+2026-12-05). The plugin's count of the tug's changes of thermal (`tug/target_changes`) is read
+every frame: once it moves, no degree counts until an ask made at that count says which thermal
+the tug flies to now. Asked every 10 s alone, the check went on round the thermal the tug had
+left, up to 10 s of it, and passed 335 degrees as 360; and one taken and left again between two
+asks was never seen (ChatGPT's review of 09e4d53, 2026-12-06). Being near one is not enough: a
+tug parked on the runway near a thermal passed (ChatGPT's review, 2026-12-05). The thermal gone
+round must be one X-Plane's cloud map fired: passing round another said nothing of X-Plane's sky
+(the same review of 09e4d53). The run ends once the tug has gone round; exit status 1 if it has
+not. At Tobalaba the tug turns to its cloud at 120 m, about 85 s after the
 brake, and goes round it in about 80 s; X-Plane's clouds differ from launch to launch, and its cloud
 was 1.9 km away one run (there near 150 s), 3.7 km another (near 235 s) and 10.1 km a third (not
 there by 360 s: a longer --seconds for that). X-Plane's frame time (`frame_rate_period`) and the plugin's own are watched
@@ -55,7 +61,7 @@ THERMALS = os.path.join(XPLANE, "Output", "xp-gliding", "thermals.json")
 G = "xp_gliding/"
 LEVEL, ROUTE, RELEASE_M = G + "xpsky_level", G + "tow/route_choice", G + "tow_release_m"
 SWEEPS, SPOTS = G + "xpsky/map_sweeps", G + "xpsky/cloud_spots"
-TUG_PHASE, TUG_H = G + "tug/phase", G + "tug/height_m"
+TUG_PHASE, TUG_H, TUG_CHANGES = G + "tug/phase", G + "tug/height_m", G + "tug/target_changes"
 FRAME_US, FRAME_US_MAX, TOW_US = G + "frame_us", G + "frame_us_max", G + "tow/frame_us"
 SAG, SPAN = G + "tow/sag_m", G + "tow/span_m"  # our rope's hang and its ends' distance
 PERIOD = "sim/operation/misc/frame_rate_period"
@@ -113,11 +119,12 @@ def read_thermals(since):
 
 def thermal_places(sky, lat0, lon0):
     """({key: (east, north)} of the thermals in a thermals.json, from (lat0, lon0); the spot
-    thermals' keys; the tug's thermal's key or None). A key is the plugin's `thermal_key`."""
+    thermals' keys; the tug's thermal's key or None; the tug's count of changes of thermal when
+    written). A key is the plugin's `thermal_key`."""
     places = {tuple(th["key"]): offset_m(lat0, lon0, th["lat"], th["lon"]) for th in sky["thermals"]}
     spots = {tuple(th["key"]) for th in sky["thermals"] if th["spot"]}
     target = sky.get("tug_target")
-    return places, spots, None if target is None else tuple(target)
+    return places, spots, None if target is None else tuple(target), sky["tug_target_changes"]
 
 
 class Sweep:
@@ -126,11 +133,14 @@ class Sweep:
     again whenever the tug is farther, on the ground, or takes another thermal. A straight line
     past a thermal sweeps less than 180. Thermals are told by their key and placed as they are
     asked for (`place`), new ones added: between asks each moves on as it moved from the ask
-    before, as it drifts in the wind."""
+    before, as it drifts in the wind. Which one the tug flies to is known from an ask (`aim`) only
+    while the tug's count of changes of thermal is still the one of that ask (`lose`)."""
 
     def __init__(self):
         self.places = {}  # key: (east, north, east m/s, north m/s, when placed)
         self.target = None  # the key of the thermal the tug flies to
+        self.changes = None  # the tug's count of changes of thermal
+        self.known = False  # target is the one of that count
         self.targets = []  # every one it took, in order
         self.bearing = None
         self.swept = 0.0
@@ -138,7 +148,7 @@ class Sweep:
         self.which = None
         self.first = None  # the keys of the first ask
 
-    def place(self, places, t, target=None):
+    def place(self, places, t):
         for key, (e, n) in places.items():
             old = self.places.get(key)
             ve = vn = 0.0
@@ -147,10 +157,22 @@ class Sweep:
             self.places[key] = (e, n, ve, vn, t)
         if self.first is None:
             self.first = set(places)
-        if target != self.target:
-            self.target, self.bearing, self.swept = target, None, 0.0
-            if target is not None:
-                self.targets.append(target)
+
+    def lose(self, changes):
+        """The tug's count of changes of thermal is now `changes`: the thermal it flies to is
+        unknown, and no degree counts, until an ask of that count tells it (`aim`)."""
+        self.changes, self.known = changes, False
+        self.target, self.bearing, self.swept = None, None, 0.0
+
+    def aim(self, target, changes):
+        """An ask's answer: the tug flew to target (a key, or None) when its count of changes was
+        `changes`. Taken only if the count is still that; True if it is news."""
+        if changes != self.changes or (self.known and target == self.target):
+            return False
+        self.target, self.known, self.bearing, self.swept = target, True, None, 0.0
+        if target is not None:
+            self.targets.append(target)
+        return True
 
     def where(self, key, t):
         e, n, ve, vn, t0 = self.places[key]
@@ -171,6 +193,18 @@ class Sweep:
             if abs(self.swept) > self.best:
                 self.best, self.which = abs(self.swept), key
         self.bearing = b
+
+
+def verdict(flew, sweep, turn, spot_keys):
+    """(passed, why not): the tug flew and went `turn` degrees round a thermal of X-Plane's cloud
+    map (`spot_keys`)."""
+    if not flew:
+        return False, "never flew"
+    if sweep.best < turn:
+        return False, f"went only {sweep.best:.0f} of {turn:.0f} degrees round the thermal it flew to"
+    if sweep.which not in spot_keys:
+        return False, f"went {sweep.best:.0f} degrees round a thermal not of X-Plane's cloud map"
+    return True, ""
 
 
 def main(argv=None):
@@ -216,7 +250,7 @@ def main(argv=None):
     spots = [th for th in sky["thermals"] if th["spot"]]
     print(f"{len(sky['thermals'])} thermals within 15 km, {len(spots)} from cloud spots", flush=True)
 
-    names = (AGL, IAS, PSI, LAT, LON, GX, GY, GZ, TX, TY, TZ, TOWING, TUG_PHASE, TUG_H, PERIOD,
+    names = (AGL, IAS, PSI, LAT, LON, GX, GY, GZ, TX, TY, TZ, TOWING, TUG_PHASE, TUG_H, TUG_CHANGES, PERIOD,
              FRAME_US, FRAME_US_MAX, TOW_US, THETA, PHI, Q, P, BETA, SAG, SPAN)
     stream = XPlaneStream(api, names)
     stream.wait_for(names, timeout=10.0)
@@ -229,8 +263,10 @@ def main(argv=None):
     tlat = lat0 + math.degrees((-(tug_start[1] - gz0)) / 6371000.0)
     tlon = lon0 + math.degrees((tug_start[0] - gx0) / (6371000.0 * math.cos(math.radians(lat0))))
     sweep, flew, next_sweep = Sweep(), False, 0.0
-    places, spot_keys, target = thermal_places(sky, tlat, tlon)
-    sweep.place(places, time.monotonic(), target)
+    places, spot_keys, target, changes = thermal_places(sky, tlat, tlon)
+    sweep.place(places, time.monotonic())
+    sweep.lose(changes)
+    sweep.aim(target, changes)
     next_ask, asked = REFRESH_S, None  # asked: (wall clock, monotonic) of an ask not yet read
     atexit.register(release, api)
     stream.set_many({name: 1 for name in OVERRIDES})
@@ -257,20 +293,23 @@ def main(argv=None):
                      round(v[SAG], 2), round(v[SPAN], 2)])
         flying = phase == T.TOWING and v[TUG_H] > AIRBORNE_M
         flew = flew or flying
-        if asked is None and now >= next_ask:
-            next_ask += REFRESH_S
+        if int(v[TUG_CHANGES]) != sweep.changes:
+            sweep.lose(int(v[TUG_CHANGES]))
+        if asked is None and (now >= next_ask or not sweep.known):  # asked at once when the tug took another
+            next_ask = now + REFRESH_S
             asked = (time.time(), time.monotonic())
             api.command(G + "debug/write_thermals")
         elif asked is not None and time.monotonic() - asked[1] >= READ_AFTER_S:
             sky = read_thermals(asked[0])
             if sky is not None:
-                places, spots_now, target = thermal_places(sky, tlat, tlon)
+                places, spots_now, target, changes = thermal_places(sky, tlat, tlon)
                 spot_keys |= spots_now
-                if target != sweep.target:
+                sweep.place(places, asked[1])
+                if sweep.aim(target, changes):
                     print(f"{now:5.1f}s the tug flies to "
                           f"{'no thermal' if target is None else 'a thermal'}"
-                          f"{'' if target is None or target in spot_keys else ' not of a cloud spot'}", flush=True)
-                sweep.place(places, asked[1], target)
+                          f"{'' if target is None or target in spot_keys else ' not of a cloud spot'}"
+                          f" (change {changes})", flush=True)
             asked = None
         if now >= next_sweep:  # twice a second: under 10 degrees round at 350 m
             next_sweep += 0.5
@@ -304,9 +343,7 @@ def main(argv=None):
         w = csv.writer(f)
         w.writerow(["t", "phase", "tug_h", "tug_e", "tug_n", "agl", "frame_ms", "plugin_us", "tow_us", "sag_m", "span_m"])
         w.writerows(rows)
-    ok = flew and sweep.best >= args.turn
-    why = ("never flew" if not flew else
-           f"went only {sweep.best:.0f} of {args.turn:.0f} degrees round the thermal it flew to")
+    ok, why = verdict(flew, sweep, args.turn, spot_keys)
     print(("PASS: the tug circles the thermal it flies to" if ok else f"FAIL: the tug {why}"), flush=True)
     release(api)
     put_back()

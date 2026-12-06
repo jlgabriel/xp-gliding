@@ -201,6 +201,7 @@ DATAREFS = (
     ("tug/route", "tug", "status.route", "i", 0),  # the route flown, its place in ROUTE_CHOICES
     ("tug/height_m", "tug", "status.height_m", "f", 0),
     ("tug/speed_kmh", "tug", "status.speed_kmh", "f", 0),
+    ("tug/target_changes", "tug", "status.target_changes", "i", 0),  # up by one each new thermal flown to
     ("winch_driver_enabled", "settings", "winch_driver_enabled", "i", 1),
     ("winch_break_practice", "settings", "winch_break_practice", "i", 1),
     ("winch_cable_m", "settings", "winch_cable_m", "f", 1),
@@ -1232,7 +1233,8 @@ class PythonInterface:
     def on_write_thermals(self, commandRef, phase, refcon):
         """The thermals alive within 15 km of the aircraft to Output/xp-gliding/thermals.json, each
         where it is over the ground now, its `thermal_key` and whether a cloud spot fired it, with
-        the key of the thermal the tug flies to (`tug_target`, null without one); and the cloud
+        the key of the thermal the tug flies to (`tug_target`, null without one) and how many times
+        that has changed (`tug_target_changes`, as the dataref tug/target_changes); and the cloud
         map's spots to xpsky-clouds.csv. For checks; logged if it fails."""
         if phase != xp.CommandBegin:
             return 1
@@ -1256,7 +1258,8 @@ class PythonInterface:
             path = os.path.join(self.output_folder, "thermals.json")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"lat": s.lat, "lon": s.lon, "sky_t_s": s.sky_t_s, "zi_m": injector.zi_m,
-                           "spots": self.xpsky.spots, "tug_target": self.tug.target_key, "thermals": found}, f)
+                           "spots": self.xpsky.spots, "tug_target": self.tug.target_key,
+                           "tug_target_changes": self.tug.status.target_changes, "thermals": found}, f)
             print(f"{TAG} write_thermals: {len(found)} thermals ({sum(t['spot'] for t in found)} from cloud spots) "
                   f"to {path}; the tug's cloud {self.tug_cloud(self.tug.target_key)}")
             if injector.spots is not None:

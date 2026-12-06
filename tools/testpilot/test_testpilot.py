@@ -160,7 +160,9 @@ def test_the_tow_check_passes_a_circle_round_the_tugs_thermal_only():
 
     def circle(target, flying=True, radius=350.0):
         sweep = Sweep()
-        sweep.place({"a": (0.0, 0.0), "b": (400.0, 0.0)}, 0.0, target)  # b as near on part of it
+        sweep.place({"a": (0.0, 0.0), "b": (400.0, 0.0)}, 0.0)  # b as near on part of it
+        sweep.lose(0)
+        sweep.aim(target, 0)
         for k in range(80):
             a = math.radians(5.0 * k)
             r = radius(k) if callable(radius) else radius
@@ -174,7 +176,9 @@ def test_the_tow_check_passes_a_circle_round_the_tugs_thermal_only():
     assert circle("a", flying=False).best == 0.0  # on the ground
     assert circle("a", radius=lambda k: 350.0 if k % 20 else 1500.0).best < 100.0  # out of reach now and then
     past = Sweep()
-    past.place({"a": (0.0, 0.0)}, 0.0, "a")
+    past.place({"a": (0.0, 0.0)}, 0.0)
+    past.lose(0)
+    past.aim("a", 0)
     for k in range(200):
         past.add(-2000.0 + 20.0 * k, 100.0, True)
     assert past.best < 180.0  # a straight line by it
@@ -185,10 +189,13 @@ def test_the_tow_check_starts_again_round_a_new_thermal():
     b once the tug takes it, is half a circle."""
     from check_xpsky_tow import Sweep
     sweep = Sweep()
-    sweep.place({"a": (0.0, 0.0), "b": (0.0, 0.0)}, 0.0, "a")  # the same place: only the target tells
+    sweep.place({"a": (0.0, 0.0), "b": (0.0, 0.0)}, 0.0)  # the same place: only the target tells
+    sweep.lose(0)
+    sweep.aim("a", 0)
     for k in range(80):
         if k == 40:
-            sweep.place({}, 0.0, "b")
+            sweep.lose(1)
+            sweep.aim("b", 1)
         a = math.radians(5.0 * k)
         sweep.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
     assert 180.0 <= sweep.best < 200.0 and sweep.targets == ["a", "b"]
@@ -204,13 +211,16 @@ def test_the_tow_check_follows_a_thermal_born_later_as_it_drifts():
     def fly(asks):
         sweep = Sweep()
         sweep.place({"old": (-5000.0, 0.0)}, 0.0)
+        sweep.lose(1)
         t, asked = 0.0, -REFRESH_S
         while t < 250.0:  # there at 150 s, as the tug reaches a cloud 2-4 km off
             if asks and t >= asked + REFRESH_S:  # the second map's thermal, drifting
                 asked = t
-                sweep.place({"new": (drift * t, 2000.0)}, t, "new")
+                sweep.place({"new": (drift * t, 2000.0)}, t)
+                sweep.aim("new", 1)
             elif not asks and t == 0.0:
-                sweep.place({"new": (0.0, 2000.0)}, t, "new")  # seen once, where it was
+                sweep.place({"new": (0.0, 2000.0)}, t)  # seen once, where it was
+                sweep.aim("new", 1)
             a = math.radians(4.5 * t)  # a circle in 80 s round the drifting thermal
             sweep.add(drift * t + 350.0 * math.sin(a), 2000.0 + 350.0 * math.cos(a), t >= 150.0, t)
             t += 0.5
@@ -220,3 +230,58 @@ def test_the_tow_check_follows_a_thermal_born_later_as_it_drifts():
     assert sweep.which == "new" and sweep.best >= 360.0
     assert sweep.first == {"old"} and set(sweep.places) == {"old", "new"}
     assert fly(asks=False).best < 360.0  # 750 m from where it was seen before the tow
+
+
+def test_the_tow_check_counts_nothing_once_the_tug_takes_another_until_told_which():
+    """Asked every 10 s alone, the check went on round the thermal the tug had left and passed
+    335 degrees as 360 (ChatGPT's review of 09e4d53, 2026-12-06). The tug's count of changes,
+    read every frame, stops the circle at once; an answer of an older count is not taken."""
+    from check_xpsky_tow import Sweep
+    sweep = Sweep()
+    sweep.place({"a": (0.0, 0.0), "b": (300.0, 0.0)}, 0.0)
+    sweep.lose(0)
+    assert sweep.aim("a", 0)
+    assert not sweep.aim("a", 0)  # the same answer again is no news
+    for k in range(88):  # 5 degrees a step: 335 round a, then 10 s more round where a is
+        if k == 68:
+            sweep.lose(1)  # the tug took b: the counter moved
+            assert not sweep.aim("a", 0)  # an ask written before it
+        a = math.radians(5.0 * k)
+        sweep.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
+    assert 330.0 <= sweep.best < 360.0 and sweep.target is None
+    assert sweep.aim("b", 1) and sweep.target == "b" and sweep.targets == ["a", "b"]
+
+
+def test_the_tow_check_starts_again_round_a_thermal_left_and_taken_again_between_asks():
+    """A, then B, then A again between two asks: the same key on both, but the count of changes
+    tells, and the circle starts again (ChatGPT's review of 09e4d53, 2026-12-06)."""
+    from check_xpsky_tow import Sweep
+    sweep = Sweep()
+    sweep.place({"a": (0.0, 0.0)}, 0.0)
+    sweep.lose(0)
+    sweep.aim("a", 0)
+    for k in range(108):  # 270 then 270 again round a
+        if k == 54:
+            sweep.lose(2)
+            sweep.aim("a", 2)
+        a = math.radians(5.0 * k)
+        sweep.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
+    assert sweep.best < 300.0 and sweep.targets == ["a", "a"]
+
+
+def test_the_tow_check_passes_only_round_a_thermal_of_xplanes_cloud_map():
+    """Round a thermal X-Plane's cloud map did not fire said nothing of X-Plane's sky, yet passed
+    (ChatGPT's review of 09e4d53, 2026-12-06)."""
+    from check_xpsky_tow import Sweep, verdict
+    sweep = Sweep()
+    sweep.place({"a": (0.0, 0.0)}, 0.0)
+    sweep.lose(0)
+    sweep.aim("a", 0)
+    for k in range(80):
+        a = math.radians(5.0 * k)
+        sweep.add(350.0 * math.sin(a), 350.0 * math.cos(a), True)
+    assert verdict(True, sweep, 360.0, {"a"}) == (True, "")
+    ok, why = verdict(True, sweep, 360.0, {"b"})
+    assert not ok and "not of X-Plane's cloud map" in why
+    assert verdict(False, sweep, 360.0, {"a"}) == (False, "never flew")
+    assert not verdict(True, sweep, 400.0, {"a"})[0]
