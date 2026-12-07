@@ -6,6 +6,7 @@ Usage:
     python tools/computerlab/lab.py cmd create_uri [--wait 4]  # names from the plugin's CMDS
     python tools/computerlab/lab.py state [--full]
     python tools/computerlab/lab.py measure --a destroy --b create_uri pan_on [--pairs 4]
+    python tools/computerlab/lab.py stutter --a destroy --b create_uri rate0 [--pairs 3 --seconds 15]
     python tools/computerlab/lab.py poke                       # mouse and a Shift key on the window
     python tools/computerlab/lab.py keytest                    # click, then P: does the sim pause?
     python tools/computerlab/lab.py shot out.png
@@ -43,13 +44,14 @@ sys.path.insert(0, os.path.join(HERE, "..", "testpilot"))
 
 from thread_cpu import capture_window, main_thread, thread_times, xplane_pid  # noqa: E402
 from xpweb import XPlaneWebAPI  # noqa: E402
+import frametimes  # noqa: E402
 
 XPLANE = os.environ.get("XPLANE_DIR", "D:/Laminar/XP12-Last-Release/X-Plane 12")
 CMDS = {"create_raw": 1, "create_uri": 2, "destroy": 3, "show": 4, "hide": 5, "big": 6,
         "small": 7, "popout": 8, "float": 9, "refresh": 10, "rate2": 11, "rate5": 12,
         "rate10": 13, "pan_on": 14, "pan_off": 15, "push_on": 16, "push_off": 17,
         "late_function": 18, "rate0": 19, "focus_none": 20, "focus_release": 21, "focus_blur": 22, "kb_zero": 23, "kb_cycle": 24,
-        "os_wider": 25}
+        "os_wider": 25, "frames_start": 26, "frames_stop": 27}
 PORT = 8765
 def one_pixel_png():
     def chunk(kind, data):
@@ -70,6 +72,80 @@ def lab_dir(xplane=XPLANE):
 def read_state(xplane=XPLANE):
     with open(os.path.join(lab_dir(xplane), "state.json"), encoding="utf-8") as f:
         return json.load(f)
+
+
+def read_frames(xplane=XPLANE):
+    with open(os.path.join(lab_dir(xplane), "frames.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def require_recorder(api):
+    """Verify that the updated PI_xpg_computerlab.py with per-frame recording is loaded."""
+    try:
+        api.get("xp_gliding/computerlab/recording")
+        api.get("xp_gliding/computerlab/frames_seq")
+        api.get("xp_gliding/computerlab/record_s")
+    except KeyError as exc:
+        raise SystemExit(
+            f"Per-frame recorder dataref missing ({exc}).\n"
+            "Install the updated computer lab plugin and restart X-Plane:\n"
+            "  python tools/computerlab/lab.py install --xplane \"<X-Plane 12 dir>\""
+        ) from None
+
+
+def _wait_for(predicate, timeout, what):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise SystemExit(f"timed out waiting for {what}")
+
+
+def record_stretch(api, pid, tid, seconds, xplane=XPLANE, extra_before=None, extra_after=None, keep_raw=False):
+    """Record every wall-clock frame interval for `seconds` with zero HTTP calls, zero disk I/O,
+    and zero nvidia-smi spawns during the recorded window, alongside main-thread and CEF CPU."""
+    seq0 = int(api.get("xp_gliding/computerlab/frames_seq"))
+    before = extra_before() if extra_before else None
+    t_req0 = time.monotonic()
+    # Self-timed recording inside PI_xpg_computerlab.py: waits 0.25 s warmup after this REST call
+    # finishes, records `seconds` in memory, and stops itself before we send any next HTTP poll.
+    api.set("xp_gliding/computerlab/record_s", float(seconds))
+    time.sleep(0.35)
+    kids = descendants(pid)
+    c0 = {p: process_cpu(p) for p in kids}
+    p0, m0, t0 = process_cpu(pid), thread_times(tid)[1], time.monotonic()
+    try:
+        time.sleep(max(0.1, seconds - 0.15))
+    except BaseException:
+        try:
+            api.set("xp_gliding/computerlab/cmd", CMDS["frames_stop"])
+        except Exception:
+            pass
+        raise
+    dt = time.monotonic() - t0
+    m1 = thread_times(tid)[1]
+    p1 = process_cpu(pid)
+    kids_now = descendants(pid)
+    child = sum(process_cpu(p) - c0.get(p, 0.0) for p in kids_now)
+    time.sleep(0.25)
+    _wait_for(lambda: int(api.get("xp_gliding/computerlab/frames_seq")) > seq0, seconds + 5.0, "frames_seq")
+    after = extra_after() if extra_after else None
+    t_req1 = time.monotonic()
+    data = read_frames(xplane)
+    summary = frametimes.summarize(data["frames"])
+    summary.update({
+        "dropped": data.get("dropped", 0),
+        "main_ms_s": round((m1 - m0) / dt * 1e3, 2),
+        "xplane_ms_s": round((p1 - p0) / dt * 1e3, 2),
+        "children_ms_s": round(child / dt * 1e3, 2),
+        "children": len(kids_now),
+    })
+    if before is not None and after is not None and t_req1 > t_req0:
+        summary["requests_per_s"] = round((after - before) / (t_req1 - t_req0), 2)
+    if keep_raw:
+        summary["frames"] = data["frames"]
+    return summary
 
 
 def send(api, names, wait):
@@ -211,6 +287,31 @@ def measure(api, a, b, pairs, seconds, settle):
         print(f"  {field:14s} A {statistics.median(va):8.2f}  B {statistics.median(vb):8.2f}"
               f"  B-A median {statistics.median(diff):7.2f}  pairs {', '.join(f'{d:.1f}' for d in diff)}")
     print("  child processes:", sorted(set(descendants(pid).values())))
+
+
+def stutter(api, a, b, pairs, seconds, settle, xplane, save_path=None):
+    require_recorder(api)
+    pid = xplane_pid()
+    tid = main_thread(pid)
+    label_a, label_b = " ".join(a), " ".join(b)
+    if label_a == label_b:
+        label_a, label_b = "A", "B"
+    cases = {label_a: [], label_b: []}
+    for i in range(pairs):
+        for label, names in ((label_a, a), (label_b, b)):
+            send(api, names, 0.3)
+            time.sleep(settle)
+            run = record_stretch(api, pid, tid, seconds, xplane=xplane, keep_raw=bool(save_path))
+            cases[label].append(run)
+            print(f"  pair {i + 1}/{pairs} [{label}]: p50 {run['p50_ms']:.2f}  p99 {run['p99_ms']:.2f}  "
+                  f"max {run['max_ms']:.2f} ms  >+5ms {run['hitches_5ms']}  exc {run['excess_ms_s']:.2f} ms/s",
+                  flush=True)
+    print()
+    print(frametimes.format_report(cases, baseline=label_a))
+    if save_path:
+        with open(save_path, "w", encoding="utf-8") as f:
+            json.dump({"baseline": label_a, "seconds": seconds, "pairs": pairs, "cases": cases}, f, indent=1)
+        print(f"\nsaved capture to {save_path}")
 
 
 # --- input -------------------------------------------------------------------------------
@@ -374,6 +475,13 @@ def main(argv=None):
     p.add_argument("--pairs", type=int, default=4)
     p.add_argument("--seconds", type=float, default=8.0)
     p.add_argument("--settle", type=float, default=3.0)
+    p = sub.add_parser("stutter")
+    p.add_argument("--a", nargs="+", required=True, choices=sorted(CMDS))
+    p.add_argument("--b", nargs="+", required=True, choices=sorted(CMDS))
+    p.add_argument("--pairs", type=int, default=3)
+    p.add_argument("--seconds", type=float, default=15.0)
+    p.add_argument("--settle", type=float, default=4.0)
+    p.add_argument("--save", help="write full per-frame capture JSON to this path")
     sub.add_parser("poke")
     p = sub.add_parser("keytest")
     p.add_argument("--no-click", action="store_true")
@@ -394,6 +502,8 @@ def main(argv=None):
         show_state(args.full)
     elif args.what == "measure":
         measure(XPlaneWebAPI(), args.a, args.b, args.pairs, args.seconds, args.settle)
+    elif args.what == "stutter":
+        stutter(XPlaneWebAPI(), args.a, args.b, args.pairs, args.seconds, args.settle, args.xplane, args.save)
     elif args.what == "keytest":
         keytest(XPlaneWebAPI(), not args.no_click, args.between)
     elif args.what == "poke":

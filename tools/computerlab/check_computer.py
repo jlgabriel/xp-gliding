@@ -7,6 +7,7 @@ Usage:
     python tools/computerlab/check_computer.py drag 200 -100  # move it by its title bar (px)
     python tools/computerlab/check_computer.py popout         # click its pop-out button
     python tools/computerlab/check_computer.py measure --poll 5 [--pairs 5 --seconds 12]
+    python tools/computerlab/check_computer.py stutter [--cases closed open_poll0 open_poll1 open_poll5]
     python tools/computerlab/check_computer.py shot out.png
     python tools/computerlab/check_computer.py track [LOG.csv]   # the map's track against the flight log
     python tools/computerlab/check_computer.py tab map        # click the MAP (or FLIGHT) tab
@@ -39,10 +40,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))  # the repository, for xp_gliding.nav
 
+import frametimes  # noqa: E402
 import lab  # noqa: E402
 from lab import XPLANE, capture_window, main_thread, stretch, to_screen, xplane_pid  # noqa: E402
 from xpweb import XPlaneWebAPI  # noqa: E402
 from xp_gliding.nav.geodesy import distance_m  # noqa: E402
+
+DEFAULT_STUTTER_CASES = ("closed", "open_poll0", "open_poll1", "open_poll5")
 
 BOUNDS = [0, 1440, 2560, 0]  # X-Plane's global desktop here (the lab's state.json, 2026-11-17)
 DEFAULT = (120, 160, 480, 420)  # computer.py: DEFAULT_OFFSET and DEFAULT_SIZE
@@ -214,9 +218,82 @@ def measure(api, poll, pairs, seconds, settle):
           " requests", api.get("xp_gliding/computer/requests"))
 
 
+def _parse_stutter_case(name):
+    """Validate a stutter case name: 'closed', 'hud', or 'open_poll<N>' (N >= 0)."""
+    if name in ("closed", "hud"):
+        return name, None
+    if name.startswith("open_poll") and name[9:].isdigit():
+        return "open", int(name[9:])
+    raise SystemExit(f"unknown stutter case {name!r}: expected 'closed', 'hud', or 'open_poll<N>'")
+
+
+def _apply_stutter_case(api, name):
+    kind, poll = _parse_stutter_case(name)
+    # Always close first so a new poll_hz takes effect on a freshly opened window.
+    api.set("xp_gliding/computer_enabled", 0)
+    api.set("xp_gliding/hud_enabled", 1 if kind == "hud" else 0)
+    lab._wait_for(lambda: int(api.get("xp_gliding/computer/window")) == 0, 4.0, "Flight Computer close")
+    if kind == "open":
+        api.set("xp_gliding/computer/poll_hz", poll)
+        api.set("xp_gliding/computer_enabled", 1)
+        lab._wait_for(
+            lambda: int(api.get("xp_gliding/computer/window")) == 1
+            and int(api.get("xp_gliding/computer/loaded")) == 1,
+            8.0, f"Flight Computer load ({name})",
+        )
+
+
+def stutter(api, cases, cycles, seconds, settle, xplane, save_path=None):
+    """Measure per-frame wall-clock spikes across Flight Computer states using PI_xpg_computerlab.py."""
+    for name in cases:
+        _parse_stutter_case(name)
+    lab.require_recorder(api)
+    pid = xplane_pid()
+    tid = main_thread(pid)
+    saved = (
+        int(api.get("xp_gliding/computer_enabled")),
+        int(api.get("xp_gliding/hud_enabled")),
+        int(api.get("xp_gliding/computer/poll_hz")),
+    )
+    results = {name: [] for name in cases}
+    try:
+        for cycle in range(cycles):
+            for name in cases:
+                _apply_stutter_case(api, name)
+                time.sleep(settle)
+                run = lab.record_stretch(
+                    api, pid, tid, seconds, xplane=xplane,
+                    extra_before=lambda: int(api.get("xp_gliding/computer/requests")),
+                    extra_after=lambda: int(api.get("xp_gliding/computer/requests")),
+                    keep_raw=bool(save_path),
+                )
+                results[name].append(run)
+                isi = "-" if run["spike_isi_p50_ms"] is None else f"{run['spike_isi_p50_ms']:.0f}ms"
+                print(
+                    f"  cycle {cycle + 1}/{cycles} [{name:10s}]: p50 {run['p50_ms']:5.2f}  "
+                    f"p99 {run['p99_ms']:5.2f}  max {run['max_ms']:6.2f} ms  "
+                    f">+5ms {run['hitches_5ms']:3d}  exc {run['excess_ms_s']:5.2f} ms/s  "
+                    f"ISI {isi:>6s}  req/s {run.get('requests_per_s', 0.0):4.1f}",
+                    flush=True,
+                )
+    finally:
+        api.set("xp_gliding/computer_enabled", 0)
+        api.set("xp_gliding/computer/poll_hz", saved[2])
+        api.set("xp_gliding/hud_enabled", saved[1])
+        api.set("xp_gliding/computer_enabled", saved[0])
+    print()
+    baseline = "closed" if "closed" in results else cases[0]
+    print(frametimes.format_report(results, baseline=baseline))
+    if save_path:
+        with open(save_path, "w", encoding="utf-8") as f:
+            json.dump({"baseline": baseline, "seconds": seconds, "cycles": cycles, "cases": results}, f, indent=1)
+        print(f"\nsaved capture to {save_path}")
+
+
 def main(argv=None):
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--xplane", default=XPLANE)
     sub = parser.add_subparsers(dest="what", required=True)
     sub.add_parser("status")
     sub.add_parser("keytest")
@@ -229,6 +306,13 @@ def main(argv=None):
     p.add_argument("--pairs", type=int, default=5)
     p.add_argument("--seconds", type=float, default=12.0)
     p.add_argument("--settle", type=float, default=3.0)
+    p = sub.add_parser("stutter")
+    p.add_argument("--cases", nargs="+", default=list(DEFAULT_STUTTER_CASES),
+                   help="cases to cycle through: closed, hud, open_poll0, open_poll1, open_poll5, ...")
+    p.add_argument("--cycles", type=int, default=3)
+    p.add_argument("--seconds", type=float, default=15.0)
+    p.add_argument("--settle", type=float, default=4.0)
+    p.add_argument("--save", help="write full per-frame capture JSON to this path")
     p = sub.add_parser("shot")
     p.add_argument("path")
     p = sub.add_parser("tab")
@@ -247,6 +331,8 @@ def main(argv=None):
         drag(args.dx, args.dy)
     elif args.what == "measure":
         measure(api, args.poll, args.pairs, args.seconds, args.settle)
+    elif args.what == "stutter":
+        stutter(api, args.cases, args.cycles, args.seconds, args.settle, args.xplane, args.save)
     elif args.what == "tab":
         tab(args.name)
     elif args.what == "track":

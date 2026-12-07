@@ -24,6 +24,7 @@ nothing. License: GPL-3.0-or-later.
 """
 
 import json
+import math
 import os
 import pathlib
 import threading
@@ -36,6 +37,8 @@ LOOP_PERIOD_S = 0.1
 STATE_PERIOD_S = 0.5
 PAGE_FOLDER = "xpg_computerlab"
 SIZE = (480, 420)
+MAX_FRAMES = 60000  # safety cap on one recording (~16 min at 60 fps)
+WARMUP_S = 0.25  # wall-clock delay after the triggering REST write before sampling frames
 
 CMDS = {
     1: "create_raw",   # URL built as the XPPython3 documentation does: f"file://{path}"
@@ -63,6 +66,8 @@ CMDS = {
     23: "kb_zero",        # once: takeKeyboardFocus(0), whatever hasKeyboardFocus says
     24: "kb_cycle",       # once: takeKeyboardFocus(window), then takeKeyboardFocus(0)
     25: "os_wider",       # popped out: its OS window 300 px wider (setWindowGeometryOS)
+    26: "frames_start",   # start recording every frame's wall-clock interval into memory
+    27: "frames_stop",    # stop recording and write Output/xp-gliding/computerlab/frames.json
 }
 
 
@@ -89,15 +94,38 @@ class PythonInterface:
         self.push_us_sum = 0.0
         self.next_state = 0.0
         self.created_at = None
+        self.recording = False
+        self.frames_seq = 0
+        self._pending_record_s = 0.0
+        self._frame_limit_s = 0.0
+        self._warmup_until = 0.0
+        self._frame_done = False
+        self._frames = []
+        self._frame_t0 = 0.0
+        self._frame_prev = None
+        self._frame_started_sim = 0.0
+        self._frame_dropped = 0
         folder = os.path.join(xp.getSystemPath(), "Output", "xp-gliding", "computerlab")
         os.makedirs(folder, exist_ok=True)
         self.state_path = os.path.join(folder, "state.json")
         self.events_path = os.path.join(folder, "events.jsonl")
+        self.frames_path = os.path.join(folder, "frames.json")
         self.page_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), PAGE_FOLDER)
-        self.refs = [xp.registerDataAccessor("xp_gliding/computerlab/cmd", xp.Type_Int, 1,
-                                             readInt=lambda _: 0,
-                                             writeInt=lambda _, v: self.cmd_queue.append(int(v)))]
+        self.refs = [
+            xp.registerDataAccessor("xp_gliding/computerlab/cmd", xp.Type_Int, 1,
+                                    readInt=lambda _: 0,
+                                    writeInt=lambda _, v: self.cmd_queue.append(int(v))),
+            xp.registerDataAccessor("xp_gliding/computerlab/recording", xp.Type_Int, 0,
+                                    readInt=lambda _: int(self.recording)),
+            xp.registerDataAccessor("xp_gliding/computerlab/frames_seq", xp.Type_Int, 0,
+                                    readInt=lambda _: self.frames_seq),
+            xp.registerDataAccessor("xp_gliding/computerlab/record_s", xp.Type_Float, 1,
+                                    readFloat=lambda _: self._frame_limit_s,
+                                    writeFloat=self._write_record_s),
+        ]
         self.loop = xp.createFlightLoop(self.on_loop, xp.FlightLoop_Phase_AfterFlightModel, None)
+        # Unscheduled unless recording: zero per-frame cost when idle.
+        self.frame_loop = xp.createFlightLoop(self.on_frame, xp.FlightLoop_Phase_BeforeFlightModel, None)
         xp.log("[computerlab] browser windows " + ("available" if self.ok else
                "NOT available (needs XPPython3 4.8.0 on X-Plane 12.4.4): the lab does nothing"))
         return "xp-gliding computer lab", "jlgabriel.xp_gliding.computerlab", "Browser window checks."
@@ -108,13 +136,16 @@ class PythonInterface:
         return 1
 
     def XPluginDisable(self):
+        self.stop_frames(write=False)
         xp.scheduleFlightLoop(self.loop, 0, 1)
+        xp.scheduleFlightLoop(self.frame_loop, 0, 1)
         self.event({"kind": "plugin", "what": "disable", "window": self.window is not None})
         self.destroy()
         self.write_state()
 
     def XPluginStop(self):
         xp.destroyFlightLoop(self.loop)
+        xp.destroyFlightLoop(self.frame_loop)
         for ref in self.refs:
             xp.unregisterDataAccessor(ref)
 
@@ -190,11 +221,92 @@ class PythonInterface:
             pass
         return '{"ok": true}'
 
+    # --- per-frame wall-clock recorder --------------------------------------------
+
+    def _write_record_s(self, ref, value):
+        value = float(value)
+        if math.isfinite(value) and value > 0.0:
+            self._pending_record_s = value
+
+    def start_frames(self, limit_s=0.0, warmup_s=0.0):
+        self._frames = []
+        self._frame_t0 = 0.0
+        self._frame_prev = None
+        self._frame_dropped = 0
+        self._frame_done = False
+        self._frame_limit_s = float(limit_s) if limit_s > 0.0 else 0.0
+        self._warmup_until = time.perf_counter() + warmup_s if warmup_s > 0.0 else 0.0
+        self._frame_started_sim = round(xp.getElapsedTime(), 3)
+        self.recording = True
+        xp.scheduleFlightLoop(self.frame_loop, -1, 1)
+
+    def _flush_frames(self):
+        frames, self._frames = self._frames, []
+        dropped = self._frame_dropped
+        self._frame_prev = None
+        self._frame_dropped = 0
+        self._frame_done = False
+        seq = self.frames_seq + 1
+        payload = {
+            "seq": seq,
+            "started_at": self._frame_started_sim,
+            "stopped_at": round(xp.getElapsedTime(), 3),
+            "count": len(frames),
+            "dropped": dropped,
+            "frames": [[round(t, 4), round(dt, 3)] for t, dt in frames],
+        }
+        tmp = self.frames_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, separators=(",", ":"))
+        os.replace(tmp, self.frames_path)
+        self.frames_seq = seq
+
+    def stop_frames(self, write=True):
+        was_active = self.recording or self._frame_done
+        self.recording = False
+        self._pending_record_s = 0.0
+        xp.scheduleFlightLoop(self.frame_loop, 0, 1)
+        if write and was_active:
+            self._flush_frames()
+        else:
+            self._frames = []
+            self._frame_prev = None
+            self._frame_dropped = 0
+            self._frame_done = False
+
+    def on_frame(self, since, elapsed, counter, ref):
+        if not self.recording:
+            return 0
+        now = time.perf_counter()
+        if now < self._warmup_until:
+            return -1
+        prev = self._frame_prev
+        if prev is None:
+            self._frame_t0 = now
+            self._frame_prev = now
+            return -1
+        elapsed_s = now - self._frame_t0
+        if len(self._frames) < MAX_FRAMES:
+            self._frames.append((elapsed_s, (now - prev) * 1e3))
+        else:
+            self._frame_dropped += 1
+        self._frame_prev = now
+        if self._frame_limit_s > 0.0 and elapsed_s >= self._frame_limit_s:
+            self.recording = False
+            self._frame_done = True
+            return 0
+        return -1
+
     # --- flight loop: commands, push, state ---------------------------------------
 
     def on_loop(self, since, elapsed, counter, ref):
         try:
             self.main_ident = threading.get_ident()
+            if self._frame_done:
+                self._flush_frames()
+            if self._pending_record_s > 0.0:
+                limit_s, self._pending_record_s = self._pending_record_s, 0.0
+                self.start_frames(limit_s=limit_s, warmup_s=WARMUP_S)
             while self.cmd_queue:
                 self.run(self.cmd_queue.pop(0))
             if self.window is not None and xp.hasKeyboardFocus(self.window):
@@ -213,11 +325,13 @@ class PythonInterface:
                 self.report_count += 1
                 self.last_report = report
                 self.last_report_t = round(xp.getElapsedTime(), 3)
-                self.event({"kind": "report", "report": report})
-            now = xp.getElapsedTime()
-            if now >= self.next_state:
-                self.next_state = now + STATE_PERIOD_S
-                self.write_state()
+                if not self.recording:
+                    self.event({"kind": "report", "report": report})
+            if not self.recording:
+                now = xp.getElapsedTime()
+                if now >= self.next_state:
+                    self.next_state = now + STATE_PERIOD_S
+                    self.write_state()
         except Exception:
             xp.log("[computerlab] loop error\n" + traceback.format_exc())
         return LOOP_PERIOD_S
@@ -225,7 +339,16 @@ class PythonInterface:
     def run(self, code):
         name = CMDS.get(code, "unknown")
         self.cmd_log.append([round(xp.getElapsedTime(), 3), name])
-        self.event({"kind": "cmd", "cmd": name})
+        if name == "frames_stop":
+            # Stop recording before any file append so I/O cannot land inside the last frame.
+            self.stop_frames(write=True)
+            self.event({"kind": "cmd", "cmd": name, "frames_seq": self.frames_seq})
+            return
+        if not self.recording:
+            self.event({"kind": "cmd", "cmd": name})
+        if name == "frames_start":
+            self.start_frames()
+            return
         if name in ("create_raw", "create_uri"):
             self.create(name[7:])
         elif name == "destroy":
@@ -299,6 +422,8 @@ class PythonInterface:
             "focus_seen": self.focus_seen,
             "focus_released": self.focus_released,
             "kb_xplane": xp.hasKeyboardFocus(0),
+            "recording": self.recording,
+            "frames_seq": self.frames_seq,
             "last_report_t": self.last_report_t,
             "last_report": self.last_report,
         }
