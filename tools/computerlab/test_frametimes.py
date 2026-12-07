@@ -117,32 +117,71 @@ class FrameTimesTests(unittest.TestCase):
         self.assertEqual(s["hitches_10ms"], 0)
         self.assertEqual(s["hitches_1_5x"], 0)
 
+    def test_small_poll_overruns_3_5ms_long_short_pairs_detected_at_200ms(self):
+        # Locked 60 fps (16.67 ms) with a 20.2 ms slow frame + 13.1 ms catch-up every 12 frames (5 Hz).
+        # Under +5 ms this produces 0 hitches, but >+2 ms + ISI2 captures the exact 200 ms cadence.
+        frames = []
+        t = 0.0
+        for i in range(1, 601):
+            dt = 20.2 if i % 12 == 0 else 13.1 if i % 12 == 1 and i > 1 else 16.67
+            t += dt * 1e-3
+            frames.append((t, dt))
+        s = frametimes.summarize(frames)
+        self.assertEqual(s["hitches_5ms"], 0)
+        self.assertEqual(s["hitches_2ms"], 50)
+        self.assertEqual(s["short_2ms"], 49)
+        self.assertAlmostEqual(s["hitches_2ms_per_s"], 5.0, delta=0.1)
+        self.assertAlmostEqual(s["isi_2ms_p50_ms"], 200.0, delta=0.5)
+        self.assertAlmostEqual(s["isi_2ms_iqr_ms"], 0.0, delta=0.5)
+        self.assertIsNone(s["p999_ms"])  # < 1000 frames
+
+    def test_p999_computed_only_from_1000_frames(self):
+        self.assertIsNone(frametimes.summarize([16.67] * 900)["p999_ms"])
+        dts = [16.67] * 998 + [22.0, 40.0]
+        s = frametimes.summarize(dts)
+        self.assertEqual(s["p999_ms"], 22.0)
+        self.assertEqual(s["max_ms"], 40.0)
+
     def test_aggregate_and_format_report(self):
         closed_runs = [
             {"p50_ms": 16.7, "p95_ms": 17.0, "p99_ms": 17.5, "max_ms": 19.0,
+             "hitches_2ms_per_s": 0.3, "isi_2ms_p50_ms": 3000.0,
              "hitches_5ms_per_min": 0.0, "hitches_10ms_per_min": 0.0, "excess_ms_s": 0.0,
              "main_ms_s": 400.0, "children_ms_s": 0.0, "requests_per_s": 0.0},
             {"p50_ms": 16.6, "p95_ms": 17.1, "p99_ms": 17.6, "max_ms": 21.0,
+             "hitches_2ms_per_s": 0.4, "isi_2ms_p50_ms": 2500.0,
              "hitches_5ms_per_min": 0.0, "hitches_10ms_per_min": 0.0, "excess_ms_s": 0.0,
              "main_ms_s": 402.0, "children_ms_s": 0.0, "requests_per_s": 0.0},
         ]
         poll0_runs = [
-            {"p50_ms": 16.7, "p95_ms": 18.0, "p99_ms": 23.0, "max_ms": 27.0,
-             "hitches_5ms_per_min": 24.0, "hitches_10ms_per_min": 4.0, "excess_ms_s": 3.5,
-             "spike_isi_p50_ms": 2500.0, "main_ms_s": 415.0, "children_ms_s": 1.0, "requests_per_s": 0.0},
+            {"p50_ms": 16.7, "p95_ms": 18.0, "p99_ms": 18.1, "max_ms": 24.0,
+             "hitches_2ms_per_s": 0.4, "isi_2ms_p50_ms": 2400.0,
+             "hitches_5ms_per_min": 4.0, "hitches_10ms_per_min": 0.0, "excess_ms_s": 1.35,
+             "spike_isi_p50_ms": 4000.0, "main_ms_s": 415.0, "children_ms_s": 1.1, "requests_per_s": 0.1},
         ]
         poll5_runs = [
-            {"p50_ms": 16.7, "p95_ms": 21.0, "p99_ms": 29.0, "max_ms": 38.0,
-             "hitches_5ms_per_min": 180.0, "hitches_10ms_per_min": 60.0, "excess_ms_s": 22.0,
-             "spike_isi_p50_ms": 200.0, "main_ms_s": 425.0, "children_ms_s": 25.0, "requests_per_s": 5.8},
+            {"p50_ms": 16.7, "p95_ms": 20.2, "p99_ms": 20.6, "max_ms": 26.7,
+             "hitches_2ms_per_s": 4.8, "isi_2ms_p50_ms": 200.0,
+             "hitches_5ms_per_min": 20.0, "hitches_10ms_per_min": 4.0, "excess_ms_s": 16.57,
+             "spike_isi_p50_ms": 904.0, "main_ms_s": 425.0, "children_ms_s": 30.5, "requests_per_s": 6.1},
         ]
         agg = frametimes.aggregate(closed_runs)
         self.assertEqual(agg["runs"], 2)
         self.assertEqual(agg["worst_max_ms"], 21.0)
         text = frametimes.format_report({"closed": closed_runs, "open_poll0": poll0_runs, "open_poll5": poll5_runs})
+        self.assertIn(">+2/s", text)
+        self.assertIn("ISI2", text)
+        self.assertIn("  main  ", text)
         self.assertIn("CEF idle cost (open_poll0 - closed)", text)
         self.assertIn("Repaint/poll cost (open_poll5 - open_poll0)", text)
-        self.assertIn("open_poll5", text)
+        self.assertIn("all bridge calls", text)
+
+        # Under --lock_fr busy-wait (main >= 900 ms/s), main column is omitted with a clear note.
+        locked_a = [dict(closed_runs[0], main_ms_s=982.0)]
+        locked_b = [dict(poll5_runs[0], main_ms_s=985.0)]
+        locked_text = frametimes.format_report({"closed": locked_a, "open_poll5": locked_b})
+        self.assertNotIn("  main  ", locked_text)
+        self.assertIn("busy-wait", locked_text)
 
     def test_inspect_file_raw_and_multi_case(self):
         import tempfile

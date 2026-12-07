@@ -303,8 +303,10 @@ def stutter(api, a, b, pairs, seconds, settle, xplane, save_path=None):
             time.sleep(settle)
             run = record_stretch(api, pid, tid, seconds, xplane=xplane, keep_raw=bool(save_path))
             cases[label].append(run)
+            isi2 = "-" if run["isi_2ms_p50_ms"] is None else f"{run['isi_2ms_p50_ms']:.0f}ms"
             print(f"  pair {i + 1}/{pairs} [{label}]: p50 {run['p50_ms']:.2f}  p99 {run['p99_ms']:.2f}  "
-                  f"max {run['max_ms']:.2f} ms  >+5ms {run['hitches_5ms']}  exc {run['excess_ms_s']:.2f} ms/s",
+                  f"max {run['max_ms']:.2f} ms  >+2ms {run['hitches_2ms_per_s']:.2f}/s (ISI {isi2})  "
+                  f"exc {run['excess_ms_s']:.2f} ms/s",
                   flush=True)
     print()
     print(frametimes.format_report(cases, baseline=label_a))

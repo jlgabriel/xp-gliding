@@ -268,12 +268,12 @@ def stutter(api, cases, cycles, seconds, settle, xplane, save_path=None):
                     keep_raw=bool(save_path),
                 )
                 results[name].append(run)
-                isi = "-" if run["spike_isi_p50_ms"] is None else f"{run['spike_isi_p50_ms']:.0f}ms"
+                isi2 = "-" if run["isi_2ms_p50_ms"] is None else f"{run['isi_2ms_p50_ms']:.0f}ms"
                 print(
                     f"  cycle {cycle + 1}/{cycles} [{name:10s}]: p50 {run['p50_ms']:5.2f}  "
                     f"p99 {run['p99_ms']:5.2f}  max {run['max_ms']:6.2f} ms  "
-                    f">+5ms {run['hitches_5ms']:3d}  exc {run['excess_ms_s']:5.2f} ms/s  "
-                    f"ISI {isi:>6s}  req/s {run.get('requests_per_s', 0.0):4.1f}",
+                    f">+2ms {run['hitches_2ms_per_s']:4.2f}/s (ISI {isi2:>6s})  "
+                    f"exc {run['excess_ms_s']:5.2f} ms/s  req/s {run.get('requests_per_s', 0.0):4.1f}",
                     flush=True,
                 )
     finally:
