@@ -51,7 +51,8 @@ CMDS = {"create_raw": 1, "create_uri": 2, "destroy": 3, "show": 4, "hide": 5, "b
         "small": 7, "popout": 8, "float": 9, "refresh": 10, "rate2": 11, "rate5": 12,
         "rate10": 13, "pan_on": 14, "pan_off": 15, "push_on": 16, "push_off": 17,
         "late_function": 18, "rate0": 19, "focus_none": 20, "focus_release": 21, "focus_blur": 22, "kb_zero": 23, "kb_cycle": 24,
-        "os_wider": 25, "frames_start": 26, "frames_stop": 27}
+        "os_wider": 25, "frames_start": 26, "frames_stop": 27,
+        "pad_on": 28, "pad_off": 29, "paint_on": 30, "paint_off": 31}
 PORT = 8765
 def one_pixel_png():
     def chunk(kind, data):

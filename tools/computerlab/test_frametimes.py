@@ -19,6 +19,7 @@ def _load_plugin_with_fake_xp(tmp_path):
     scheduled = []
     registered = {}
     logs = []
+    injected = []
 
     fake_xp = types.SimpleNamespace(
         WindowContentTypeBrowser=1,
@@ -36,6 +37,7 @@ def _load_plugin_with_fake_xp(tmp_path):
         getScreenBoundsGlobal=lambda: (0, 1440, 2560, 0),
         log=lambda msg: logs.append(msg),
         hasKeyboardFocus=lambda w: 0,
+        windowInjectScript=lambda w, js: injected.append((w, js)),
         createFlightLoop=lambda cb, phase, ref: (cb, phase),
         scheduleFlightLoop=lambda loop, interval, rel=1: scheduled.append((loop[0].__name__, interval)),
         destroyFlightLoop=lambda loop: None,
@@ -48,7 +50,7 @@ def _load_plugin_with_fake_xp(tmp_path):
         spec = importlib.util.spec_from_file_location("pi_computerlab_test", HERE / "PI_xpg_computerlab.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod, fake_xp, scheduled, registered, logs
+        return mod, fake_xp, scheduled, registered, logs, injected
     finally:
         if old is None:
             sys.modules.pop("xp", None)
@@ -207,7 +209,7 @@ class RecorderPluginTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             tmp = pathlib.Path(td)
-            mod, fake_xp, scheduled, registered, logs = _load_plugin_with_fake_xp(tmp)
+            mod, fake_xp, scheduled, registered, logs, _ = _load_plugin_with_fake_xp(tmp)
             clock = [100.0]
             old_pc = mod.time.perf_counter
             mod.time.perf_counter = lambda: clock[0]
@@ -270,7 +272,7 @@ class RecorderPluginTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             tmp = pathlib.Path(td)
-            mod, fake_xp, _, registered, logs = _load_plugin_with_fake_xp(tmp)
+            mod, fake_xp, _, registered, logs, _ = _load_plugin_with_fake_xp(tmp)
             clock = [50.0]
             old_pc = mod.time.perf_counter
             mod.time.perf_counter = lambda: clock[0]
@@ -296,6 +298,40 @@ class RecorderPluginTests(unittest.TestCase):
                 self.assertFalse(any("loop error" in m for m in logs), logs)
             finally:
                 mod.time.perf_counter = old_pc
+
+    def test_pad_paint_and_live_settings_push(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            mod, _, _, registered, logs, injected = _load_plugin_with_fake_xp(tmp)
+            pi = mod.PythonInterface()
+            pi.XPluginStart()
+
+            # Tiny reply by default; snapshot-sized reply when pad_on is set.
+            small = pi.on_ping(1, "1", None)
+            self.assertLess(len(small), 120)
+            registered["xp_gliding/computerlab/cmd"]["writeInt"](None, 28)  # pad_on
+            pi.on_loop(0.1, 1.0, 1, None)
+            padded = pi.on_ping(1, "2", None)
+            self.assertGreaterEqual(len(padded), 1200)
+            self.assertEqual(len(json.loads(padded)["pad"]), 1200)
+            registered["xp_gliding/computerlab/cmd"]["writeInt"](None, 29)  # pad_off
+            pi.on_loop(0.1, 1.1, 2, None)
+            self.assertLess(len(pi.on_ping(1, "3", None)), 120)
+
+            # With an open, loaded window, rate/paint/pan changes push via windowInjectScript
+            # so a page stopped at rate0 still receives updates.
+            pi.window = 42
+            pi.loads.append([1.0, "file:///index.html"])
+            registered["xp_gliding/computerlab/cmd"]["writeInt"](None, 19)  # rate0
+            registered["xp_gliding/computerlab/cmd"]["writeInt"](None, 30)  # paint_on
+            registered["xp_gliding/computerlab/cmd"]["writeInt"](None, 12)  # rate5
+            pi.on_loop(0.1, 1.2, 3, None)
+            self.assertEqual(len(injected), 3)
+            self.assertIn('"rate":0', injected[0][1])
+            self.assertIn('"paint":true', injected[1][1])
+            self.assertIn('"rate":5', injected[2][1])
+            self.assertFalse(any("loop error" in m for m in logs), logs)
 
 
 if __name__ == "__main__":

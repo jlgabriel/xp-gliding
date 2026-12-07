@@ -39,6 +39,7 @@ PAGE_FOLDER = "xpg_computerlab"
 SIZE = (480, 420)
 MAX_FRAMES = 60000  # safety cap on one recording (~16 min at 60 fps)
 WARMUP_S = 0.25  # wall-clock delay after the triggering REST write before sampling frames
+PAD_TEXT = "x" * 1200  # snapshot-sized JSON payload when pad_on is enabled
 
 CMDS = {
     1: "create_raw",   # URL built as the XPPython3 documentation does: f"file://{path}"
@@ -68,6 +69,10 @@ CMDS = {
     25: "os_wider",       # popped out: its OS window 300 px wider (setWindowGeometryOS)
     26: "frames_start",   # start recording every frame's wall-clock interval into memory
     27: "frames_stop",    # stop recording and write Output/xp-gliding/computerlab/frames.json
+    28: "pad_on",         # pad lab_ping reply to ~1200 bytes (snapshot size)
+    29: "pad_off",        # normal tiny lab_ping reply
+    30: "paint_on",       # mutate visible DOM once per lab_ping reply (1 CEF repaint per poll)
+    31: "paint_off",      # no DOM change on lab_ping
 }
 
 
@@ -87,7 +92,7 @@ class PythonInterface:
         self.report_count = 0
         self.last_report = None
         self.last_report_t = None
-        self.settings = {"rate": 5, "pan": False, "push": False, "focus": "none"}
+        self.settings = {"rate": 5, "pan": False, "pad": False, "paint": False, "push": False, "focus": "none"}
         self.focus_seen = 0      # loop ticks that found the window holding the keyboard
         self.focus_released = 0  # takeKeyboardFocus(0) calls made
         self.pushes = 0
@@ -204,8 +209,11 @@ class PythonInterface:
             ident = threading.get_ident()
             self.ping_threads[ident] = self.ping_threads.get(ident, 0) + 1
             seq = json.loads(json_str)
-            out = json.dumps({"seq": seq, "rate": self.settings["rate"], "pan": self.settings["pan"],
-                              "blur": self.settings["focus"] == "blur"})
+            reply = {"seq": seq, "rate": self.settings["rate"], "pan": self.settings["pan"],
+                     "paint": self.settings["paint"], "blur": self.settings["focus"] == "blur"}
+            if self.settings["pad"]:
+                reply["pad"] = PAD_TEXT
+            out = json.dumps(reply, separators=(",", ":"))
         except Exception:
             out = '{"error": "lab_ping failed"}'
         us = (time.perf_counter() - t0) * 1e6
@@ -213,6 +221,14 @@ class PythonInterface:
         self.ping_us_sum += us
         self.ping_us_max = max(self.ping_us_max, us)
         return out
+
+    def push_settings(self):
+        """Push page-side settings into an open window so rate0 never leaves it deaf to later changes."""
+        if self.window is not None and self.loads:
+            payload = json.dumps({"rate": self.settings["rate"], "pan": self.settings["pan"],
+                                  "paint": self.settings["paint"],
+                                  "blur": self.settings["focus"] == "blur"}, separators=(",", ":"))
+            xp.windowInjectScript(self.window, f"window.xpgLab && xpgLab.applySettings({payload})")
 
     def on_report(self, window_id, json_str, ref):
         try:
@@ -372,8 +388,15 @@ class PythonInterface:
             xp.windowRefresh(self.window, 0)
         elif name.startswith("rate"):
             self.settings["rate"] = int(name[4:])
+            self.push_settings()
         elif name in ("pan_on", "pan_off"):
             self.settings["pan"] = name == "pan_on"
+            self.push_settings()
+        elif name in ("pad_on", "pad_off"):
+            self.settings["pad"] = name == "pad_on"
+        elif name in ("paint_on", "paint_off"):
+            self.settings["paint"] = name == "paint_on"
+            self.push_settings()
         elif name in ("push_on", "push_off"):
             self.settings["push"] = name == "push_on"
         elif name == "os_wider":
@@ -388,6 +411,7 @@ class PythonInterface:
             xp.takeKeyboardFocus(0)
         elif name.startswith("focus_"):
             self.settings["focus"] = name[6:]
+            self.push_settings()
         elif name == "late_function":
             xp.windowAddBrowserFunction(self.window, "lab_late", lambda w, j, r: '"late"')
 

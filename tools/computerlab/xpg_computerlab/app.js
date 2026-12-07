@@ -12,7 +12,7 @@ var xpgLab = (function () {
 
   var S = {
     seq: 0, started: performance.now(),
-    rate: 5, pan: false, blur: false, blurs: 0, pollTimer: null,
+    rate: 5, pan: false, paint: false, blur: false, blurs: 0, pollTimer: null,
     rtts: [], pingsOk: 0, pingsErr: 0, lastPingErr: "",
     intervals: 0, rafs: 0,
     ev: {wheel: 0, pointerdown: 0, pointermove: 0, pointerup: 0, click: 0, keydown: 0,
@@ -132,15 +132,22 @@ var xpgLab = (function () {
 
   // --- the bridge --------------------------------------------------------------------
 
+  function applySettings(r) {
+    if (!r || typeof r !== "object") return;
+    if (r.rate !== undefined && r.rate !== S.rate) setRate(r.rate);
+    if (r.pan !== undefined) S.pan = !!r.pan;
+    if (r.paint !== undefined) S.paint = !!r.paint;
+    if (r.blur !== undefined) S.blur = !!r.blur;
+  }
+
   function ping() {
     var seq = ++S.seq;
     var t0 = performance.now();
     window.xplane.lab_ping(seq).then(function (r) {
       S.rtts.push(performance.now() - t0);
       S.pingsOk++;
-      if (r && r.rate !== undefined && r.rate !== S.rate) setRate(r.rate);
-      if (r && r.pan !== undefined) S.pan = r.pan;
-      if (r && r.blur !== undefined) S.blur = r.blur;
+      applySettings(r);
+      if (S.paint) document.getElementById("rtt").textContent = "ping " + seq;
     }, function (e) {
       S.pingsErr++;
       S.lastPingErr = String(e);
@@ -206,5 +213,5 @@ var xpgLab = (function () {
   setTimeout(report, 500);
   setInterval(report, REPORT_MS);
 
-  return {onPush: onPush, state: S};
+  return {onPush: onPush, applySettings: applySettings, state: S};
 })();
