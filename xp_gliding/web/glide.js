@@ -22,6 +22,8 @@ xpg.glide = (function () {
   var NAMES = {glide: "GLIDE", info: "INFO", thermal: "THERMAL"};
   var els = null;
   var screen = null;
+  var lastDone = null;
+  var lastHasTag = null;
 
   function target(s) {
     return s.nav && s.nav.target ? s.nav.target : null;
@@ -84,7 +86,8 @@ xpg.glide = (function () {
            name: document.getElementById("g-name"), clock: document.getElementById("g-clock"), cells: []};
     var cells = document.querySelectorAll("#readings .cell");
     for (var i = 0; i < cells.length; i++) {
-      els.cells.push({cell: cells[i], label: cells[i].querySelector(".label"), value: cells[i].querySelector(".value")});
+      els.cells.push({cell: cells[i], label: cells[i].querySelector(".label"),
+                      value: cells[i].querySelector(".value"), up: false, down: false});
     }
     els.screen.addEventListener("click", function () {
       var next = SCREENS[(SCREENS.indexOf(screen) + 1) % SCREENS.length];
@@ -112,10 +115,14 @@ xpg.glide = (function () {
     if (el.textContent !== text) el.textContent = text;
   }
 
+  function isTaskShown() {
+    return document.body.hasAttribute("data-gtask");
+  }
+
   // The Flight Computer's TASK view, over the map and readings: the picker and the points. Closed
   // again by the button, by a screen chosen, or once a task picked has come (task.js).
   function setTaskShown(on) {
-    if (on === document.body.hasAttribute("data-gtask")) return;
+    if (on === isTaskShown()) return;
     if (on) {
       document.body.setAttribute("data-gtask", "");
       xpg.task.shown();
@@ -123,6 +130,7 @@ xpg.glide = (function () {
       document.body.removeAttribute("data-gtask");
       xpg.map.shown();
       fit();
+      if (xpg.redraw) xpg.redraw();
     }
   }
 
@@ -144,7 +152,7 @@ xpg.glide = (function () {
     screen = null;
   }
 
-  function draw(s) {
+  function draw(s, showReadings) {
     if (!els) find();
     var u = f.units(s.units);
     setText(els.clock, f.clock(s.local_s));
@@ -152,12 +160,20 @@ xpg.glide = (function () {
     // The task flown: FINISHED in green in place of TO:, while the target is still the finish.
     var done = !!(s.nav && s.nav.finished && t && t.role === "finish");
     setText(els.toWord, done ? "FINISHED" : "TO:");
-    els.to.classList.toggle("done", done);
+    if (done !== lastDone) {
+      lastDone = done;
+      els.to.classList.toggle("done", done);
+    }
     setText(els.tag, t ? t.label : "");
-    els.tag.style.display = t ? "" : "none";
+    var hasTag = !!t;
+    if (hasTag !== lastHasTag) {
+      lastHasTag = hasTag;
+      els.tag.style.display = hasTag ? "" : "none";
+    }
     setText(els.name, t ? t.name : NONE);
     // The height limits, while the target is the point flown to: they are its zone's.
     xpg.task.drawLimit(els.limit, s.nav && t && t.index === s.nav.index ? s.nav : null, u, true);
+    if (showReadings === false) return;
     var list = READINGS[screen] || READINGS.glide;
     for (var i = 0; i < els.cells.length; i++) {
       var r = list[i], c = els.cells[i];
@@ -172,8 +188,16 @@ xpg.glide = (function () {
       setText(c.label, unit ? r.label + " [" + unit + "]" : r.label);
       setText(c.value, text);
       var v = r.climb ? r.value(s) : null;
-      c.cell.classList.toggle("up", r.climb === true && f.known(v) && v > 0.05);
-      c.cell.classList.toggle("down", r.climb === true && f.known(v) && v < -0.05);
+      var up = r.climb === true && f.known(v) && v > 0.05;
+      var down = r.climb === true && f.known(v) && v < -0.05;
+      if (up !== c.up) {
+        c.up = up;
+        c.cell.classList.toggle("up", up);
+      }
+      if (down !== c.down) {
+        c.down = down;
+        c.cell.classList.toggle("down", down);
+      }
     }
   }
 
@@ -197,5 +221,5 @@ xpg.glide = (function () {
     style.setProperty("--g-head", px(Math.min(head.width / 26, 18), 11, 18));
   }
 
-  return {draw: draw, show: show, forget: forget, fit: fit, setTaskShown: setTaskShown};
+  return {draw: draw, show: show, forget: forget, fit: fit, setTaskShown: setTaskShown, isTaskShown: isTaskShown};
 })();

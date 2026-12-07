@@ -11,10 +11,11 @@
 // Python shaped it (a circle, a line, sectors), the zone flown to marked, and a line from the
 // glider to its point. The task is under the track: the pilot's own line stays on top.
 //
-// Cost (stage 0, V8): a map that moves all the time costs X-Plane's main thread about 116 ms a
-// second, so nothing here animates by itself. Follow mode moves the map at most once a second,
-// without animation, and only once the glider is a few pixels off the centre; tiles fade in at
-// once and a drag stops dead. Zooming is the pilot's, and animates.
+// Cost (stage 0, V8, and PR #3 frame-time measurements): every CEF repaint costs X-Plane's main
+// thread ~1.5-3.5 ms depending on repainted area, so nothing here animates by itself. Follow mode
+// lets the glider fly inside a central box (FOLLOW_MARGIN) before panning, without animation
+// (recentering immediately when Follow is clicked or a screen opens); zooming and tiles do not
+// animate, paths use Canvas instead of SVG, and the hidden grid is skipped while tiles are active.
 //
 // The Glide Computer (setLayout("glide")) uses the same map with its overlays in the meanings and
 // colours of Condor 3's flight computer, drawn our way: the zone flown to red, the others green
@@ -37,7 +38,11 @@ window.xpg = xpg;
 
 xpg.map = (function () {
   var FOLLOW_EVERY_MS = 1000;
-  var FOLLOW_OFF_PX = 2;  // the map follows once the glider is this far off its centre
+  var FOLLOW_MARGIN = 0.28;  // pan only once the glider leaves the central box (28% of width/height from centre)
+  var FOLLOW_MIN_PX = 24;
+  var FOLLOW_FORCE_PX = 2;  // exact recenter when Follow is turned on or a screen opens
+  var HEADING_STEP_DEG = 3;  // quantize glider rotation to avoid 1-degree straight-flight repaints
+  var TAPE_QUANT_DEG = 2;
   var DEFAULT_ZOOM = 12;
   var MIN_ZOOM = 5;
   // The track's colours, low to high, and how its scale moves: in whole steps, never under a
@@ -73,16 +78,19 @@ xpg.map = (function () {
   var windArrow = null;
   var windText = null;
   var windTurn = null;
+  var cornerWindTurn = null;
+  var cornerWindCalm = null;
   var trackLayer = null;  // the track's lines, one per run of a colour
   var held = [];  // every point held, [lat, lon, msl] with its climb as `.climb` (see held3)
   var byClimb = false;  // the track coloured by climb (THERMAL), not by height
   var lo = null, hi = null;  // the colour scale (m MSL)
-  var seg = null, segPoints = null, segBand = -1;  // the last line, its points and colour
-  var legend = null;
-  var grid = null;
+  var seg = null, segLast = null, segBand = -1;  // the last line, its last point and colour
+  var legend = null, legendHi = null, legendLo = null, legendKey = "";
+  var grid = null, gridDrawn = false;
   var scale = null;
   var followButton = null;
   var following = true;
+  var forceCenter = true;
   var lastFollow = 0;
   var placed = false;  // the map has a view, from the first known place
   var unitsShown = null;
@@ -231,7 +239,8 @@ xpg.map = (function () {
       var el = L.DomUtil.create("div", "corner " + this.options.kind);
       if (this.options.kind === "corner-wind") {
         el.innerHTML = '<svg viewBox="-10 -10 20 20" width="30" height="30" aria-hidden="true">' +
-          '<path d="M0,-8 L4,1 L1,1 L1,8 L-1,8 L-1,1 L-4,1 Z"/></svg>';
+          '<path class="outline" d="M0,-8 L4,1 L1,1 L1,8 L-1,8 L-1,1 L-4,1 Z"/>' +
+          '<path class="body" d="M0,-8 L4,1 L1,1 L1,8 L-1,8 L-1,1 L-4,1 Z"/></svg>';
       }
       el.appendChild(document.createElement("span"));
       L.DomEvent.disableClickPropagation(el);
@@ -249,8 +258,14 @@ xpg.map = (function () {
     var calm = !f.known(s.wind_from_deg);
     var arrow = el.firstChild;
     var turn = calm ? "" : "rotate(" + ((s.wind_from_deg + 180) % 360).toFixed(0) + "deg)";
-    if (arrow.style.transform !== turn) arrow.style.transform = turn;
-    arrow.style.visibility = calm ? "hidden" : "visible";
+    if (turn !== cornerWindTurn) {
+      cornerWindTurn = turn;
+      arrow.style.transform = turn;
+    }
+    if (calm !== cornerWindCalm) {
+      cornerWindCalm = calm;
+      arrow.style.visibility = calm ? "hidden" : "visible";
+    }
     var d = f.known(s.wind_from_deg) ? ("00" + (Math.round(s.wind_from_deg) % 360 || 360)).slice(-3) : "";
     setText(el.lastChild, !f.known(s.wind_ms) ? "--" : calm ? "calm" : d + "/" + (s.wind_ms / 0.514444).toFixed(0) + " kt");
   }
@@ -288,8 +303,8 @@ xpg.map = (function () {
     var at = null;
     if (target && f.known(target.bearing_deg) && f.known(course)) {
       var off = ((target.bearing_deg - course) % 360 + 540) % 360 - 180;
-      at = Math.max(-TAPE_SPAN_DEG, Math.min(TAPE_SPAN_DEG, off));
-      at = Math.round(at) + (Math.abs(off) > TAPE_SPAN_DEG ? "o" : "");
+      var q = Math.round(Math.max(-TAPE_SPAN_DEG, Math.min(TAPE_SPAN_DEG, off)) / TAPE_QUANT_DEG) * TAPE_QUANT_DEG;
+      at = q + (Math.abs(off) > TAPE_SPAN_DEG ? "o" : "");
     }
     if (at === tapeAt) return;
     tapeAt = at;
@@ -317,10 +332,15 @@ xpg.map = (function () {
     following = on;
     if (followButton) followButton.classList.toggle("on", on);
     if (map) map.options.scrollWheelZoom = map.options.doubleClickZoom = on ? "center" : true;
+    if (on) forceCenter = true;
     lastFollow = 0;  // at the next state
   }
 
   // --- the grid, under the tiles ------------------------------------------------------------
+
+  function gridWanted() {
+    return !tiles || !tilesOn || tileErrors >= 4;
+  }
 
   function gridStep(span) {
     for (var i = 0; i < GRID_STEPS.length; i++) {
@@ -331,6 +351,13 @@ xpg.map = (function () {
 
   function drawGrid() {
     if (!map || !placed) return;
+    if (!gridWanted()) {
+      if (gridDrawn) {
+        grid.setLatLngs([]);
+        gridDrawn = false;
+      }
+      return;
+    }
     var b = map.getBounds().pad(0.2);
     var step = gridStep(Math.max(b.getNorth() - b.getSouth(), 1e-6));
     var south = Math.max(-85, b.getSouth()), north = Math.min(85, b.getNorth());
@@ -340,17 +367,21 @@ xpg.map = (function () {
     for (v = Math.ceil(south / step) * step; v <= north; v += step) lines.push([[v, west], [v, east]]);
     for (v = Math.ceil(west / step) * step; v <= east; v += step) lines.push([[south, v], [north, v]]);
     grid.setLatLngs(lines);
+    gridDrawn = true;
   }
 
   // --- set up -------------------------------------------------------------------------------
 
   function init(el, setup) {
     map = L.map(el, {
+      preferCanvas: true,
       zoomControl: true,
       attributionControl: false,
       minZoom: MIN_ZOOM,
       maxZoom: (setup && setup.max_zoom) || 17,
       fadeAnimation: false,
+      zoomAnimation: false,
+      markerZoomAnimation: false,
       inertia: false,
       scrollWheelZoom: "center",
       doubleClickZoom: "center",
@@ -360,8 +391,8 @@ xpg.map = (function () {
     });
     map.createPane("grid");
     map.getPane("grid").style.zIndex = 150;  // under the tiles (200): seen only where they are missing
-    grid = L.polyline([], {pane: "grid", renderer: L.svg({pane: "grid"}), className: "grid-line",
-                          interactive: false, weight: 1}).addTo(map);
+    grid = L.polyline([], {pane: "grid", renderer: L.canvas({pane: "grid"}), className: "grid-line",
+                          color: "#56677a", weight: 1, fill: false, interactive: false}).addTo(map);
     L.control.attribution({prefix: "Leaflet"}).addTo(map);
     if (setup && setup.tiles) {
       tiles = L.tileLayer(setup.tiles, {
@@ -373,8 +404,16 @@ xpg.map = (function () {
         keepBuffer: 1,
         attribution: escapeText(setup.attribution || "")
       });
-      tiles.on("tileerror", function () { tileErrors++; });
-      tiles.on("tileload", function () { tileLoads++; tileErrors = 0; });
+      tiles.on("tileerror", function () {
+        tileErrors++;
+        if (tileErrors === 4) drawGrid();
+      });
+      tiles.on("tileload", function () {
+        var wasMissing = tileErrors >= 4;
+        tileLoads++;
+        tileErrors = 0;
+        if (wasMissing) drawGrid();
+      });
       tilesOn = stored("xpg.map.tiles", "on") !== "off";
       if (tilesOn) tiles.addTo(map);
     }
@@ -453,6 +492,7 @@ xpg.map = (function () {
     tilesOn = !tilesOn;
     if (tilesOn) tiles.addTo(map);
     else tiles.remove();
+    drawGrid();
     store("xpg.map.tiles", tilesOn ? "on" : "off");
   }
 
@@ -468,10 +508,11 @@ xpg.map = (function () {
       drawLegend();
       drawWidth();
     }
-    drawWind(s);
     if (layout === "glide") {
       drawCorners(s);
       drawTape(s);
+    } else {
+      drawWind(s);
     }
     var f = xpg.format;
     if (!f.known(s.lat) || !f.known(s.lon)) {
@@ -500,7 +541,12 @@ xpg.map = (function () {
       moved = false;
     }
     drawNext(s.nav, here, moved);
-    var turn = f.known(s.heading_deg) ? "rotate(" + s.heading_deg.toFixed(0) + "deg)" : gliderTurn;
+    var turn = gliderTurn;
+    if (f.known(s.heading_deg)) {
+      var hdg = (Math.round(s.heading_deg / HEADING_STEP_DEG) * HEADING_STEP_DEG) % 360;
+      if (hdg < 0) hdg += 360;
+      turn = "rotate(" + hdg + "deg)";
+    }
     if (turn !== gliderTurn) {
       gliderTurn = turn;
       gliderEl.style.transform = turn;
@@ -509,12 +555,21 @@ xpg.map = (function () {
   }
 
   function follow(here) {
+    if (!following || !visible()) return;
     var now = Date.now();
-    if (!following || now - lastFollow < FOLLOW_EVERY_MS || !visible()) return;
+    if (!forceCenter && now - lastFollow < FOLLOW_EVERY_MS) return;
     lastFollow = now;
     var size = map.getSize();
     var p = map.latLngToContainerPoint(here);
-    if (Math.abs(p.x - size.x / 2) >= FOLLOW_OFF_PX || Math.abs(p.y - size.y / 2) >= FOLLOW_OFF_PX) {
+    var dx = Math.abs(p.x - size.x / 2), dy = Math.abs(p.y - size.y / 2);
+    if (forceCenter) {
+      forceCenter = false;
+      if (dx >= FOLLOW_FORCE_PX || dy >= FOLLOW_FORCE_PX) map.panTo(here, {animate: false});
+      return;
+    }
+    var limX = Math.max(FOLLOW_MIN_PX, size.x * FOLLOW_MARGIN);
+    var limY = Math.max(FOLLOW_MIN_PX, size.y * FOLLOW_MARGIN);
+    if (dx >= limX || dy >= limY) {
       map.panTo(here, {animate: false});
     }
   }
@@ -632,9 +687,10 @@ xpg.map = (function () {
   }
 
   function newSeg(points, b) {
-    seg = L.polyline(points, {color: b === UNKNOWN_BAND ? UNKNOWN_COLOUR : TRACK_COLOURS[b], className: "track", interactive: false, weight: 3,
+    seg = L.polyline(points, {color: b === UNKNOWN_BAND ? UNKNOWN_COLOUR : TRACK_COLOURS[b], className: "track",
+                              interactive: false, weight: 3, lineCap: "round", lineJoin: "round", fill: false,
                               smoothFactor: 1});
-    segPoints = points;
+    segLast = points.length ? points[points.length - 1] : null;
     segBand = b;
     trackLayer.addLayer(seg);
   }
@@ -642,7 +698,7 @@ xpg.map = (function () {
   // The whole track again: a new epoch, or a scale that moved.
   function rebuild() {
     trackLayer.clearLayers();
-    seg = segPoints = null;
+    seg = segLast = null;
     segBand = -1;
     lo = hi = null;
     rescale(held);
@@ -663,22 +719,17 @@ xpg.map = (function () {
     drawLegend();
   }
 
-  // New points on the same scale: onto the last line while the colour holds.
+  // New points on the same scale: appended incrementally onto the last line while the colour holds.
   function extend(points) {
-    var changed = false;
     for (var i = 0; i < points.length; i++) {
       var k = band(points[i], segBand);
       if (seg && k === segBand) {
-        segPoints.push(points[i]);
-        changed = true;
+        seg.addLatLng(points[i]);
+        segLast = points[i];
       } else {
-        if (changed) seg.setLatLngs(segPoints);
-        changed = false;
-        var last = segPoints && segPoints.length ? segPoints[segPoints.length - 1] : null;
-        newSeg(last ? [last, points[i]] : [points[i]], k);
+        newSeg(segLast ? [segLast, points[i]] : [points[i]], k);
       }
     }
-    if (changed) seg.setLatLngs(segPoints);
   }
 
   // The legend: the scale's top and bottom in the pilot's units, the colours between.
@@ -689,6 +740,8 @@ xpg.map = (function () {
       var html = '<span class="hi"></span><div class="bar">';
       for (var i = TRACK_COLOURS.length - 1; i >= 0; i--) html += '<i style="background:' + TRACK_COLOURS[i] + '"></i>';
       el.innerHTML = html + '</div><span class="lo"></span>';
+      legendHi = el.querySelector(".hi");
+      legendLo = el.querySelector(".lo");
       L.DomEvent.disableClickPropagation(el);
       return el;
     }
@@ -698,17 +751,25 @@ xpg.map = (function () {
     if (!legend) return;
     var el = legend.getContainer();
     var shown = byClimb ? held.length > 0 : lo !== null;
+    var hiText = "", loText = "";
+    if (shown) {
+      var u = xpg.format.units(unitsShown);
+      if (byClimb) {  // the top colour's lower edge, the bottom colour's upper one
+        var edges = CLIMB_EDGES[unitsShown] || CLIMB_EDGES.metric;
+        hiText = "+" + edges[edges.length - 1];
+        loText = "−" + Math.abs(edges[0]) + " " + u.climb;
+      } else {
+        hiText = xpg.format.height(hi, u, false);
+        loText = xpg.format.height(lo, u, false) + " " + u.height;
+      }
+    }
+    var key = (shown ? "1|" : "0|") + hiText + "|" + loText;
+    if (key === legendKey) return;
+    legendKey = key;
     el.style.display = shown ? "" : "none";
     if (!shown) return;
-    var u = xpg.format.units(unitsShown);
-    if (byClimb) {  // the top colour's lower edge, the bottom colour's upper one
-      var edges = CLIMB_EDGES[unitsShown] || CLIMB_EDGES.metric;
-      el.querySelector(".hi").textContent = "+" + edges[edges.length - 1];
-      el.querySelector(".lo").textContent = "−" + Math.abs(edges[0]) + " " + u.climb;
-      return;
-    }
-    el.querySelector(".hi").textContent = xpg.format.height(hi, u, false);
-    el.querySelector(".lo").textContent = xpg.format.height(lo, u, false) + " " + u.height;
+    setText(legendHi, hiText);
+    setText(legendLo, loText);
   }
 
   // --- the task -----------------------------------------------------------------------------
@@ -722,7 +783,7 @@ xpg.map = (function () {
 
   var renderer = null;
   function taskRenderer() {
-    if (!renderer) renderer = L.svg({pane: "task"});
+    if (!renderer) renderer = L.canvas({pane: "task"});
     return renderer;
   }
 
@@ -730,7 +791,11 @@ xpg.map = (function () {
     var o = taskPath("task-zone", ZONE_STYLE.weight, {opacity: ZONE_STYLE.opacity, fillOpacity: ZONE_STYLE.fillOpacity});
     if (!z) return [];
     if (z.kind === "circle") return [L.circle([z.lat, z.lon], extendStyle(o, {radius: z.r_m}))];
-    if (z.kind === "line") return [L.polyline(z.ends, extendStyle(o, {className: "task-zone task-line"}))];
+    if (z.kind === "line") {
+      var line = L.polyline(z.ends, extendStyle(o, {className: "task-zone task-line", weight: 4, fill: false}));
+      line._isLine = true;
+      return [line];
+    }
     if (z.kind === "polygons") return z.rings.map(function (ring) { return L.polygon(ring, o); });
     return [];
   }
@@ -927,7 +992,10 @@ xpg.map = (function () {
   }
 
   function setZoneStyle(layers, style) {
-    for (var i = 0; i < layers.length; i++) layers[i].setStyle(style);
+    for (var i = 0; i < layers.length; i++) {
+      var s = layers[i]._isLine ? extendStyle(style, {weight: Math.max(style.weight || 0, 4)}) : style;
+      layers[i].setStyle(s);
+    }
   }
 
   // --- shown again, resized -----------------------------------------------------------------
@@ -936,6 +1004,7 @@ xpg.map = (function () {
     if (!map) return;
     map.invalidateSize({pan: false});
     fitPending();
+    if (following) forceCenter = true;
     lastFollow = 0;
     drawGrid();
     drawWidth();

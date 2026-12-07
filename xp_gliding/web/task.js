@@ -29,6 +29,12 @@ xpg.task = (function () {
   var fitNext = false;  // the next task comes from the pilot's choice: the map shows it whole
   var lastNav = null;  // the last nav drawn
   var unitsName = null;
+  var lastHasTask = null;
+  var lastInZone = null;
+  var lastDone = null;
+  var lastArrowTurn = null;
+  var pointsDirty = false;
+  var ARROW_STEP_DEG = 3;  // quantize nav arrow angle to avoid 1-degree straight-flight repaints
 
   function find() {
     els = {};
@@ -80,7 +86,7 @@ xpg.task = (function () {
 
   // --- each state ---------------------------------------------------------------------------
 
-  function draw(s) {
+  function draw(s, opts) {
     if (!els) find();
     var x = xpg.bridge();
     if (typeof s.task_rev === "number" && s.task_rev !== taskRev && s.task_rev !== asked && x) {
@@ -98,34 +104,65 @@ xpg.task = (function () {
       unitsName = s.units;
       drawTask();
     }
-    drawNav(s);
+    var taskVisible = opts ? !!opts.taskVisible : true;
+    var navVisible = opts ? opts.navVisible !== false : s.layout !== "glide";
+    drawNav(s, navVisible, taskVisible);
   }
 
   // The row under the strip: the point flown to, which way to turn, bearing and distance.
-  function drawNav(s) {
+  function drawNav(s, navVisible, taskVisible) {
     var nav = s.nav;
-    document.body.classList.toggle("has-task", !!nav);
+    var hasTask = !!nav;
+    if (hasTask !== lastHasTask) {
+      lastHasTask = hasTask;
+      document.body.classList.toggle("has-task", hasTask);
+    }
     if (!nav) {
       if (lastNav) {
         lastNav = null;
-        drawPoints(null);
+        if (taskVisible) drawPoints(null);
+        else pointsDirty = true;
       }
       return;
     }
-    var u = f.units(s.units);
-    setText(els["nav-role"], nav.finished ? "DONE" : roleTag(nav.role, nav.index));
-    setText(els["nav-name"], nav.name);
-    drawLimit(els["nav-limit"], nav, u);
-    setText(els["nav-bearing"], f.degrees(nav.bearing_deg));
-    setText(els["nav-dist"], f.distance(nav.dist_m, u) + " " + u.distance);
-    var turn = f.known(nav.bearing_deg) && f.known(s.heading_deg)
-      ? "rotate(" + Math.round(nav.bearing_deg - s.heading_deg) + "deg)" : "";
-    if (els["nav-arrow"].style.transform !== turn) els["nav-arrow"].style.transform = turn;
-    els.navrow.classList.toggle("in-zone", !!nav.in_zone);
-    els.navrow.classList.toggle("done", !!nav.finished);
+    if (navVisible) {
+      var u = f.units(s.units);
+      setText(els["nav-role"], nav.finished ? "DONE" : roleTag(nav.role, nav.index));
+      setText(els["nav-name"], nav.name);
+      drawLimit(els["nav-limit"], nav, u);
+      setText(els["nav-bearing"], f.degrees(nav.bearing_deg));
+      setText(els["nav-dist"], f.distance(nav.dist_m, u) + " " + u.distance);
+      var turn = "";
+      if (f.known(nav.bearing_deg) && f.known(s.heading_deg)) {
+        var deg = Math.round((((nav.bearing_deg - s.heading_deg) % 360) + 360) % 360 / ARROW_STEP_DEG) * ARROW_STEP_DEG;
+        turn = "rotate(" + (deg % 360) + "deg)";
+      }
+      if (turn !== lastArrowTurn) {
+        lastArrowTurn = turn;
+        els["nav-arrow"].style.transform = turn;
+      }
+      var inZone = !!nav.in_zone;
+      if (inZone !== lastInZone) {
+        lastInZone = inZone;
+        els.navrow.classList.toggle("in-zone", inZone);
+      }
+      var done = !!nav.finished;
+      if (done !== lastDone) {
+        lastDone = done;
+        els.navrow.classList.toggle("done", done);
+      }
+    }
     if (!lastNav || lastNav.index !== nav.index || lastNav.started !== nav.started ||
         lastNav.finished !== nav.finished || Math.round(lastNav.task_left_m / 100) !== Math.round(nav.task_left_m / 100)) {
+      if (taskVisible) {
+        drawPoints(nav);
+        pointsDirty = false;
+      } else {
+        pointsDirty = true;
+      }
+    } else if (taskVisible && pointsDirty) {
       drawPoints(nav);
+      pointsDirty = false;
     }
     lastNav = nav;
   }
@@ -137,9 +174,10 @@ xpg.task = (function () {
     var out = !!(text && nav.height);
     if (out && !short) text = (nav.height === "high" ? "TOO HIGH " : "TOO LOW ") + text;
     setText(node, text);
-    node.classList.toggle("out", out);
-    node.title = !text ? "" : out ? "Too " + nav.height + " for this zone: it counts only within its height limits"
+    if (node.classList.contains("out") !== out) node.classList.toggle("out", out);
+    var tip = !text ? "" : out ? "Too " + nav.height + " for this zone: it counts only within its height limits"
       : "Height limits of this zone, above sea level: it counts only within them";
+    if (node.title !== tip) node.title = tip;
   }
 
   // --- the task loaded ----------------------------------------------------------------------
@@ -258,6 +296,10 @@ xpg.task = (function () {
   // The TASK view shown: the folder read again, so a file just put there appears.
   function shown() {
     if (!els) find();
+    if (pointsDirty) {
+      drawPoints(lastNav);
+      pointsDirty = false;
+    }
     list();
   }
 

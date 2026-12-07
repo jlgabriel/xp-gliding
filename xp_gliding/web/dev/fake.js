@@ -136,7 +136,7 @@
       layout: layout, screen: screen, keys: [],
       ld: p.circling ? null : 24, thm_gain_m: t > 8 ? 230 : null, thm4_ms: t > 60 ? 1.6 : null,
       vmg_ms: n ? gs * Math.cos((track - n.target.bearing_deg) * Math.PI / 180) : null,
-      t: t, local_s: 13 * 3600 + 42 * 60 + t, valid: t > 1.5, units: Math.floor(t / 20) % 2 ? "aviation" : "metric", view: startView, poll_hz: 5,
+      t: t, local_s: 13 * 3600 + 42 * 60 + t, valid: t > 1.5, units: Math.floor(t / 20) % 2 ? "aviation" : "metric", view: startView, poll_hz: 2,
       lat: p.lat, lon: p.lon, msl_m: p.msl, agl_m: p.msl - 600,
       track_deg: (turn + 8) % 360, heading_deg: turn, gs_ms: 24 + 5 * Math.cos(turn * Math.PI / 180),
       ias_ms: 23.5, tas_ms: 25.0,

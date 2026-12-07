@@ -10,6 +10,13 @@ xpg.flight = (function () {
   var f = xpg.format;
   var els = null;
   var shownUnits = null;
+  var lastStale = null;
+  var lastBarStep = null;
+  var lastBarDown = null;
+  var lastThmLeft = null;
+  var lastWindCalm = null;
+  var lastWindTurn = null;
+  var WIND_STEP_DEG = 3;  // quantize arrow angle to avoid sub-degree repaints in straight flight
 
   function find() {
     var ids = ["clock", "strip-te", "strip-avg", "strip-alt", "te-bar", "netto", "thm", "agl", "ias", "gs", "top",
@@ -30,44 +37,70 @@ xpg.flight = (function () {
     }
   }
 
-  // The TE bar: half its height is 5 m/s or 10 kt, as the HUD's tape.
+  // The TE bar: half its height is 5 m/s or 10 kt, as the HUD's tape. Uses compositor-only scaleY
+  // quantized to 2% steps so small float noise never triggers layout/paint in CEF.
   function bar(te, unitsName) {
     var el = els["te-bar"];
-    if (!f.known(te)) {
-      el.style.height = "0";
-      return;
+    var step = 0;
+    if (f.known(te)) {
+      var span = unitsName === "aviation" ? 10 * 0.514444 : 5;
+      var share = Math.max(-1, Math.min(1, te / span));
+      step = Math.round(share * 50);
     }
-    var span = unitsName === "aviation" ? 10 * 0.514444 : 5;
-    var share = Math.max(-1, Math.min(1, te / span));
-    el.style.height = (Math.abs(share) * 50) + "%";
-    el.style.top = share >= 0 ? (50 - share * 50) + "%" : "50%";
-    el.classList.toggle("down", share < 0);
+    if (step !== lastBarStep) {
+      lastBarStep = step;
+      el.style.transform = "scaleY(" + (-step / 50) + ")";
+    }
+    var down = step < 0;
+    if (down !== lastBarDown) {
+      lastBarDown = down;
+      el.classList.toggle("down", down);
+    }
   }
 
   // The arrow points where the wind goes, nose up: it turns as the glider circles, as on the HUD.
   function windArrow(s) {
     var el = els["wind-arrow"];
     var calm = !f.known(s.wind_from_deg) || !f.known(s.heading_deg);
-    el.classList.toggle("calm", calm);
-    if (!calm) el.style.transform = "rotate(" + (s.wind_from_deg + 180 - s.heading_deg) + "deg)";
+    if (calm !== lastWindCalm) {
+      lastWindCalm = calm;
+      el.classList.toggle("calm", calm);
+    }
+    if (!calm) {
+      var deg = Math.round((((s.wind_from_deg + 180 - s.heading_deg) % 360) + 360) % 360 / WIND_STEP_DEG) * WIND_STEP_DEG;
+      var turn = "rotate(" + (deg % 360) + "deg)";
+      if (turn !== lastWindTurn) {
+        lastWindTurn = turn;
+        el.style.transform = turn;
+      }
+    }
   }
 
-  function draw(s) {
+  function draw(s, showCells) {
     if (!els) find();
     var u = f.units(s.units);
     if (shownUnits !== s.units) {
       shownUnits = s.units;
       labelUnits(u);
     }
-    document.body.classList.toggle("stale", !s.valid);
+    var stale = !s.valid;
+    if (stale !== lastStale) {
+      lastStale = stale;
+      document.body.classList.toggle("stale", stale);
+    }
     set("clock", f.clock(s.local_s));
     set("strip-te", f.climb(s.te_ms, u));
     bar(s.te_ms, s.units);
     set("strip-avg", f.climb(s.avg_ms, u));
     set("strip-alt", f.height(s.msl_m, u, false));
+    if (showCells === false) return;
     set("netto", f.climb(s.netto_ms, u));
     set("thm", s.thm_valid ? f.climb(s.thm_ms, u) : "--");
-    els.thm.classList.toggle("left", s.thm_valid && !s.thm_active);
+    var thmLeft = !!(s.thm_valid && !s.thm_active);
+    if (thmLeft !== lastThmLeft) {
+      lastThmLeft = thmLeft;
+      els.thm.classList.toggle("left", thmLeft);
+    }
     set("agl", f.height(s.agl_m, u, false));
     set("ias", f.speed(s.ias_ms, u));
     set("gs", f.speed(s.gs_ms, u));

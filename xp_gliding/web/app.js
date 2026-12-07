@@ -39,6 +39,8 @@ window.xpg = xpg;
   var CHOSEN_WAIT_MS = 2000;
   var layout = null;  // "flight" or "glide": which computer the page is
   var lastKey = null;  // the number of the last command done, from the snapshot's keys
+  var lastState = null;  // last snapshot received, to redraw a view as soon as it becomes visible
+  var applying = false;
   var started = Date.now();
   var dev = /[?&]dev\b/.test(location.search);
 
@@ -56,9 +58,15 @@ window.xpg = xpg;
     if (VIEWS.indexOf(name) < 0 || name === view) return;
     view = name;
     document.body.setAttribute("data-view", name);
-    if (name === "map") xpg.map.shown();
-    else if (name === "task") xpg.task.shown();
-    else xpg.flight.fit();
+    if (name === "map") {
+      xpg.map.shown();
+      if (!applying && lastState) xpg.map.draw(lastState);
+    } else if (name === "task") {
+      xpg.task.shown();
+    } else {
+      xpg.flight.fit();
+      if (!applying && lastState) xpg.flight.draw(lastState, true);
+    }
   }
 
   // The computer the page is: the Flight Computer's views, or the Glide Computer's screens. Its map
@@ -100,30 +108,44 @@ window.xpg = xpg;
 
   function apply(s) {
     if (!s || typeof s !== "object") return;
-    setLayout(s.layout);
-    if (layout === "glide") {
-      var chosen = xpg.glide.chosen;
-      if (chosen && (s.screen === chosen.screen || Date.now() - chosen.at > CHOSEN_WAIT_MS)) {
-        xpg.glide.chosen = null;
-        if (s.screen !== chosen.screen) xpg.glide.show(s.screen);  // the click was lost: Python's
-      } else if (!chosen && (screenSent === null || s.screen !== screenSent)) {
-        xpg.glide.show(s.screen);
+    lastState = s;
+    applying = true;
+    try {
+      setLayout(s.layout);
+      var mapVisible, taskVisible;
+      if (layout === "glide") {
+        var chosen = xpg.glide.chosen;
+        if (chosen && (s.screen === chosen.screen || Date.now() - chosen.at > CHOSEN_WAIT_MS)) {
+          xpg.glide.chosen = null;
+          if (s.screen !== chosen.screen) xpg.glide.show(s.screen);  // the click was lost: Python's
+        } else if (!chosen && (screenSent === null || s.screen !== screenSent)) {
+          xpg.glide.show(s.screen);
+        }
+        screenSent = s.screen;
+        taskVisible = xpg.glide.isTaskShown();
+        mapVisible = !taskVisible;
+        xpg.glide.draw(s, !taskVisible);
+      } else {
+        if (view === null || (s.view && s.view !== viewSent)) show(s.view || "map");
+        mapVisible = view === "map";
+        taskVisible = view === "task";
+        xpg.flight.draw(s, view === "flight");
       }
-      screenSent = s.screen;
-      xpg.glide.draw(s);
-    } else {
-      if (view === null || (s.view && s.view !== viewSent)) show(s.view || "map");
-      xpg.flight.draw(s);
+      viewSent = s.view;
+      doKeys(s.keys);
+      if (mapVisible) xpg.map.draw(s);
+      xpg.task.draw(s, {taskVisible: taskVisible, navVisible: layout !== "glide"});
+      status(s.valid ? (mapVisible ? xpg.map.note() : "") : "waiting for the instruments");
+      if (s.poll_hz !== pollHz) setRate(s.poll_hz);
+      askTrack(xpg.map.trackWanted(s));
+    } finally {
+      applying = false;
     }
-    viewSent = s.view;
-    doKeys(s.keys);
-    xpg.map.draw(s);
-    xpg.task.draw(s);
-    var onMap = layout === "glide" || view === "map";
-    status(s.valid ? (onMap ? xpg.map.note() : "") : "waiting for the instruments");
-    if (s.poll_hz !== pollHz) setRate(s.poll_hz);
-    askTrack(xpg.map.trackWanted(s));
   }
+
+  xpg.redraw = function () {
+    if (!applying && lastState) apply(lastState);
+  };
 
   function fit() {
     if (layout === "glide") xpg.glide.fit();

@@ -211,7 +211,9 @@ body[data-view="task"] #tabs [data-view="task"] {
   left: 1px;
   right: 1px;
   top: 50%;
-  height: 0;
+  height: 50%;
+  transform-origin: 50% 0;
+  transform: scaleY(0);
   background: var(--green);
 }
 
@@ -640,7 +642,8 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
 .gs-bar i.major { width: 12px; height: 4px; margin-top: -2px; }
 
 /* Bottom left the wind, bottom right the map's width: black on the map, as Condor's, with a light
-   edge so they read on dark ground. */
+   edge so they read on dark ground. Crisp strokes instead of blurred shadows/filters to avoid
+   software blur passes in CEF off-screen rendering. */
 #map .corner {
   display: flex;
   align-items: center;
@@ -649,11 +652,14 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
   font-size: 20px;
   font-weight: 800;
   line-height: 1.1;
-  text-shadow: 0 0 2px #fff, 0 0 3px #fff;
+  -webkit-text-stroke: 3px #fff;
+  paint-order: stroke fill;
   pointer-events: none;
 }
 
-#map .corner svg { fill: #000; filter: drop-shadow(0 0 1.5px #fff); }
+#map .corner svg { overflow: visible; }
+#map .corner svg .outline { fill: #fff; stroke: #fff; stroke-width: 2.6; stroke-linejoin: round; }
+#map .corner svg .body { fill: #000; }
 
 /* A turn point's centre: a yellow cross on a dark edge. */
 .tp-cross { background: none; border: none; }

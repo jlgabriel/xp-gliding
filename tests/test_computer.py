@@ -239,7 +239,7 @@ def test_the_hud_is_hidden_and_its_instruments_run_for_the_computer(plugin):
     # The same numbers as the HUD's datarefs: one set of instruments.
     assert state["te_ms"] == pytest.approx(dataref(xp, "hud/te_ms"), abs=0.01)
     assert state["avg_ms"] == pytest.approx(dataref(xp, "hud/average_ms"), abs=0.01)
-    assert state["valid"] is True and state["units"] == "metric" and state["poll_hz"] == 5
+    assert state["valid"] is True and state["units"] == "metric" and state["poll_hz"] == 2
     assert state["track_deg"] == pytest.approx(0.0) and state["gs_ms"] == pytest.approx(25.0)
     assert state["local_s"] == data["sim/time/local_time_sec"]  # for the clock
     assert state["ias_ms"] == pytest.approx(48.6 * 0.514444, abs=0.01)
@@ -459,10 +459,10 @@ def test_disabling_the_plugin_destroys_the_window(plugin):
 def test_a_slower_poll_reaches_the_page_through_the_snapshot(plugin):
     pi, xp, data = plugin
     choose(xp, "Flight Computer")
-    dataref(xp, "computer/poll_hz", 2)
+    dataref(xp, "computer/poll_hz", 1)
     tick(pi)
     wid, window = the_window(xp)
-    assert json.loads(call(window, "xpg_state"))["poll_hz"] == 2
+    assert json.loads(call(window, "xpg_state"))["poll_hz"] == 1
 
 
 # --- the map's track (nav/track.py) and setup ----------------------------------------------------

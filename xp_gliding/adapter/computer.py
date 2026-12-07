@@ -12,7 +12,7 @@ functions, registered before the page is loaded as the SDK requires:
 
   xplane.xpg_setup()     what the page needs once: the map's tiles and their attribution
   xplane.xpg_state()     the state snapshot (`nav/snapshot.py`), JSON; the page polls it at the
-                         rate the snapshot gives (`poll_hz`, 5 by default)
+                         rate the snapshot gives (`poll_hz`, 2 by default)
   xplane.xpg_track({epoch, from})
                          the track's points the page does not have yet (`nav/track.py`); the page
                          asks when the snapshot's `track_n` or `track_epoch` say there are some
@@ -102,7 +102,10 @@ PERIOD_S = 0.1  # as the HUD's sampling
 SNAPSHOT_EVERY = 2  # ticks: 5 Hz
 NAV_EVERY = 2  # ticks between places given to the task: 5 Hz, steps of about 6 m, enough for a line
 LOOK_EVERY = 5  # ticks between looks at the window's close box and place: 2 Hz is soon enough
-POLL_HZ = 5  # how often the page asks for the snapshot; xp_gliding/computer/poll_hz changes it for a new window
+# How often the page asks for the snapshot (xp_gliding/computer/poll_hz changes it for a new window).
+# Measured in X-Plane 12.4.4 (PR #3): each CEF OnPaint costs X-Plane's main thread ~1.5-3.5 ms,
+# so 2 Hz cuts frame-pacing micro-judder by 2.5x vs 5 Hz while keeping tactical readings fresh.
+POLL_HZ = 2
 DEFAULT_SIZE = (480, 420)
 DEFAULT_OFFSET = (120, 160)  # the default place, from the screen's top left corner
 MIN_SIZE, MAX_SIZE = (320, 240), (1400, 1000)
