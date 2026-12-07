@@ -7,7 +7,7 @@ How XP-Gliding builds its sky and puts its lift on a glider, for pilots who want
 The plugin is split in two, and the split is the main design decision.
 
 - **The atmospheric engine** (`xp_gliding/engine/`) decides where the thermals are, how strong, what clouds they carry and how they move. It is pure Python, never talks to X-Plane, and is deterministic: given a seed, a date, a place, a time and how far the wind has carried the air, it gives the same sky on every machine. It is tested and plotted outside the simulator.
-- **The X-Plane adapter** (`xp_gliding/adapter/`) is the only code that talks to X-Plane, through [XPPython3](https://xppython3.readthedocs.io/). Each frame it reads the glider's state and the wind, asks the engine for the lift, and applies it as a force. It also draws the clouds, the training markers, the tow rope and the HUD, flies X-Plane's tug and drives X-Plane's winch, shows the Flight Computer and the Glide Computer, and runs the menu.
+- **The X-Plane adapter** (`xp_gliding/adapter/`) is the only code that talks to X-Plane, through [XPPython3](https://xppython3.readthedocs.io/). Each frame it reads the glider's state and the wind, asks the engine for the lift, and applies it as a force. It also draws the clouds, the training markers, the tow rope and the HUD, flies X-Plane's tug and drives X-Plane's winch, shows the Flight Computer and the Glide Computer, reads X-Plane's weather and cloud map for X-Plane's sky, and runs the menu.
 
 Positions in the engine are in metres, east, north and up from a local origin, converted from latitude and longitude with the ellipsoid's radii at the origin (the cos(latitude) factor on longitude). The adapter moves the origin when the glider gets 20 km from it, and nothing in the sky moves when it does.
 
@@ -45,7 +45,7 @@ The jolt is the extra lift a wing gets when its angle of attack rises with the a
 
 ## The day
 
-The menu sets the day: the sky (wide, medium or narrow thermals), the strength w\* at the best hour, the depth zi in the afternoon, and the seed. A named day sets all of them at once.
+The menu sets the day: the sky (wide, medium or narrow thermals), the strength w\* at the best hour, the depth zi in the afternoon, and the seed. A named day sets all of them at once. In X-Plane's sky the weather and the difficulty set them instead (see [X-Plane's sky](#x-planes-sky)).
 
 - **Daily cycle,** on by default. No data in X-Plane gives the heat the ground puts into the air, so the sun stands in for it. The heat goes with the sun's height above 10°. The depth grows through the morning with the heat put in so far, and stops growing in mid-afternoon. The strength goes as the cube root of heat times depth, as w\* does in the atmosphere, scaled so that the day's best moment, around 13:00 solar time, gets the menu's w\*. Each thermal keeps the depth of the hour it was born, so the morning's are low and narrow and the base rises through the day.
 - **A blue morning.** A thermal born before the depth reaches 0.55 of the afternoon's carries no cloud, so the first cumulus come between about 10:00 and 10:40 solar time, low.
@@ -55,7 +55,7 @@ The menu sets the day: the sky (wide, medium or narrow thermals), the strength w
 
 ## Clouds
 
-The plugin draws its own cumulus. X-Plane's clouds carry no thermal of this plugin, and its cumulus are best left off.
+In a normal or a hotspot flight the plugin draws its own cumulus. X-Plane's clouds then carry no thermal of this plugin, and its cumulus are best left off. In X-Plane's sky the plugin draws none, and puts thermals under X-Plane's (see [X-Plane's sky](#x-planes-sky)).
 
 - **Which thermals carry one.** About 3% of them: those with the largest flow of air, width squared times strength, which would carry moist air highest, and long-lived enough for a cloud to form and fade. With the defaults that is one cloud every 2.8 km or so. Which thermals carry a cloud depends on their own numbers, never on where the glider is.
 - **A cloud follows its thermal's life.** It forms as the thermal grows, is full while it is at its best, thins as it fades, and lingers a few minutes after it dies: half gone after about a minute and a half, all gone after three and a half. A thin cloud may have nothing left under it.
@@ -73,6 +73,64 @@ The wind is X-Plane's, real or set by hand. The plugin reads it and writes none.
 Thermals and clouds keep the places they were generated with, in a frame that moves with the air. The plugin integrates the wind at the glider over time into an offset, asks the engine for the lift at the glider's position minus that offset, and draws clouds and markers at theirs plus it. In a steady wind glider and thermal drift together, and a circle needs no correction: flown by script in X-Plane 12.4.3 at 15 kt, a circle with no correction climbed within 0.02 m/s of the same circle in calm air. A change of wind moves nothing at once, only the rate of drift. With no wind the offset stays at zero and the sky is the calm one.
 
 In wind shear, the wind at the glider carries the sky. It keeps a glider with its thermal at any height. Two experiments are in the menu, off by default: thermals that lean upwind lower down, as real ones do under a cloud, and the sky carried by the wind at the clouds' base.
+
+## X-Plane's sky
+
+A third kind of flight, beside the normal one and the hotspot flight, and still under study: X-Plane draws the clouds and owns the weather, and the plugin reads that weather and lays its thermals out in it. The question it answers is not which thermals the weather would really hold, which no plugin can know, but which thermals can be put in it so that it flies and looks reasonable: the weather's numbers set the bounds and the day's character, and the sky is laid out for flying inside them. The plugin draws no clouds, writes nothing to the weather but X-Plane's thermal rate, and uses the same engine, lift, wind drift and instruments as the other kinds of flight.
+
+### The day from the weather
+
+X-Plane gives its weather at the aircraft through datarefs: up to three cloud layers with their type, cover, base and tops, the wind, temperature and dew point at 13 heights, rain, and the pilot's thermal rate. The plugin reads them when the kind of flight is chosen, at each new flight, and once more 90 s later, since real weather arrives late; a base within 100 m of the one in use makes no new sky. It says back what it read in the menu, and checks it against the conditions the mode has been tried in: one cumulus layer, a cover of 10 to 60 % so that single clouds stand apart, its base 500 to 3500 m above the ground, no other layer, no rain and no cumulonimbus. Outside them it says what to change, and flies anyway with what the weather gives.
+
+- **The top.** The cumulus layer's base, above the ground under the aircraft at the first reading; on a blue day, the condensation level from the temperature and dew point at the ground (Espy's rule, as for the cloud base in a normal flight). It is kept between 1000 and 3500 m above the ground, the heights the engine's thermals are made for. The depth zi is that base over 0.75, where a normal sky puts its clouds' level.
+- **The daily cycle keeps the depth whole.** X-Plane's clouds stand at their base all day, so the thermals reach it all day: the cycle sets their strength and the sun's cutoff only. Flown by hand with the depth following the morning, the thermals under a base 1328 m above the ground ended near 420 m, far under X-Plane's clouds.
+- **The strength.** A thermal rate set in X-Plane's weather window is taken as the climb of the air in the core of a thermal of median strength, halfway up to the base, as the pilot set it for X-Plane's own thermals. So w\* is the rate over what Allen's model gives there for a w\* of 1 (0.93 at zi 2000 m), and 400 ft/min gives w\* 2.2 m/s. With no rate set, the difficulty's w\* at zi 2000 m, times (zi / 2000 m)^⅓, since w\* grows as the cube root of the depth for the same heating. Either way it is kept between 1.5 and 5 m/s: real weather's own rate (0.5 m/s seen at Hobbs) would otherwise give a sky no glider stays up in. The shade of X-Plane's other layers and rain then act as in a normal flight.
+- **The pilot's thermal rate.** X-Plane's own thermals are held off by writing 0 to the rate, as in every kind of flight, after saving the pilot's. X-Plane's weather window then shows that 0, and writes it back with the rest when the pilot changes anything there, so the plugin keeps the saved rate through a change of the weather from the same source unless a rate above 0 comes with it. Turning real weather on or off waits for that weather's own rate, and takes none without one. A 0 typed by the pilot cannot be told from the plugin's. Measured in X-Plane 12.4.4: a write to the region's weather is read back unchanged until X-Plane's next weather update (25 to 45 s), and then eased in over about a minute, so the plugin's one write asks X-Plane to apply it at once.
+
+### The difficulty
+
+| | Low | Medium | High |
+| --- | --- | --- | --- |
+| Width, times Allen's, for every thermal | 2.5 | 2.0 | 1.5 |
+| Thermal places in a lattice cell all cloud | 2 | 2 | 2 |
+| Share of the time each place has a thermal | 0.8 | 0.7 | 0.5 |
+| Blue thermals kept, of the paper's density | 1.4 % | 2.1 % | 3.8 % |
+| w\* at zi 2000 m with no rate set | 3.5 m/s | 3.0 m/s | 2.5 m/s |
+| Good and bad areas | off | on | on |
+| Sharper thermal edges | off | off | on |
+
+The widths are a normal flight's or wider: low is wider than any of its skies. Flown by hand under a cumulus base about 1200 m above the ground at a width of 1.5, an ASG29 circling about 55 m off a core 360 m above the ground held height and never climbed. At 2.0, in the same weather, a wider circle about 70 m off a strong core did not climb either. Offline, under a base 1300 m above the ground, an ASK 21 in a small thermal low down climbs about as well centred at any of these widths, but still climbs 30 m off centre at 1.5, 70 m at 2.0 and 105 m at 2.5. Wider blue thermals are fewer, by the square of their width, so that they lift as much air as narrower ones and the sink between them stays the same; under the clouds, two places a cell keep the ground the thermals cover under a closed layer at about a third on low, a fifth on medium and a tenth on high. Blue thermals have 0.6 of the strength, as in a normal flight.
+
+### Thermals under X-Plane's clouds
+
+X-Plane says nothing through its datarefs of where it draws each cloud, and its weather's own cover is not where its clouds are: straight down over 24 × 14 km, no cloud stood in the patch where that cover was highest. Two outputs do say it, checked against pictures taken straight down over Hobbs, New Mexico, in X-Plane 12.4.4, with a cumulus layer at 40 % in calm air:
+
+- **RADR,** X-Plane's weather radar sent over UDP to whoever asks at X-Plane's receive port (49000; X-Plane 12.4.4 answers from 49001). It walks a lattice of one minute of latitude, about 1.86 km, over 443 × 560 km, 72 720 points, each with its share of cloud and the cloud's base and top in steps of 500 m, 100 points a frame. Its share of cloud correlated 0.80 with the cloud in the picture. Clouds over 2 km across were in it, 15 of 16; those under 1 km about 1 in 15. X-Plane walks the lattice row by row, south to north and west to east, starting where it stands when asked, and sends to one address only, the last that asked: two programs asking cut each other off.
+- **`precip_rate_alt`** from `XPLMGetWeatherAtLocation`: the cloud at one point and height, in about 100 µs. It correlated 0.77 with the picture.
+
+The plugin asks for a RADR sweep at each reading of the weather when there is a cumulus layer, reads at most 8 packets a frame without waiting, keeps the cells within 100 km of the aircraft, and tells X-Plane to stop once it has them. A sweep with too few points, silence for 10 s, or another program taking the radar leaves the map in use, and the sweep is asked again 60 s later, then at twice that, up to 10 minutes.
+
+Each lattice cell with more than 2 % of cloud holds thermal places, kept by the cell's position so that a new sweep keeps their thermals: two in a cell with 30 % of cloud or more, in proportion below that, and at least one. Each works in cycles, one thermal at a time, as a hotspot in a hotspot flight does, with its share of the time from the difficulty. A thermal is born at the cloudiest of six points of its cell, asked of X-Plane by `precip_rate_alt` 100 m over the cumulus base, and if none of them has cloud it is not born. The places are asked ahead of their births a few calls a frame, never in the frame a map is made. Between the clouds flies the difficulty's random field without the thermals that would carry a cloud, since their clouds would not be there; the sink between thermals comes from both. Outside the map, or with no map, the random field keeps them all.
+
+The places are fixed per cell, but a thermal's radius grows with zi, so in a deeper sky only (2000 m / zi)² of their births above zi 2000 m are kept, and the cloud thermals cover as much ground as at 2000 m. Wherever thermals of any kind would cover more than half the ground, the sink is held as at half, since the sink between thermals in Allen's model has no answer once they cover all of it.
+
+Measured by script in calm air over Hobbs, with the plugin's thermals laid on a picture straight down: 82 to 90 % of the cloud thermals had more than a tenth of cloud in the 600 m square around them, against 14 to 27 % of the blue thermals, with 13 to 17 % of the picture in cloud.
+
+### Wind
+
+Measured by script in X-Plane 12.4.4 in pictures straight down, X-Plane's clouds drift in the direction of the wind 900 m above the ground at about 1.75 times its speed (1.63 to 1.89 in four uniform winds), whatever their base, and in 15 kt half their outlines change within 2 to 3 minutes. Calm, they neither move nor change for at least 6 minutes.
+
+The thermals drift with the wind at the glider, as in a normal flight, so a circle needs no correction. The map has a frame of its own, carried at the clouds' drift, and each thermal is born where its cloud is at that moment. Its cloud then runs on ahead: at 10 kt an older thermal is about 1 km upwind of its cloud after 5 minutes. Thermals that stayed under their clouds would leave a glider circling in them falling out of the back, at 0.75 times the wind, about 100 m a circle at 10 kt. While the clouds drift at 1 m/s or more the map is read again every 5 minutes. A new map's thermals are born from when it is used; the old map's thermals alive live out their lives, so none vanishes under a glider. Measured by script at 15 kt, about 9 minutes into the sky, 55 % of the cloud thermals were under cloud, most of the rest on the masses' upwind edges.
+
+### A change of the weather
+
+Every 5 s the plugin compares the pilot's weather settings (the region's clouds, wind, temperature, pressure, rain, variability and source, not the thermal rate) with those its sky was read from. A change makes a new sky as a new flight does, but only once the cloud layers at the aircraft have reached the new setting (cover within 0.01, base and top within 10 m), or after 120 s; meanwhile the old sky flies on. Measured in X-Plane 12.4.4, a new setting reaches the aircraft at X-Plane's next weather update and then eases in linearly over about 60 s, and a reading at once took the old weather. X-Plane's own updates of real weather are followed without a new sky, except a cumulus layer that comes or goes at the aircraft, seen at every look for 30 s.
+
+A new sky at the same place and time, from a new map, a new reading or a new setting, is loaded 3 ms a frame while the sky in use flies on, and put in use whole; the map is made from its sweep 500 points at a time, also 3 ms a frame. Measured by script at 60 frames per second, the slowest plugin frame at a new map is 4 to 14 ms, against about 100 ms when both were made in one frame. A new flight or a jump still loads its sky at once.
+
+### The view from above
+
+*Look at the clouds from above* puts X-Plane's camera 20 km over the highest cloud top at the aircraft, looking straight down, with the glider's nose up the screen, and follows the glider. A glider shape is drawn in the middle, where the glider is. With the training markers on, the climbable thermals within the field's 10 km are drawn too: at most 400, chosen every 2 s, each read halfway up its own layer and drawn on a plane at the thermals' top, where the clouds are, as one drawing recorded with X-Plane's Panel Graphics and moved and turned each frame. X-Plane's `field_of_view_deg` is the horizontal field of view. It costs 34 to 39 µs a frame to draw, measured in X-Plane 12.4.4.
 
 ## The lift on the glider
 
@@ -141,7 +199,7 @@ The weak link is 1.5 times the glider's weight, between 5 and 10 kN, and breaks 
 
 ## Cost
 
-Measured in X-Plane 12.4.3 on Windows 11: the flight loop takes 140 to 195 µs a frame. A frame at 60 frames per second lasts 16.7 ms.
+Measured in X-Plane 12.4.3 on Windows 11: the flight loop takes 140 to 195 µs a frame. A frame at 60 frames per second lasts 16.7 ms. In X-Plane's sky, measured by script in X-Plane 12.4.4 at 60 frames per second, the plugin's frame takes about 0.1 ms in the median, as in a normal flight; a RADR sweep and a new map are spread over frames (see [A change of the weather](#a-change-of-the-weather)).
 
 The tow rope has two loops of its own: one before X-Plane's flight model makes what the rope needs (its object, the 30 copies, the ground probe), since X-Plane's SDK warns against making them after it, and one after it moves the rope, so that it is drawn where the aircraft are in that frame. Measured by script in X-Plane 12.4.4 during an aerotow, the reads, the rope's step and the 30 placements take about 300 µs a frame while the rope is taut and about 400 µs while it is slack, and only while a rope is drawn.
 
@@ -151,7 +209,8 @@ The Flight Computer, measured by script in X-Plane 12.4.4 under Vulkan, the Lami
 
 ## Known limits of the design
 
-- The day's strength is the menu's, not the weather's. Only the cloud base can come from X-Plane's weather.
+- In a normal flight the day's strength is the menu's, not the weather's, and only the cloud base can come from X-Plane's weather. In X-Plane's sky the strength comes from the pilot's thermal rate or the difficulty, never from the weather's humidity or its profile of temperature.
+- In X-Plane's sky only X-Plane's cumulus masses carry thermals: the small single puffs it draws are not in its cloud map. In wind an older thermal stands upwind of its cloud, by choice. Another program reading X-Plane's RADR output at the same time takes it from the plugin. Its numbers are first guesses from a few hand flights with one cumulus layer.
 - The sky depends a little on the flight: where there is water, the clouds' level and each thermal's floor are read from the ground as the glider meets it, and the wind's offset starts at zero when the aircraft is loaded. So two pilots at the same place and time do not see the same sky.
 - Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, so other gliders get no netto.
 - Beyond 80° of latitude the thermals and clouds around the glider reach less far east and west, ever less toward the pole: the tiles they are made in narrow there, and their count is held at 80°'s.

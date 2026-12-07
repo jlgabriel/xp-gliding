@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky. This guide is for version 2.6.2. Its known limits are listed at the end.
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.6.2. Its known limits are listed at the end.
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -25,7 +25,7 @@ The plugin comes ready to fly: no file to edit, and nothing to set in X-Plane's 
 
 ## A first flight
 
-1. **Set the weather.** Fly by day, best from late morning to mid-afternoon: the thermals follow the day (see *Daily cycle* in [The menu](#the-menu)), weak and low in the morning, strongest around 1 pm solar time, gone soon after the sun drops under 10°. Leave out X-Plane's own cumulus clouds: the plugin draws its own over its thermals, and X-Plane's clouds mark none of them, so flying towards one finds nothing. Wind is fine, steady or not.
+1. **Set the weather.** Fly by day, best from late morning to mid-afternoon: the thermals follow the day (see *Daily cycle* in [The menu](#the-menu)), weak and low in the morning, strongest around 1 pm solar time, gone soon after the sun drops under 10°. Leave out X-Plane's own cumulus clouds: in a normal flight the plugin draws its own over its thermals, and X-Plane's clouds mark none of them, so flying towards one finds nothing. To fly under X-Plane's clouds instead, see [X-Plane's sky](#x-planes-sky). Wind is fine, steady or not.
 2. **Choose the glider.** The Laminar ASK 21. The plugin acts only on gliders, and does nothing on the rest. A motor glider counts once you choose *Treat this aircraft as a glider* in the menu (see [The menu](#the-menu)).
 3. **Turn on the markers for the first climb.** *Plugins → XP-Gliding → Training markers* puts a ring at your height over each nearby thermal, and a thin column up to its cloud. It helps while learning how a climb feels. Turn them off later and fly by the clouds.
 4. **Get airborne,** by tow, winch or an air start, and fly towards a cloud. Or choose *Plugins → XP-Gliding → Put me near a cloud*: the glider is set flying 1.5 km from a cloud, heading for it, a little over halfway from the ground to the cloud's base.
@@ -38,6 +38,8 @@ The plugin comes ready to fly: no file to edit, and nothing to set in X-Plane's 
 In calm air the sky is the same every time for the same place, date, time and seed, so a good thermal can be found again. With wind the sky drifts from where it stood when the flight began, so the same thermal turns up over different ground.
 
 ## Reading the sky
+
+This is the sky of a normal flight, with the plugin's own clouds. Under X-Plane's clouds, see [X-Plane's sky](#x-planes-sky).
 
 ![The view ahead from a glider over Santiago, Chile: a few separate cumulus, each over a thermal, with blue sky between them and more cumulus in the distance. The HUD is on the left](images/clouds-ahead.jpg)
 
@@ -65,7 +67,7 @@ A small panel on the left of the screen. The vario readings and the centring arr
 | `NET` | Netto: the air's own motion, from total energy and the glider's sink. Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, and any other glider shows `NET --` |
 | `AVG` | The average climb over the last 30 s, m/s or knots |
 | `THM` | The average climb since you began circling in this thermal, after 10 s of circling. A few straight seconds to move the circle stay in the same thermal. After 20 s straight it turns grey and keeps the last thermal's figure until the next |
-| `TOP` | Height up to the nearest thermal's cloud, m, or feet to the nearest 10 with aviation units. It can jump when the nearest cloud changes |
+| `TOP` | Height up to the nearest thermal's cloud, m, or feet to the nearest 10 with aviation units. It can jump when the nearest cloud changes. In X-Plane's sky, up to the thermals' top, at X-Plane's cumulus base |
 | `WIND` | The wind at the glider, in knots with either units, with an arrow pointing where it goes, relative to the nose |
 | Centring arrow | Which way the core lies, when the lift changes enough around the circle to tell. It is most useful 60–100 m off centre, and says little closer in |
 
@@ -210,7 +212,9 @@ Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next
 | Cable break practice | In each winch launch the cable breaks once, at a random height between 50 m and about two-thirds of the way to the top: lower the nose at once and land ahead or fly a short circuit. Needs *Our winch driver*. Off by default | `xp_gliding/winch/break_practice/toggle` |
 | X-Plane's audio vario | X-Plane's own audio vario on or off: the same switch as the AUDIO on the ASK 21's panel, for gliders without one. The tick follows the panel's switch. X-Plane's setting, not saved by the plugin | `xp_gliding/audio_vario/toggle` |
 | Treat this aircraft as a glider | For a motor glider: the plugin acts on the aircraft loaded, with its engine running or not, and remembers it by its file. Ticked and greyed out for a glider | `xp_gliding/aircraft/glider/toggle` |
-| Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts | `xp_gliding/airstart/near_cloud` |
+| Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts. Not in X-Plane's sky | `xp_gliding/airstart/near_cloud` |
+| Read X-Plane's weather (X-Plane's sky, first step) | Reads the weather set in X-Plane and says back what it understood, in the two greyed lines above the menu's last one, with a short spoken line: whether it suits [X-Plane's sky](#x-planes-sky), or what to change. It changes nothing, in any kind of flight | `xp_gliding/xpsky/read` |
+| Look at the clouds from above | The camera 20 km above the highest cloud top at the glider, looking straight down, with the glider's nose up the screen, following it, and a glider shape in the middle where it is. With *Training markers* on it also shows the thermals around (see [X-Plane's sky](#x-planes-sky)). Choose it again, or another view, to come back. Not in VR or in a replay | `xp_gliding/view/from_above` |
 | Instrument | *Soaring HUD* (the default), *Flight Computer*, *Glide Computer* or *None*: at most one is shown. Each command turns its instrument on or off, and turning one on turns the others off. Both computers are greyed out without X-Plane 12.4.4 and XPPython3 4.8.0 | `xp_gliding/hud/toggle`, `xp_gliding/computer/toggle`, `xp_gliding/glide_computer/toggle` |
 | Day | A whole day at once, setting the four items below it: *Easy* (wide, strong thermals), *Typical* (the default), *Demanding* (narrower, stronger and higher), *Weak and low*, and *Blue*, a day with the same thermals and no clouds to read. The day you are on is ticked; change one of the items below and none is. With *Cloud base from X-Plane's weather* on, the weather sets the depth instead | |
 | Sky | How wide the thermals are: wide (the default and easiest), medium, or narrow (hardest) | |
@@ -223,13 +227,15 @@ Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next
 | Winch cable length | X-Plane's own (1425 m unless changed in X-Plane), 800, 1000, 1200 or 1500 m. A longer cable gives a higher launch: about a quarter to a third of its length. It counts from the next winch launch. *X-Plane's own*, or the plugin turned off, puts X-Plane's length back | |
 | Units | For both instruments: metric (m/s, m and km/h, the default) or aviation (knots, feet and nautical miles). The wind is in knots with both | |
 | Cloud style | How the cumulus look, as a livery for the sky: *Standard* (the default), *Cotton*, *Cauliflower*, *Popcorn*, *Billow*, *Billow light*, and for VR *VR Smooth*, *VR Ragged* and *VR Grain*, whose clouds do not turn as you tilt your head, and any style you install. Only the look changes, never where the clouds are or what they say about their thermals. See [Cloud styles](cloud-styles.md). The command, not in the menu, steps to the next style, for a key to compare them | `xp_gliding/clouds/style/next` |
-| Kind of flight | *Normal flight* (the default), *X-Plane's sky* at one of three difficulties (under study: X-Plane draws the clouds and the thermals are laid out in its weather, reaching its cloud base all day: there *Daily cycle* sets only their strength; not ready to fly yet. It reads where X-Plane draws its clouds over the network, at X-Plane's receive port, 49000; if you changed that port in X-Plane's Network settings, set `xplane_udp_port` to the same in `Output/xp-gliding/config.json` with X-Plane closed), or a file of hotspots: then the only thermals are the ones its hotspots start (see *A hotspot flight* below). The files found when X-Plane starts are listed | |
+| Kind of flight | *Normal flight* (the default); *X-Plane's sky* at low, medium or high difficulty (under study): X-Plane draws the clouds and the plugin lays its thermals out in X-Plane's weather (see [X-Plane's sky](#x-planes-sky)); or a file of hotspots: then the only thermals are the ones its hotspots start (see [A hotspot flight](#a-hotspot-flight)). The files found when X-Plane starts are listed | |
 
 Markers appear for up to 20 thermals within 3 km with at least 1.5 m/s at the core. The colour shows the lift at the core at your height: pale below 2 m/s, yellow from 2, orange from 3, and red from 4.
 
 Choosing another sky, seed, depth or cloud style in flight replaces the clouds at once, and new ones fill in.
 
-The menu's last line, greyed out, says what the plugin is doing: how many thermals are within reach and the depth of the day in use (with *Daily cycle* on, the depth now and the afternoon's), or why there are none.
+The menu's last line, greyed out, says what the plugin is doing: how many thermals are within reach and the depth of the day in use (with *Daily cycle* on, the depth now and the afternoon's), or why there are none. The two greyed lines above it say what was read from X-Plane's weather, in X-Plane's sky or after *Read X-Plane's weather*.
+
+In X-Plane's sky, *Day*, *Sky*, *Strength of the day* and *Depth of the thermal layer* are greyed out, since the weather and the difficulty set them; your choices there are kept for the other kinds of flight. The difficulty also decides *Good and bad areas* and *Sharper thermal edges*, whatever their ticks say, and *Cumulus clouds* and *Cloud style* do nothing, since the clouds are X-Plane's.
 
 ## Launching
 
@@ -250,6 +256,50 @@ Each hotspot works in cycles, one thermal at a time, and its probability is the 
 
 A file of your own works too: one line per hotspot with latitude, longitude, altitude in metres and probability in percent, separated by commas; a first line that is not a hotspot is skipped. The data on thermal.kk7.ch is under its own licence (CC BY-NC-SA 4.0), so the plugin brings no file: download your own.
 
+## X-Plane's sky
+
+In a normal flight the plugin draws its own clouds over its thermals. In X-Plane's sky the clouds are X-Plane's: you set the day in X-Plane's weather, as for any aircraft, and the plugin reads that weather and lays its thermals out in it, many of them under X-Plane's own cumulus. The kind of flight is still under study, as the menu says: it has been flown by hand in a few weathers, and its numbers are first guesses that flying keeps or changes.
+
+### Setting it up
+
+1. **Set the weather** in X-Plane's weather window: one cumulus layer, *Few* or *Scattered*, its base between 500 and 3500 m above the ground, no other cloud layer and no rain. This is where the mode has been tried, not a limit: any other weather flies too, with what it gives. Real weather works as well.
+2. **Choose the strength, or leave it.** At the bottom of the window, under *Thermals*, *Climb Rate under Cumulus Clouds* at 0 (X-Plane's default) lets the plugin choose the strength by the difficulty. Set above 0, it is the climb of the air in the core of a typical thermal halfway up to the base.
+3. **Choose** *Plugins → XP-Gliding → Kind of flight → X-Plane's sky* at low, medium or high difficulty.
+4. **Read the two greyed lines** above the menu's last one. The first says what was read: the cumulus cover and its base above the ground, the wind, and the thermal rate, or *rate not set*. The second says what the plugin makes of it: the difficulty, the cores' strength, and how many cells of X-Plane's clouds it knows, or what to change in the weather to come within the conditions above.
+
+### The thermals
+
+- **Under X-Plane's clouds.** The plugin reads where X-Plane draws its cumulus, from a cloud map X-Plane sends on request, and has thermals born under them: in each stretch of cloud about 1.9 km across, up to two, one at a time each. Not every cloud has a thermal at every moment. The small single puffs X-Plane draws are not in its map and carry none.
+- **Between the clouds,** blue thermals with no cloud to mark them: as wide as those under the clouds, weaker, and fewer.
+- **They reach X-Plane's cumulus base, all day.** On a blue day, with no cumulus layer, they reach the height where the air at the ground would condense, from its temperature and dew point. Either way the top is kept between 1000 and 3500 m above the ground; outside that, the menu's line says so.
+- **The daily cycle sets their strength only.** In the morning they are weaker, but already reach the base. None is born with the sun under 10°.
+- **X-Plane's other cloud layers take the sun away,** and rain stops the thermals, as in a normal flight.
+- **In wind they drift with the air,** as the glider does, so a circle needs no correction. X-Plane's clouds drift faster than the wind: each thermal is born under its cloud, and its cloud runs on ahead of it. At 10 kt an older thermal is about 1 km upwind of its cloud after 5 minutes, so a young cloud has its lift under it, and an older one on its upwind side. The cloud map is read again every 5 minutes while the clouds drift, since X-Plane's clouds change their outlines in a few minutes.
+
+| Difficulty | Low | Medium | High |
+| --- | --- | --- | --- |
+| Width of the thermals, against a normal flight's *Sky* | wider than *wide* | as *wide* | as *medium* |
+| Share of the time each thermal place under a cloud has one | 0.8 | 0.7 | 0.5 |
+| Strength with no thermal rate set, under a base 1500 m above the ground (w\*) | 3.5 m/s | 3.0 m/s | 2.5 m/s |
+| *Good and bad areas* | off | on | on |
+| *Sharper thermal edges* | off | off | on |
+
+With no rate set, a higher base gives a little more strength, as a deeper day does. The strength of the day, w\*, is kept between 1.5 and 5 m/s, whatever the rate.
+
+### In flight
+
+- **The view from above.** *Look at the clouds from above* shows X-Plane's clouds around the glider from 20 km over them. With *Training markers* on it also draws every climbable thermal within 10 km, read halfway up its layer and coloured as the markers are: a disc for one under X-Plane's clouds, a ring for a blue one, and a faint circle at 10 km. The thermals need X-Plane 12.4.4 and XPPython3 4.8.0 or later.
+- **A change of the weather in flight** makes a new sky once X-Plane has brought the clouds at the glider to the new setting. X-Plane waits for its next weather update, then eases the clouds over about a minute, so this can take up to two minutes; the old sky flies until then. X-Plane's own updates of real weather are followed without a new sky, unless a cumulus layer comes or goes.
+- **The thermal rate.** While the plugin is active, the weather window shows *Climb Rate under Cumulus Clouds* at 0: that is the plugin holding X-Plane's own thermals off, and it keeps the rate you set. A change of the other settings keeps it too. A new rate typed in flight counts within about a minute, with no new sky. A 0 typed there cannot be told from the plugin's own, so it keeps the rate you had. Turning real weather on or off takes real weather's rate, or none.
+- **Aerotow.** With *Tow route* on *Towards the clouds*, the tug tows you to the nearest thermal under X-Plane's clouds (see [Launching](#launching)).
+- *Put me near a cloud* does not work in X-Plane's sky.
+
+### The cloud map
+
+X-Plane sends its cloud map over the network, on your own computer: the plugin asks X-Plane at its receive port, 49000, and reads the answer for about 15 s at a time at 60 frames per second (longer at fewer), at the start of a flight, again about 90 s later, and every 5 minutes in wind. If you changed that port in X-Plane's Network settings, set `xplane_udp_port` to the same in `Output/xp-gliding/config.json` with X-Plane closed. X-Plane sends the map only to the last program that asked for it, so another program that reads it at the same time cuts the plugin off, and the plugin asks again later. Without the map the thermals are still there, laid out over the whole sky as with no clouds to follow, and the menu's line names no cells of cloud.
+
+At the start of a flight the sky is usually made twice in the first two minutes, since X-Plane's clouds settle after the first map is read. The new sky is loaded a little each frame while the old one flies on.
+
 ## When there are no thermals
 
 First look at the last line of *Plugins → XP-Gliding*.
@@ -266,15 +316,17 @@ First look at the last line of *Plugins → XP-Gliding*.
 | *Normal flight: hotspot file … not found* | The file chosen in *Kind of flight* is no longer in `Output/xp-gliding/hotspots/`: put it back and restart X-Plane, or choose another |
 | *Stopped by an error, see XPPython3Log.txt* | Start a new flight, or untick and tick *Enabled*, and [report it](#reporting-a-problem) |
 | *Active: … thermals within reach* | The plugin is working. If no clouds show, tick *Cumulus clouds*; if the climb feels weak, check that the airbrakes are closed |
+| *X-Plane's sky, …: … thermals within reach* | The plugin is working. Read the two lines above for what to change in the weather, and look for the thermals with *Look at the clouds from above* and *Training markers* on |
 
 If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load the plugin: check that `PI_xp_gliding.py` and the `xp_gliding` folder sit side by side in `Resources/plugins/PythonPlugins/`, and read the end of `XPPython3Log.txt` in your X-Plane folder.
 
 ## Known limits
 
-- **The day is chosen in the menu.** The strength does not follow X-Plane's weather, so the thermals are as strong on a dry day as on a humid one. The cloud base can follow it, with *Cloud base from X-Plane's weather (experiment)*, off by default.
+- **In a normal flight the day is chosen in the menu.** The strength does not follow X-Plane's weather, so the thermals are as strong on a dry day as on a humid one. The cloud base can follow it, with *Cloud base from X-Plane's weather (experiment)*, off by default. In X-Plane's sky the weather sets the base, and the strength comes from its thermal rate or the difficulty, not from how dry or humid the day is.
 - **The day's shape is the same every day.** How strong and deep the thermals are at each hour follows the sun alone, worked out for the date and place, not X-Plane's weather: a day that should start late or end early after a cool night does not.
 - **A far cloud can appear in front of a near one at times,** mostly between clouds far away. A cloud you have just come near can look denser for a few minutes.
-- **X-Plane's own cumulus mark none of these thermals.** The two can share a sky, but to read it, leave X-Plane's off.
+- **In a normal flight X-Plane's own cumulus mark none of these thermals.** The two can share a sky, but to read it, leave X-Plane's off, or choose X-Plane's sky.
+- **X-Plane's sky is under study.** Its widths, strengths and number of thermals per cloud are first guesses, flown by hand in a few weathers with one cumulus layer. Two layers, storms and long cross-country flights have not been tried. Under a low base, about 1200 m above the ground, the thermals have been hard to stay in by hand low down. X-Plane's small single puffs carry no thermal, and only where X-Plane's cloud map can be read do its clouds have one.
 - **The Laminar ASK 21 is the reference.** Other gliders get the lift, and no netto on the HUD, except the ASG29 B21 for X-Plane 12, whose polar was measured with the flaps its checklist sets for each speed: with other flaps its netto reads the difference. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.
 - **A glider flies as well as its own flight model allows.** The Laminar ASK 21 sinks about 2.1 m/s circling at 45°, measured by a scripted autopilot in X-Plane 12.4.3, so steep turns cost a lot of climb.
 - **Lift is a push on the aircraft, not moving air,** since a plugin has no way to move X-Plane's air at a point. A climbing turn tends to overbank a little, and a glider's own netto instrument may read wrong. Its total energy vario reads right.

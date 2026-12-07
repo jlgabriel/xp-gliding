@@ -21,6 +21,7 @@ It is an independent take on thermals, offered as another option for soaring in 
 - **A soaring HUD:** total energy, netto, average climb, height up to the clouds, the wind and a centring aid.
 - **A Flight Computer,** in place of the HUD if you prefer: a window with a topographic map of the track flown coloured by height, the HUD's readings larger, and tasks to fly from SeeYou CUP files or PLN soaring tasks such as the Sim Soaring Club's (from the SSC Task Generator and other MSFS task tools, height limits included), with the point you are flying to, its bearing and distance. Or the Glide Computer, the same window with the functions of Condor 3's flight computer: its three screens, its map colours and control from keys. Both need X-Plane 12.4.4 and XPPython3 4.8.0 or later.
 - **A menu** in *Plugins → XP-Gliding* to choose the day, by name (easy, typical, demanding, weak and low, or blue, with no clouds to read) or one setting at a time, saved between sessions. As an experiment, the cloud base can come from X-Plane's weather instead.
+- **X-Plane's sky,** under study: X-Plane draws the clouds, and the plugin reads the weather set in X-Plane and lays its thermals out in it, under X-Plane's own cumulus and between them, at low, medium or high difficulty. A view from above shows X-Plane's clouds and, with the training markers, the thermals under them.
 - **A hotspot flight:** a file of hotspots from [thermal.kk7.ch](https://thermal.kk7.ch/) in place of the plugin's own sky, so the thermals are where pilots find them at that site, and nowhere else.
 - **Put me near a cloud:** from the menu, the glider starts flying towards a cloud, with no tow.
 - **Optional training markers** showing where the thermals are.
@@ -29,7 +30,7 @@ It is an independent take on thermals, offered as another option for soaring in 
 
 ## Where it is going
 
-Next, a sky tuned further by flying it: how much sink belongs between clouds, where a climb ends under its cloud, the clouds' width on deep and shallow days, the strength of the day from X-Plane's weather, and a better HUD. Later, and not promised: thermals lined up in streets along the wind, thermals born where the ground favours them, measured polars so other gliders get netto, and the same sky for two pilots at the same place and time. Tools around soaring beyond the Flight Computer, such as a link to XCSoar, task scoring or other gliders in the sky, are outside this project. What changed in each version is in the [changelog](CHANGELOG.md).
+Next, a sky tuned further by flying it: how much sink belongs between clouds, where a climb ends under its cloud, the clouds' width on deep and shallow days, X-Plane's sky made ready to fly, and a better HUD. Later, and not promised: thermals lined up in streets along the wind, thermals born where the ground favours them, measured polars so other gliders get netto, and the same sky for two pilots at the same place and time. Tools around soaring beyond the Flight Computer, such as a link to XCSoar, task scoring or other gliders in the sky, are outside this project. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Documentation
 

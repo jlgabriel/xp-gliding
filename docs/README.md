@@ -4,12 +4,12 @@ XP-Gliding's current version is 2.6.2. This documentation is growing with it, an
 
 ## Flying it
 
-- [Pilot guide](pilot-guide.md): installing the plugin, a first flight, reading the sky, the HUD, the Flight Computer and its tasks, the menu, the hotspot flight and the known limits.
+- [Pilot guide](pilot-guide.md): installing the plugin, a first flight, reading the sky, the HUD, the Flight Computer and its tasks, the menu, the hotspot flight, X-Plane's sky and the known limits.
 - [Cloud styles](cloud-styles.md): choosing how the clouds look, installing a style, and making your own.
 
 ## How it works
 
-- [How it works](how-it-works.md): the two parts of the plugin, where the thermals are and their shape, the day, the clouds, the wind, how the lift is applied, and what it costs.
+- [How it works](how-it-works.md): the two parts of the plugin, where the thermals are and their shape, the day, the clouds, the wind, X-Plane's sky, how the lift is applied, and what it costs.
 
 ## Findings
 
