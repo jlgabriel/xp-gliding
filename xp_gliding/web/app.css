@@ -642,8 +642,8 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
 .gs-bar i.major { width: 12px; height: 4px; margin-top: -2px; }
 
 /* Bottom left the wind, bottom right the map's width: black on the map, as Condor's, with a light
-   edge so they read on dark ground. Crisp strokes instead of blurred shadows/filters to avoid
-   software blur passes in CEF off-screen rendering. */
+   edge so they read on dark ground. The edge is a text shadow: X-Plane 12.4.4's browser ignores
+   paint-order on HTML text, so a text stroke would cover the letters. */
 #map .corner {
   display: flex;
   align-items: center;
@@ -652,8 +652,7 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
   font-size: 20px;
   font-weight: 800;
   line-height: 1.1;
-  -webkit-text-stroke: 3px #fff;
-  paint-order: stroke fill;
+  text-shadow: 0 0 2px #fff, 0 0 3px #fff;
   pointer-events: none;
 }
 

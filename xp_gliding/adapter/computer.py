@@ -103,8 +103,9 @@ SNAPSHOT_EVERY = 2  # ticks: 5 Hz
 NAV_EVERY = 2  # ticks between places given to the task: 5 Hz, steps of about 6 m, enough for a line
 LOOK_EVERY = 5  # ticks between looks at the window's close box and place: 2 Hz is soon enough
 # How often the page asks for the snapshot (xp_gliding/computer/poll_hz changes it for a new window).
-# Measured in X-Plane 12.4.4 (PR #3): each CEF OnPaint costs X-Plane's main thread ~1.5-3.5 ms,
-# so 2 Hz cuts frame-pacing micro-judder by 2.5x vs 5 Hz while keeping tactical readings fresh.
+# Every update the page paints costs X-Plane's main thread one long frame, about 3 ms over in a
+# 591 x 750 window (X-Plane 12.4.4, measured by script, 2026-12-07). Against 5 a second, 2 a second
+# gave half as many long frames and 1.8 times less time over.
 POLL_HZ = 2
 DEFAULT_SIZE = (480, 420)
 DEFAULT_OFFSET = (120, 160)  # the default place, from the screen's top left corner

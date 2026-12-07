@@ -11,11 +11,13 @@
 // Python shaped it (a circle, a line, sectors), the zone flown to marked, and a line from the
 // glider to its point. The task is under the track: the pilot's own line stays on top.
 //
-// Cost (stage 0, V8, and PR #3 frame-time measurements): every CEF repaint costs X-Plane's main
-// thread ~1.5-3.5 ms depending on repainted area, so nothing here animates by itself. Follow mode
-// lets the glider fly inside a central box (FOLLOW_MARGIN) before panning, without animation
-// (recentering immediately when Follow is clicked or a screen opens); zooming and tiles do not
-// animate, paths use Canvas instead of SVG, and the hidden grid is skipped while tiles are active.
+// Cost: every frame the page paints costs X-Plane's main thread about 1.5 ms in a 480 x 420 window
+// and about 3 ms in a 591 x 750 one (X-Plane 12.4.4, measured by script): it grows with the
+// window's whole area, whatever part of the page changed. So nothing here animates by itself, and
+// nothing is touched when what it shows has not changed. Follow mode lets the glider fly inside a
+// central box (FOLLOW_MARGIN) before the map jumps to it, without animation, and centres it at once
+// when Follow is turned on, a screen opens, the map is shown or it is zoomed; zooming and tiles do
+// not animate, and the grid under the tiles is drawn only while they are off or not loading.
 //
 // The Glide Computer (setLayout("glide")) uses the same map with its overlays in the meanings and
 // colours of Condor 3's flight computer, drawn our way: the zone flown to red, the others green
@@ -38,11 +40,13 @@ window.xpg = xpg;
 
 xpg.map = (function () {
   var FOLLOW_EVERY_MS = 1000;
-  var FOLLOW_MARGIN = 0.28;  // pan only once the glider leaves the central box (28% of width/height from centre)
+  // The map jumps to the glider only once it is this share of the map's width (or height) off the
+  // centre, at least FOLLOW_MIN_PX: in a circle it then stays put, and costs no paint.
+  var FOLLOW_MARGIN = 0.28;
   var FOLLOW_MIN_PX = 24;
-  var FOLLOW_FORCE_PX = 2;  // exact recenter when Follow is turned on or a screen opens
-  var HEADING_STEP_DEG = 3;  // quantize glider rotation to avoid 1-degree straight-flight repaints
-  var TAPE_QUANT_DEG = 2;
+  var FOLLOW_FORCE_PX = 2;  // when it must be centred (see forceCenter), this far off is centred
+  var HEADING_STEP_DEG = 3;  // the glider turned in steps: a 1° wander in straight flight paints nothing
+  var TAPE_QUANT_DEG = 2;  // the tape's mark moved in steps, as the glider is turned
   var DEFAULT_ZOOM = 12;
   var MIN_ZOOM = 5;
   // The track's colours, low to high, and how its scale moves: in whole steps, never under a
@@ -90,7 +94,7 @@ xpg.map = (function () {
   var scale = null;
   var followButton = null;
   var following = true;
-  var forceCenter = true;
+  var forceCenter = true;  // centre the glider at the next chance, not only once it leaves the box
   var lastFollow = 0;
   var placed = false;  // the map has a view, from the first known place
   var unitsShown = null;
@@ -197,7 +201,7 @@ xpg.map = (function () {
     }
   });
 
-  // Follow: on, the map keeps the glider in its centre; a drag turns it off, the button back on.
+  // Follow: on, the map keeps the glider near its centre; a drag turns it off, the button back on.
   var Follow = L.Control.extend({
     options: {position: "topright"},
     onAdd: function () {
@@ -437,6 +441,7 @@ xpg.map = (function () {
     map.on("moveend", drawGrid);
     map.on("moveend", drawWidth);
     map.on("zoomend", storeZoom);
+    map.on("zoomend", zoomed);
     map.on("resize", drawWidth);
   }
 
@@ -552,6 +557,14 @@ xpg.map = (function () {
       gliderEl.style.transform = turn;
     }
     follow(here);
+  }
+
+  // A zoom while following keeps the map's centre, not the glider's place, so a glider off the
+  // centre could be zoomed out of sight: it is centred at once.
+  function zoomed() {
+    if (!following) return;
+    forceCenter = true;
+    if (glider && glider._map) follow(glider.getLatLng());
   }
 
   function follow(here) {
