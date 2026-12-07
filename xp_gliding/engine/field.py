@@ -282,11 +282,16 @@ class SkyProfile:
 # The skies that can be chosen by name (`"sky"` in the plugin's config.json).
 SKIES = {
     "default": SkyProfile(),
-    # First guesses to judge by flying, measured offline and flown a little.
+    # First guesses to judge by flying, measured offline and flown a little. The thermals with no
+    # cloud are as wide as those under one, and fewer (`with_blue_stretch`: 15 % of the field's at
+    # 0.75 wide becomes 2.1 % at 2.0 and 3.75 % at 1.5, the same air lifted, the same sink
+    # between). At 0.75 a glider with 18 m of span (ASG29 at 549 kg, 40 deg, 100 km/h, a circle
+    # about 110 m across) never climbed in one, whatever its strength: 2026-12-06, offline and in
+    # X-Plane, lift at the glider about 0 in a 2.7 m/s one 700 m above the ground.
     "wide_carriers": SkyProfile(carrier_stretch=2.0, blue_keep=0.15, blue_gain=0.6, blue_stretch=0.75,
-                                cloud_base_zzi=0.75),
+                                cloud_base_zzi=0.75).with_blue_stretch(2.0),
     "medium_carriers": SkyProfile(carrier_stretch=1.5, blue_keep=0.15, blue_gain=0.6, blue_stretch=0.75,
-                                  cloud_base_zzi=0.75),
+                                  cloud_base_zzi=0.75).with_blue_stretch(1.5),
 }
 SKY_NAMES = tuple(SKIES)  # in a fixed order, to say which one in a dataref
 

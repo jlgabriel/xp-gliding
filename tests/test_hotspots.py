@@ -146,7 +146,7 @@ def test_a_hotspot_flight_has_the_files_thermals_only():
     random_sky.update(t, LAT, LON)
     hot = f.ThermalField(config(range_m=13000.0), frame, hotspots=spots)
     hot.update(t, LAT, LON)
-    assert random_sky.loaded_count() > 1000
+    assert random_sky.loaded_count() > 500
     assert 0 < hot.loaded_count() < 20
     loaded = {(th.lat, th.lon, th.birth) for th in hot.thermals()}
     fired = {(th.lat, th.lon, th.birth) for k in (1, 2) for s in (29, 30) for th in spots.generate(hot.config, k, s)}

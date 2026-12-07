@@ -120,7 +120,20 @@ def test_carrier_is_stretched_shape_and_all():
     assert lone.lift_at(th2.e + 200.0, th2.n, z, T, WSTAR, ZI) == pytest.approx(expected)
 
 
-def test_blue_thermals_are_weaker_and_narrower():
+@pytest.mark.parametrize("name", ["wide_carriers", "medium_carriers"])
+def test_blue_thermals_are_as_wide_as_the_clouds_and_lift_as_much_air(name):
+    """2026-12-06: at 0.75 an ASG29 never climbed in one. As wide as the sky's thermals under a
+    cloud, fewer by the square, so the air they lift and the sink between stay as at 0.75."""
+    sky = f.SKIES[name]
+    assert sky.blue_stretch == sky.carrier_stretch
+    narrow = f.SkyProfile(carrier_stretch=sky.carrier_stretch, blue_keep=0.15, blue_gain=0.6,
+                          blue_stretch=0.75, cloud_base_zzi=0.75)
+    assert sky.blue_keep == pytest.approx(0.15 * (0.75 / sky.blue_stretch) ** 2)
+    flux = [f.mean_flux_gain(f.FieldConfig(seed=1, day=305, sky=s)) for s in (narrow, sky)]
+    assert flux[1] == pytest.approx(flux[0])
+
+
+def test_blue_thermals_are_weaker_and_as_wide_as_the_skys():
     field = make_field(WIDE)
     th = next(th for th in field.alive(T) if not cl.carries_cloud(th, cl.CloudParams()))
     assert (th.gain, th.stretch) == (WIDE.blue_gain, WIDE.blue_stretch)
@@ -251,10 +264,11 @@ def test_wide_carriers_have_their_base_within_reach():
 
 
 def test_medium_carriers_differ_from_wide_only_in_the_width():
+    """The width, and the share of blue thermals kept that follows it (`with_blue_stretch`)."""
     medium = f.SKIES["medium_carriers"]
     assert medium.carrier_stretch == 1.5 and WIDE.carrier_stretch == 2.0
     for name in f.SkyProfile.__slots__:
-        if name != "carrier_stretch":
+        if name not in ("carrier_stretch", "blue_stretch", "blue_keep"):
             assert getattr(medium, name) == getattr(WIDE, name)
 
 

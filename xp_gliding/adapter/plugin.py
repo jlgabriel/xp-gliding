@@ -1242,6 +1242,7 @@ class PythonInterface:
     def on_write_thermals(self, commandRef, phase, refcon):
         """The thermals alive within 15 km of the aircraft to Output/xp-gliding/thermals.json, each
         where it is over the ground now, its `thermal_key` and whether a cloud spot fired it, with
+        its width and strength over Allen's (`stretch`, `gain`: a thermal with no cloud is weaker),
         the key of the thermal the tug flies to (`tug_target`, null without one) and how many times
         that has changed (`tug_target_changes`, as the dataref tug/target_changes); and the cloud
         map's spots to xpsky-clouds.csv. For checks; logged if it fails."""
@@ -1260,7 +1261,7 @@ class PythonInterface:
             for th, r in field.alive_within(e0, n0, s.sky_t_s, 15000.0):
                 lat, lon = injector.drift.to_ground(*injector.frame.to_latlon(th.e, th.n))
                 found.append({"lat": lat, "lon": lon, "key": thermal_key(th), "spot": is_spot(th),
-                              "distance_m": r, "stretch": th.stretch,
+                              "distance_m": r, "stretch": th.stretch, "gain": th.gain,
                               "birth_s": th.birth - s.sky_t_s, "death_s": th.death - s.sky_t_s,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
                                                        injector.wstar_ms, injector.zi_m)})

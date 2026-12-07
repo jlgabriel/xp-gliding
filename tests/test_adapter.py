@@ -358,9 +358,15 @@ def test_wider_blue_thermals_are_fewer_and_lift_as_much_air(level):
     from xp_gliding.engine.field import FieldConfig, mean_flux_gain
     from xp_gliding.engine.xpsky import LEVEL_KNOBS
     stretch = LEVEL_KNOBS[level][1]
-    before = sky_named(LEVEL_KNOBS[level][0]).with_carrier_stretch(stretch).without_carriers()
+    # The level's sky as it was before its blue thermals were widened, at 0.75 (2026-12-06)
+    narrow = SkyProfile(carrier_stretch=sky_named(LEVEL_KNOBS[level][0]).carrier_stretch, blue_keep=0.15,
+                        blue_gain=0.6, blue_stretch=0.75, cloud_base_zzi=0.75)
+    before = narrow.with_carrier_stretch(stretch).without_carriers()
     after = before.with_blue_stretch(stretch)
     assert after.blue_stretch == stretch and after.blue_keep < before.blue_keep
+    # The other mode's skies widened theirs too; X-Plane's sky gets the same from them.
+    from_named = sky_named(LEVEL_KNOBS[level][0]).with_carrier_stretch(stretch).without_carriers()
+    assert from_named.with_blue_stretch(stretch).blue_keep == pytest.approx(after.blue_keep)
     assert (after.carrier_stretch, after.carrier_keep) == (before.carrier_stretch, before.carrier_keep)
     flux = [mean_flux_gain(FieldConfig(seed=1, day=305, zi_m=1571.0, sky=sky)) for sky in (before, after)]
     assert flux[1] == pytest.approx(flux[0])

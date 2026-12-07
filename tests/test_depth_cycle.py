@@ -130,7 +130,7 @@ def test_the_field_and_the_clouds_give_a_thermal_the_same_depth():
 def test_a_tile_alone_gets_the_same_depths_as_the_field():
     cfg = config()
     i, j = math.floor(HOBBS[0] / cfg.tile_deg), math.floor(HOBBS[1] / cfg.tile_deg)
-    slot = math.floor(solar(11.0) / cfg.slot_s)
+    slot = math.floor(solar(11.5) / cfg.slot_s)  # a morning slot with thermals in this tile
     alone = generate_tile(cfg, i, j, slot)
     shared = generate_tile(cfg, i, j, slot, cycle=cfg.cycle())
     assert alone and [th.depth for th in alone] == [th.depth for th in shared]
