@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from xp_gliding.adapter.vario import (ASK21_LAMINAR, G, SAMPLE_PERIOD_S, CentringAid,
-                                      ThermalAverage, Vario, height_to_top, polar_for)
+from xp_gliding.adapter.vario import (ASG29_B21, ASK21_LAMINAR, G, SAMPLE_PERIOD_S, CentringAid,
+                                      ThermalAverage, Vario, acf_version, height_to_top, polar_for)
 from xp_gliding.engine import updraft
 
 DT = SAMPLE_PERIOD_S
@@ -40,10 +40,37 @@ def test_polar_scales_with_mass():
     assert heavy == pytest.approx(1.1 * light)
 
 
-def test_polar_is_only_known_for_the_laminar_ask21():
+def test_polar_is_only_known_for_the_laminar_ask21_and_the_asg29():
     assert polar_for(r"D:\X-Plane 12/Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf")
     assert polar_for("D:/X-Plane 12/Aircraft/Other/ASK21/ASK21.acf") is None
+    assert polar_for("D:/X-Plane 12/Aircraft/Other/Glider/Glider.acf") is None
     assert polar_for("") is None
+
+
+def write_acf(folder, name, version, eol="\n"):
+    path = folder / name
+    path.write_bytes(eol.join(["I", f"{version} Version", "ACF", "", "PROPERTIES_BEGIN", ""]).encode())
+    return str(path)
+
+
+def test_the_asg29_is_known_by_its_file_name_in_xp12_format_only(tmp_path):
+    assert polar_for(write_acf(tmp_path, "ASG29_B21.acf", 1200)) is ASG29_B21
+    assert polar_for(write_acf(tmp_path, "ASG29_B21_NG.acf", 1200)) is ASG29_B21
+    # The X-Plane 11 original: same name, the flight model before our drag tuning.
+    assert polar_for(write_acf(tmp_path, "ASG29_B21.acf", 1100, "\r\n")) is None
+    assert polar_for(str(tmp_path / "missing" / "ASG29_B21.acf")) is None
+    assert acf_version(write_acf(tmp_path, "ASG29_B21.acf", 1100, "\r\n")) == 1100
+
+
+def test_asg29_polar_reproduces_the_test_pilot():
+    sink = ASG29_B21.sink
+    assert sink(95.3, 95.3 / 3.6, 0.0, 399.2) == pytest.approx(0.528)
+    assert sink(149.1, 149.1 / 3.6, 0.0, 399.2) == pytest.approx(1.148)
+    # 200 kg of water (599.2 kg), measured: within 0.04 m/s of the dry table scaled by the mass.
+    for ias, measured in ((130.8, 0.716), (149.8, 0.883), (110.6, 0.674)):
+        assert sink(ias, ias / 3.6, 0.0, 599.2) == pytest.approx(measured, abs=0.04)
+    # The circle of 2026-12-06: 549 kg, 40 degrees, 92 km/h, 0.97 m/s at sea level.
+    assert sink(92.0, 92.0 / 3.6, 40.0, 549.0) == pytest.approx(0.97, abs=0.02)
 
 
 def test_te_reads_the_energy_rate_and_ignores_stick_thermals():

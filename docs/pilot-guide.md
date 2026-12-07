@@ -8,7 +8,7 @@ How to install XP-Gliding, make a first flight and read its sky. This guide is f
 
 - **X-Plane 12.** The plugin has been flown in versions 12.4.3 and 12.4.4 under Vulkan, on Windows 11. Other versions and systems have not been tried.
 - **[XPPython3](https://xppython3.readthedocs.io/),** the plugin that runs Python plugins in X-Plane. Install it as its page explains, and start X-Plane once, so that it creates the folder `Resources/plugins/PythonPlugins/`. Versions 4.7.1 and 4.8.0 have been tried. With 4.8.0 or later on X-Plane 12.4.4, the HUD draws with X-Plane's newer Panel Graphics and costs much less, and the Flight Computer is there. With an earlier version the HUD draws as before and the Flight Computer is greyed out in the menu. Nothing else is needed.
-- **A glider.** The reference is the Laminar ASK 21 that comes with X-Plane. The HpH 304S Shark has been tried too, by script: it gets the lift and its HUD shows no netto. A motor glider gets in through the menu (see [The menu](#the-menu)).
+- **A glider.** The reference is the Laminar ASK 21 that comes with X-Plane. The ASG29 B21 in its X-Plane 12 conversion (on x-plane.org, plain or NG) has a measured polar too, so its HUD shows netto. The HpH 304S Shark has been tried by script: it gets the lift and its HUD shows no netto. A motor glider gets in through the menu (see [The menu](#the-menu)).
 
 ## Installing
 
@@ -62,7 +62,7 @@ A small panel on the left of the screen. The vario readings and the centring arr
 | Item | What it shows |
 | --- | --- |
 | Large amber number, and the tape | Total energy rate, m/s, or knots with aviation units (the tape then spans ±10 kt) |
-| `NET` | Netto: the air's own motion, from total energy and the glider's sink. Only the Laminar ASK 21 has a measured polar, and any other glider shows `NET --` |
+| `NET` | Netto: the air's own motion, from total energy and the glider's sink. Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, and any other glider shows `NET --` |
 | `AVG` | The average climb over the last 30 s, m/s or knots |
 | `THM` | The average climb since you began circling in this thermal, after 10 s of circling. A few straight seconds to move the circle stay in the same thermal. After 20 s straight it turns grey and keeps the last thermal's figure until the next |
 | `TOP` | Height up to the nearest thermal's cloud, m, or feet to the nearest 10 with aviation units. It can jump when the nearest cloud changes |
@@ -275,7 +275,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **The day's shape is the same every day.** How strong and deep the thermals are at each hour follows the sun alone, worked out for the date and place, not X-Plane's weather: a day that should start late or end early after a cool night does not.
 - **A far cloud can appear in front of a near one at times,** mostly between clouds far away. A cloud you have just come near can look denser for a few minutes.
 - **X-Plane's own cumulus mark none of these thermals.** The two can share a sky, but to read it, leave X-Plane's off.
-- **The Laminar ASK 21 is the reference.** Other gliders get the lift, and no netto on the HUD. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.
+- **The Laminar ASK 21 is the reference.** Other gliders get the lift, and no netto on the HUD, except the ASG29 B21 for X-Plane 12, whose polar was measured with the flaps its checklist sets for each speed: with other flaps its netto reads the difference. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.
 - **A glider flies as well as its own flight model allows.** The Laminar ASK 21 sinks about 2.1 m/s circling at 45°, measured by a scripted autopilot in X-Plane 12.4.3, so steep turns cost a lot of climb.
 - **Lift is a push on the aircraft, not moving air,** since a plugin has no way to move X-Plane's air at a point. A climbing turn tends to overbank a little, and a glider's own netto instrument may read wrong. Its total energy vario reads right.
 - **The rope's pull is X-Plane's.** The plugin flies the tug and draws the rope, but the rope and its pull on the glider are X-Plane's, and the rope is drawn from where X-Plane pulls. A tug whose aircraft file sets no tow hook pulls from its middle, and the rope comes out of its belly: Laminar's PA-18 and Cessna 172 set one at the tail, the Cirrus SR22 does not. In a replay X-Plane's own straight line shows instead, and X-Plane flies the tug.

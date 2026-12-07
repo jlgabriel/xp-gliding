@@ -91,7 +91,7 @@ Because the lift is a force, a glider's own instrument that computes netto from 
 
 ## The HUD, the Flight Computer and the markers
 
-The HUD uses only what a glider could sense. Total energy is X-Plane's. Netto subtracts the glider's sink, from a polar measured by script in the Laminar ASK 21, the one glider with a measured polar. The centring arrow comes from how netto changes with heading around the circle, never from where the engine knows the thermal is, and is reliable from about 60 m off centre.
+The HUD uses only what a glider could sense. Total energy is X-Plane's. Netto subtracts the glider's sink, from a polar measured by script. Two gliders have one: the Laminar ASK 21 and the ASG29 B21 in its X-Plane 12 conversion (the plain one and the NG), known by its file name and X-Plane 12's file format, since the X-Plane 11 original has the same name and a different flight model. The ASG29's polar was flown with the flaps its checklist sets for each speed, so with other flaps its netto reads the difference. The centring arrow comes from how netto changes with heading around the circle, never from where the engine knows the thermal is, and is reliable from about 60 m off centre.
 
 The Flight Computer is a window whose content is X-Plane 12.4.4's built-in browser, showing a page that comes with the plugin (`xp_gliding/web/`). The page only draws: it asks the plugin for the readings five times a second, as one JSON object in SI units, and formats them in the pilot's units. Those readings are the HUD's own instruments, never a second copy, so the two always agree, and they are sampled whenever either instrument is shown. Its own arithmetic lives in `xp_gliding/nav/`, which, like the engine, never talks to X-Plane, and reads nothing of where the engine knows the thermals are: what it shows is what the glider can observe. The window is destroyed whenever the Flight Computer is not shown, since a hidden page in X-Plane's browser keeps running. After a click in it, the plugin hands the keyboard back to X-Plane, which X-Plane's browser would otherwise keep.
 
@@ -153,7 +153,7 @@ The Flight Computer, measured by script in X-Plane 12.4.4 under Vulkan, the Lami
 
 - The day's strength is the menu's, not the weather's. Only the cloud base can come from X-Plane's weather.
 - The sky depends a little on the flight: where there is water, the clouds' level and each thermal's floor are read from the ground as the glider meets it, and the wind's offset starts at zero when the aircraft is loaded. So two pilots at the same place and time do not see the same sky.
-- Only the Laminar ASK 21 has a measured polar, so other gliders get no netto.
+- Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, so other gliders get no netto.
 - Beyond 80° of latitude the thermals and clouds around the glider reach less far east and west, ever less toward the pole: the tiles they are made in narrow there, and their count is held at 80°'s.
 - The rope's pull on the glider is X-Plane's: the plugin flies the tug and drives the winch, but does not change the rope or the cable. The tug is not slowed by the glider's drag, and its engine and propeller are X-Plane's. The rope is drawn 25 mm thick, against about 9 mm for a real one, so it can be seen from the seat at 50 m.
 - The numbers of the tuned sky are first guesses, kept or changed by flying.

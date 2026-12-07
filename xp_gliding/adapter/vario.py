@@ -82,10 +82,41 @@ ASK21_LAMINAR = Polar(((77.0, 0.86), (80.0, 0.86), (90.0, 0.86), (100.0, 0.90),
                        (120.0, 1.11), (140.0, 1.50)), 541.0, 0.85, 90.0)
 
 
+# The ASG29 (B21, rhb, Windsocks; our XP12 conversion, plain and NG) at 399 kg dry: level flight
+# measured by the test pilot over KHOB in calm air (2026-11-21, X-Plane 12.4.3, after its drag was
+# tuned; the same within 0.003 m/s on 2026-11-24 in X-Plane 12.4.4), flaps as B21's checklist sets
+# them for each speed (5T, 4/A, 3, 2, 1), so with other flaps netto reads the difference. With 200 kg
+# of water it flies within 0.04 m/s of this table scaled by the mass. The turn term from a circle
+# at 549 kg (40 degrees, 92 km/h, flap 5T, 0.97 m/s at sea level, 2026-12-06).
+ASG29_B21 = Polar(((75.3, 0.541), (85.2, 0.514), (95.3, 0.528), (110.4, 0.621),
+                   (130.8, 0.834), (149.1, 1.148), (165.0, 1.587)), 399.2, 0.37, 90.0)
+
+ASG29_FILES = ("asg29_b21.acf", "asg29_b21_ng.acf")
+XP12_ACF = 1200  # the original ASG29 B21 for X-Plane 11 has the same file name and drags more
+
+
+def acf_version(aircraft_path):
+    """The .acf's format version (1100 for X-Plane 11, 1200 for 12), 0 if unreadable."""
+    try:
+        with open(aircraft_path, "rb") as f:
+            head = f.read(32).split()
+        return int(head[1]) if len(head) > 2 and head[2] == b"Version" else 0
+    except (OSError, ValueError):
+        return 0
+
+
 def polar_for(aircraft_path):
-    """The measured polar of this aircraft, or None: without one there is no netto."""
+    """The measured polar of this aircraft, or None: without one there is no netto.
+
+    The ASG29 is known by its file name, wherever it is installed, and only in X-Plane 12's format:
+    the polar is of the flight model our conversion tuned, not the X-Plane 11 original's.
+    """
     path = aircraft_path.replace("\\", "/").lower()
-    return ASK21_LAMINAR if "laminar research/schleicher ask 21/" in path else None
+    if "laminar research/schleicher ask 21/" in path:
+        return ASK21_LAMINAR
+    if path.rsplit("/", 1)[-1] in ASG29_FILES and acf_version(aircraft_path) >= XP12_ACF:
+        return ASG29_B21
+    return None
 
 
 class Vario:
