@@ -84,7 +84,7 @@ xpg.map = (function () {
   var gliderDeg = null;  // and its heading as last turned
   var windArrow = null;
   var windText = null;
-  var windFrom = null;  // the wind's direction as last shown, in steps (WIND_STEP_DEG), null calm
+  var windFrom = undefined;  // the wind's direction as last shown, in steps (WIND_STEP_DEG), null calm (undefined before first draw)
   var windKt = null;  // and its speed
   var cornerFrom = null, cornerKt = null;  // the same, in the Glide Computer's corner (whole degrees)
   var cornerCalm = null;
