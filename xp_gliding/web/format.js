@@ -87,6 +87,21 @@ xpg.format = (function () {
     return text + " " + u.height;
   }
 
+  // A value shown in steps of `step`, moved to another step only once the value is three quarters
+  // of a step from the one shown. A value that wanders across the edge between two steps would
+  // otherwise flip what is shown back and forth, and every flip the page paints costs X-Plane a
+  // long frame. `shown` is the step shown, or null for none yet.
+  function stepped(value, shown, step) {
+    if (typeof shown === "number" && Math.abs(value - shown) < 0.75 * step) return shown;
+    return Math.round(value / step) * step;
+  }
+
+  // The same for an angle in degrees, 0 to 360.
+  function steppedAngle(deg, shown, step) {
+    if (typeof shown === "number" && Math.abs(((deg - shown) % 360 + 540) % 360 - 180) < 0.75 * step) return shown;
+    return ((Math.round(deg / step) * step) % 360 + 360) % 360;
+  }
+
   return {units: units, known: known, climb: climb, height: height, speed: speed, distance: distance,
-          degrees: degrees, wind: wind, clock: clock, limits: limits};
+          degrees: degrees, wind: wind, clock: clock, limits: limits, stepped: stepped, steppedAngle: steppedAngle};
 })();

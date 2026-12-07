@@ -465,6 +465,20 @@ def test_a_slower_poll_reaches_the_page_through_the_snapshot(plugin):
     assert json.loads(call(window, "xpg_state"))["poll_hz"] == 1
 
 
+@pytest.mark.parametrize("given, used", [(1, 1), (5, 5), (0, 1), (9, 5), ("fast", 2)])
+def test_the_poll_rate_comes_from_the_settings_within_one_to_five(tmp_path, monkeypatch, given, used):
+    pi, xp, data = start(tmp_path, monkeypatch, config={"computer_enabled": True, "hud_enabled": False,
+                                                        "computer_poll_hz": given})
+    try:
+        tick(pi)
+        wid, window = the_window(xp)
+        assert json.loads(call(window, "xpg_state"))["poll_hz"] == used
+        assert dataref(xp, "computer/poll_hz") == used
+    finally:
+        pi.XPluginDisable()
+        pi.XPluginStop()
+
+
 # --- the map's track (nav/track.py) and setup ----------------------------------------------------
 
 

@@ -141,6 +141,8 @@ Distances are in km, or nautical miles with *Units* set to aviation. Bearings an
 
 Where you leave the window, and its size, are kept for the next session. Its close box closes the Flight Computer (choose it again in the menu to bring it back). It stays inside X-Plane's window: its pop-out button puts it back at once, because X-Plane 12.4.4 draws a popped-out browser window wrong (a corner of the page, enlarged). A click in the window leaves the keyboard with X-Plane, so your keys and their commands work as before.
 
+Each time the window's readings change, X-Plane takes a frame that runs a little long, and the larger the window, the longer: about 1.5 ms at the default 480 × 420, about 3 ms at 591 × 750. A smaller window is smoother. The readings change twice a second; `computer_poll_hz` in `Output/xp-gliding/config.json`, set with X-Plane closed, makes it 1 for smoother frames or up to 5 for quicker readings.
+
 ## The Glide Computer
 
 A second computer, in the same window: *Plugins → XP-Gliding → Instrument → Glide Computer*. It follows the functions of the flight computer in Condor 3, which many soaring pilots know: three screens with six readings each, the same map colours, a target you can look ahead to, and control from keys or joystick buttons. The map, the glider and the track are the plugin's own, as in the Flight Computer. It needs what the Flight Computer needs, X-Plane 12.4.4 and XPPython3 4.8.0.

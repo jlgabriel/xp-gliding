@@ -15,8 +15,9 @@ xpg.flight = (function () {
   var lastBarDown = null;
   var lastThmLeft = null;
   var lastWindCalm = null;
-  var lastWindTurn = null;
-  var WIND_STEP_DEG = 3;  // quantize arrow angle to avoid sub-degree repaints in straight flight
+  var lastWindDeg = null;
+  var windFrom = null, windKt = null;  // the wind as WIND shows it, in whole steps (f.stepped)
+  var WIND_STEP_DEG = 3;  // the arrow turned in steps (f.steppedAngle): a 1° wander paints nothing
 
   function find() {
     var ids = ["clock", "strip-te", "strip-avg", "strip-alt", "te-bar", "netto", "thm", "agl", "ias", "gs", "top",
@@ -67,11 +68,10 @@ xpg.flight = (function () {
       el.classList.toggle("calm", calm);
     }
     if (!calm) {
-      var deg = Math.round((((s.wind_from_deg + 180 - s.heading_deg) % 360) + 360) % 360 / WIND_STEP_DEG) * WIND_STEP_DEG;
-      var turn = "rotate(" + (deg % 360) + "deg)";
-      if (turn !== lastWindTurn) {
-        lastWindTurn = turn;
-        el.style.transform = turn;
+      var deg = f.steppedAngle(s.wind_from_deg + 180 - s.heading_deg, lastWindDeg, WIND_STEP_DEG);
+      if (deg !== lastWindDeg) {
+        lastWindDeg = deg;
+        el.style.transform = "rotate(" + deg + "deg)";
       }
     }
   }
@@ -105,7 +105,9 @@ xpg.flight = (function () {
     set("ias", f.speed(s.ias_ms, u));
     set("gs", f.speed(s.gs_ms, u));
     set("top", f.height(s.top_m, u, true));
-    set("wind", f.wind(s.wind_from_deg, s.wind_ms));
+    windFrom = f.known(s.wind_from_deg) ? f.steppedAngle(s.wind_from_deg, windFrom, 1) : null;
+    windKt = f.known(s.wind_ms) ? f.stepped(s.wind_ms / 0.514444, windKt, 1) : null;
+    set("wind", f.wind(windFrom, windKt === null ? null : windKt * 0.514444));
     windArrow(s);
   }
 

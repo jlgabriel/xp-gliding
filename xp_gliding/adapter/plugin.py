@@ -286,7 +286,9 @@ DATAREFS = (
     ("computer/loaded", "computer", "loaded", "i", 0),  # 1 once its page loaded
     ("computer/requests", "computer", "requests", "i", 0),  # bridge calls served: the page is alive
     ("computer/tick_us", "computer", "tick_us", "f", 0),
-    ("computer/poll_hz", "computer", "poll_hz", "i", 1),  # how often the page asks; for the next window
+    # How often the page asks, from config.json's computer_poll_hz; written, not saved. 0 stops a
+    # page asking, until the next window.
+    ("computer/poll_hz", "computer", "poll_hz", "i", 1),
     ("computer/track_n", "computer", "track.count", "i", 0),  # the track's points in this epoch
     ("computer/track_epoch", "computer", "track.epoch", "i", 0),
     ("computer/track_shown", "computer", "track.sent", "i", 0),  # the points the page holds

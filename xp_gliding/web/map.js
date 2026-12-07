@@ -45,7 +45,10 @@ xpg.map = (function () {
   var FOLLOW_MARGIN = 0.28;
   var FOLLOW_MIN_PX = 24;
   var FOLLOW_FORCE_PX = 2;  // when it must be centred (see forceCenter), this far off is centred
-  var HEADING_STEP_DEG = 3;  // the glider turned in steps: a 1° wander in straight flight paints nothing
+  // The glider and the wind arrow are turned in steps (format.js steppedAngle): a 1° wander in
+  // straight flight paints nothing. The wind arrow's step is the FLIGHT view's.
+  var HEADING_STEP_DEG = 3;
+  var WIND_STEP_DEG = 3;
   var TAPE_QUANT_DEG = 2;  // the tape's mark moved in steps, as the glider is turned
   var DEFAULT_ZOOM = 12;
   var MIN_ZOOM = 5;
@@ -78,12 +81,13 @@ xpg.map = (function () {
   var glider = null;
   var gliderEl = null;
   var gliderAt = null;  // the layer pixel the glider was last put at
-  var gliderTurn = "";  // and its last rotation
+  var gliderDeg = null;  // and its heading as last turned
   var windArrow = null;
   var windText = null;
-  var windTurn = null;
-  var cornerWindTurn = null;
-  var cornerWindCalm = null;
+  var windFrom = null;  // the wind's direction as last shown, in steps (WIND_STEP_DEG), null calm
+  var windKt = null;  // and its speed
+  var cornerFrom = null, cornerKt = null;  // the same, in the Glide Computer's corner (whole degrees)
+  var cornerCalm = null;
   var trackLayer = null;  // the track's lines, one per run of a colour
   var held = [];  // every point held, [lat, lon, msl] with its climb as `.climb` (see held3)
   var byClimb = false;  // the track coloured by climb (THERMAL), not by height
@@ -134,6 +138,7 @@ xpg.map = (function () {
   var zoneState = "";  // the Glide Computer's zones as last coloured
   var tapeMark = null, tapeEl = null, barEl = null;
   var tapeAt = null;
+  var tapeQ = null;  // the mark's place on the tape, in steps of TAPE_QUANT_DEG
   var cornerWind = null, cornerWidth = null;
   var takeoffAt = null;  // [lat, lon] of the task's takeoff, or null
 
@@ -256,22 +261,27 @@ xpg.map = (function () {
     if (el.textContent !== text) el.textContent = text;
   }
 
+  // The wind's direction and speed are shown in steps that move only once the wind is well past
+  // the edge between two (format.js stepped), so a wind on that edge does not repaint each update.
   function drawCorners(s) {
     var f = xpg.format;
     var el = cornerWind.getContainer();
     var calm = !f.known(s.wind_from_deg);
     var arrow = el.firstChild;
-    var turn = calm ? "" : "rotate(" + ((s.wind_from_deg + 180) % 360).toFixed(0) + "deg)";
-    if (turn !== cornerWindTurn) {
-      cornerWindTurn = turn;
-      arrow.style.transform = turn;
-    }
-    if (calm !== cornerWindCalm) {
-      cornerWindCalm = calm;
+    if (calm !== cornerCalm) {
+      cornerCalm = calm;
       arrow.style.visibility = calm ? "hidden" : "visible";
     }
-    var d = f.known(s.wind_from_deg) ? ("00" + (Math.round(s.wind_from_deg) % 360 || 360)).slice(-3) : "";
-    setText(el.lastChild, !f.known(s.wind_ms) ? "--" : calm ? "calm" : d + "/" + (s.wind_ms / 0.514444).toFixed(0) + " kt");
+    if (!calm) {
+      var from = f.steppedAngle(s.wind_from_deg, cornerFrom, 1);
+      if (from !== cornerFrom) {
+        cornerFrom = from;
+        arrow.style.transform = "rotate(" + ((from + 180) % 360) + "deg)";
+      }
+    }
+    cornerKt = f.known(s.wind_ms) ? f.stepped(s.wind_ms / 0.514444, cornerKt, 1) : null;
+    var d = ("00" + (cornerFrom || 360)).slice(-3);
+    setText(el.lastChild, cornerKt === null ? "--" : calm ? "calm" : d + "/" + cornerKt.toFixed(0) + " kt");
   }
 
   // The map's width across its middle, in the pilot's distance unit.
@@ -307,8 +317,8 @@ xpg.map = (function () {
     var at = null;
     if (target && f.known(target.bearing_deg) && f.known(course)) {
       var off = ((target.bearing_deg - course) % 360 + 540) % 360 - 180;
-      var q = Math.round(Math.max(-TAPE_SPAN_DEG, Math.min(TAPE_SPAN_DEG, off)) / TAPE_QUANT_DEG) * TAPE_QUANT_DEG;
-      at = q + (Math.abs(off) > TAPE_SPAN_DEG ? "o" : "");
+      tapeQ = xpg.format.stepped(Math.max(-TAPE_SPAN_DEG, Math.min(TAPE_SPAN_DEG, off)), tapeQ, TAPE_QUANT_DEG);
+      at = tapeQ + (Math.abs(off) > TAPE_SPAN_DEG ? "o" : "");
     }
     if (at === tapeAt) return;
     tapeAt = at;
@@ -321,15 +331,14 @@ xpg.map = (function () {
   // Changed only when what it shows changes: a still page draws no frame.
   function drawWind(s) {
     var f = xpg.format;
-    var calm = !f.known(s.wind_from_deg);
-    var turn = calm ? "" : "rotate(" + ((s.wind_from_deg + 180) % 360).toFixed(0) + "deg)";
-    var text = !f.known(s.wind_ms) ? "--" : calm ? "calm" : (s.wind_ms / 0.514444).toFixed(0) + " kt";
-    if (turn !== windTurn) {
-      windTurn = turn;
-      windArrow.style.transform = turn;
-      windArrow.style.visibility = calm ? "hidden" : "visible";
+    var from = f.known(s.wind_from_deg) ? f.steppedAngle(s.wind_from_deg, windFrom, WIND_STEP_DEG) : null;
+    if (from !== windFrom) {
+      windArrow.style.visibility = from === null ? "hidden" : "visible";
+      if (from !== null) windArrow.style.transform = "rotate(" + ((from + 180) % 360) + "deg)";
+      windFrom = from;
     }
-    if (text !== windText.textContent) windText.textContent = text;
+    windKt = f.known(s.wind_ms) ? f.stepped(s.wind_ms / 0.514444, windKt, 1) : null;
+    setText(windText, windKt === null ? "--" : from === null ? "calm" : windKt.toFixed(0) + " kt");
   }
 
   function setFollow(on) {
@@ -546,15 +555,12 @@ xpg.map = (function () {
       moved = false;
     }
     drawNext(s.nav, here, moved);
-    var turn = gliderTurn;
     if (f.known(s.heading_deg)) {
-      var hdg = (Math.round(s.heading_deg / HEADING_STEP_DEG) * HEADING_STEP_DEG) % 360;
-      if (hdg < 0) hdg += 360;
-      turn = "rotate(" + hdg + "deg)";
-    }
-    if (turn !== gliderTurn) {
-      gliderTurn = turn;
-      gliderEl.style.transform = turn;
+      var hdg = f.steppedAngle(s.heading_deg, gliderDeg, HEADING_STEP_DEG);
+      if (hdg !== gliderDeg) {
+        gliderDeg = hdg;
+        gliderEl.style.transform = "rotate(" + hdg + "deg)";
+      }
     }
     follow(here);
   }

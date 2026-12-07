@@ -32,9 +32,10 @@ xpg.task = (function () {
   var lastHasTask = null;
   var lastInZone = null;
   var lastDone = null;
-  var lastArrowTurn = null;
+  var lastArrowDeg = null;  // null: no arrow
+  var bearing = null;  // the bearing as shown, in whole degrees (f.steppedAngle)
   var pointsDirty = false;
-  var ARROW_STEP_DEG = 3;  // quantize nav arrow angle to avoid 1-degree straight-flight repaints
+  var ARROW_STEP_DEG = 3;  // the arrow turned in steps (f.steppedAngle): a 1° wander paints nothing
 
   function find() {
     els = {};
@@ -130,16 +131,14 @@ xpg.task = (function () {
       setText(els["nav-role"], nav.finished ? "DONE" : roleTag(nav.role, nav.index));
       setText(els["nav-name"], nav.name);
       drawLimit(els["nav-limit"], nav, u);
-      setText(els["nav-bearing"], f.degrees(nav.bearing_deg));
+      bearing = f.known(nav.bearing_deg) ? f.steppedAngle(nav.bearing_deg, bearing, 1) : null;
+      setText(els["nav-bearing"], f.degrees(bearing));
       setText(els["nav-dist"], f.distance(nav.dist_m, u) + " " + u.distance);
-      var turn = "";
-      if (f.known(nav.bearing_deg) && f.known(s.heading_deg)) {
-        var deg = Math.round((((nav.bearing_deg - s.heading_deg) % 360) + 360) % 360 / ARROW_STEP_DEG) * ARROW_STEP_DEG;
-        turn = "rotate(" + (deg % 360) + "deg)";
-      }
-      if (turn !== lastArrowTurn) {
-        lastArrowTurn = turn;
-        els["nav-arrow"].style.transform = turn;
+      var deg = f.known(nav.bearing_deg) && f.known(s.heading_deg)
+        ? f.steppedAngle(nav.bearing_deg - s.heading_deg, lastArrowDeg, ARROW_STEP_DEG) : null;
+      if (deg !== lastArrowDeg) {
+        lastArrowDeg = deg;
+        els["nav-arrow"].style.transform = deg === null ? "" : "rotate(" + deg + "deg)";
       }
       var inZone = !!nav.in_zone;
       if (inZone !== lastInZone) {

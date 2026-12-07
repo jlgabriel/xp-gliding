@@ -82,6 +82,11 @@ DEFAULTS = {
     "computer_task": "",
     # And what it is (nav.task.task_key): n is trusted only while that task still matches it.
     "computer_task_key": "",
+    # How often the window's page asks for the readings, 1 to 5 a second. Every update the page
+    # paints costs X-Plane's main thread one long frame, about 3 ms over in a 591 x 750 window
+    # (X-Plane 12.4.4, measured by script, 2026-12-07); against 5 a second, 2 gave half as many
+    # long frames and 1.8 times less time over. Read at start; only config.json sets it.
+    "computer_poll_hz": 2,
     # The map's tiles: a URL with {z}, {x} and {y} (and {s} for the servers a, b, c), and the text
     # that must be shown with them. OpenTopoMap's by default: OpenStreetMap's data, CC-BY-SA style.
     "map_tiles": "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
@@ -115,6 +120,7 @@ LIMITS = {
     "tow_wake_share": (0.0, 1.0),
     "winch_cable_m": (0.0, 3000.0),
     "xpsky_level": (0, 3),
+    "computer_poll_hz": (1, 5),
     "xplane_udp_port": (1, 65535),
 }
 

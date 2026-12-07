@@ -12,7 +12,7 @@ functions, registered before the page is loaded as the SDK requires:
 
   xplane.xpg_setup()     what the page needs once: the map's tiles and their attribution
   xplane.xpg_state()     the state snapshot (`nav/snapshot.py`), JSON; the page polls it at the
-                         rate the snapshot gives (`poll_hz`, 2 by default)
+                         rate the snapshot gives (`poll_hz`, the setting `computer_poll_hz`)
   xplane.xpg_track({epoch, from})
                          the track's points the page does not have yet (`nav/track.py`); the page
                          asks when the snapshot's `track_n` or `track_epoch` say there are some
@@ -102,11 +102,6 @@ PERIOD_S = 0.1  # as the HUD's sampling
 SNAPSHOT_EVERY = 2  # ticks: 5 Hz
 NAV_EVERY = 2  # ticks between places given to the task: 5 Hz, steps of about 6 m, enough for a line
 LOOK_EVERY = 5  # ticks between looks at the window's close box and place: 2 Hz is soon enough
-# How often the page asks for the snapshot (xp_gliding/computer/poll_hz changes it for a new window).
-# Every update the page paints costs X-Plane's main thread one long frame, about 3 ms over in a
-# 591 x 750 window (X-Plane 12.4.4, measured by script, 2026-12-07). Against 5 a second, 2 a second
-# gave half as many long frames and 1.8 times less time over.
-POLL_HZ = 2
 DEFAULT_SIZE = (480, 420)
 DEFAULT_OFFSET = (120, 160)  # the default place, from the screen's top left corner
 MIN_SIZE, MAX_SIZE = (320, 240), (1400, 1000)
@@ -171,7 +166,9 @@ class Computer:
         self.loaded = 0  # 1 once the window's page has loaded
         self.requests = 0  # bridge calls served, for the test pilot to see the page is alive
         self.tick_us = 0.0
-        self.poll_hz = POLL_HZ
+        # How often the page asks for the snapshot: the setting's (config.py says why 2 by default);
+        # xp_gliding/computer/poll_hz changes it, not saved.
+        self.poll_hz = settings.computer_poll_hz
         self.track = Track()
         self.track_dump = 0  # the test pilot writes 1: the track goes to track_path at the next tick
         self.track_path = track_path
