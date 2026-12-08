@@ -86,10 +86,11 @@ ASK21_LAMINAR = Polar(((77.0, 0.86), (80.0, 0.86), (90.0, 0.86), (100.0, 0.90),
 # measured by the test pilot over KHOB in calm air (2026-11-21, X-Plane 12.4.3, after its drag was
 # tuned; the same within 0.003 m/s on 2026-11-24 in X-Plane 12.4.4), flaps as B21's checklist sets
 # them for each speed (5T, 4/A, 3, 2, 1), so with other flaps netto reads the difference. With 200 kg
-# of water it flies within 0.04 m/s of this table scaled by the mass. The turn term from a circle
-# at 549 kg (40 degrees, 92 km/h, flap 5T, 0.97 m/s at sea level, 2026-12-06).
+# of water it flies within 0.04 m/s of this table scaled by the mass. The turn term fits within
+# 0.04 m/s three calm circles at flap 5T by the test pilot (X-Plane 12.4.4): 40 degrees at 549 kg
+# 98 km/h and at 399 kg 84 km/h (2026-12-07), 45 degrees at 549 kg 103 km/h (2026-12-06).
 ASG29_B21 = Polar(((75.3, 0.541), (85.2, 0.514), (95.3, 0.528), (110.4, 0.621),
-                   (130.8, 0.834), (149.1, 1.148), (165.0, 1.587)), 399.2, 0.37, 90.0)
+                   (130.8, 0.834), (149.1, 1.148), (165.0, 1.587)), 399.2, 0.66, 90.0)
 
 ASG29_FILES = ("asg29_b21.acf", "asg29_b21_ng.acf")
 XP12_ACF = 1200  # the original ASG29 B21 for X-Plane 11 has the same file name and drags more

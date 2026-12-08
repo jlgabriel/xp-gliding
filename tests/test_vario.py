@@ -69,8 +69,11 @@ def test_asg29_polar_reproduces_the_test_pilot():
     # 200 kg of water (599.2 kg), measured: within 0.04 m/s of the dry table scaled by the mass.
     for ias, measured in ((130.8, 0.716), (149.8, 0.883), (110.6, 0.674)):
         assert sink(ias, ias / 3.6, 0.0, 599.2) == pytest.approx(measured, abs=0.04)
-    # The circle of 2026-12-06: 549 kg, 40 degrees, 92 km/h, 0.97 m/s at sea level.
-    assert sink(92.0, 92.0 / 3.6, 40.0, 549.0) == pytest.approx(0.97, abs=0.02)
+    # Calm circles at flap 5T, TE at ~2230 m (2026-12-07) and ~2600 m MSL (2026-12-06), TAS in m/s.
+    for ias, tas, bank, mass, measured in ((98.1, 30.41, 40.0, 549.0, 1.37),
+                                           (83.7, 25.95, 39.6, 399.0, 1.16),
+                                           (103.0, 32.54, 45.0, 549.0, 1.59)):
+        assert sink(ias, tas, bank, mass) == pytest.approx(measured, abs=0.05)
 
 
 def test_te_reads_the_energy_rate_and_ignores_stick_thermals():

@@ -8,7 +8,7 @@ Usage (X-Plane running, xp-gliding installed):
 The training markers colour a thermal by the lift at its core at the glider's height
 (`engine/markers.STRENGTH_LIMITS_MS`): white under 2 m/s, yellow 2-3, orange 3-4, red above 4.
 
-circle: still air (the plugin's `debug/uniform_ms` at a hair above 0), a steady bank and
+circle: still air (the plugin's `debug/uniform_ms` at a hair above 0), a steady bank (0: level) and
 speed, to tune the bank hold on a glider with 18 m of span and read its circling sink.
 
 climb: a normal flight (our own clouds), calm, the ASG29 at 549 kg over Hobbs at 13:00. The
@@ -44,6 +44,7 @@ ASG29 = "Aircraft/Extra Aircraft/ASG29_B21/ASG29_B21.acf"
 P = "xp_gliding/"
 NEAR_D, NEAR_B, NEAR_CORE = P + "nearest/distance_m", P + "nearest/bearing_deg", P + "nearest/core_ms"
 LIFT = P + "lift_ms"
+NETTO = P + "hud/netto_ms"  # the HUD's netto (the HUD must be on)
 MASS = "sim/flightmodel/weight/m_total"
 WATER = "sim/flightmodel/weight/m_jettison"  # the ASG29's ballast (b21_ballast.lua)
 DRY_KG = 399.0  # the ASG29 with its 90 kg pilot, no water (m_total in flight)
@@ -88,12 +89,14 @@ def run_circle(api, args):
     try:
         api.set(P + "debug/uniform_ms", 1e-4)
         api.command("sim/operation/pause_off")
+        pl.WATCHED = pl.WATCHED + (NETTO,)
         p = pl.Pilot(api)
         rows = []
 
         def on_step(v, pilot):
             if pilot.flown > args.settle:
-                rows.append((v[pl.PHI], v[pl.IAS] * pl.KT_TO_KMH, v[pl.VS], v[pl.TE] * 0.00508))
+                rows.append((v[pl.PHI], v[pl.IAS] * pl.KT_TO_KMH, v[pl.VS], v[pl.TE] * 0.00508,
+                             v[NETTO]))
 
         reason, _ = p.run(args.kmh, args.seconds, guidance=Circle(-args.bank), settle_s=0.0,
                           min_agl=150.0, bank_limit=args.bank + 25.0, on_step=on_step,
@@ -106,6 +109,8 @@ def run_circle(api, args):
             print(f"{reason}: after {args.settle:.0f} s, {n} samples: bank {sum(phi) / n:.1f} "
                   f"({min(phi):.1f}-{max(phi):.1f}), IAS {sum(ias) / n:.1f} ({min(ias):.1f}-{max(ias):.1f}) km/h, "
                   f"vs {sum(r[2] for r in rows) / n:+.2f} m/s, TE {sum(r[3] for r in rows) / n:+.2f} m/s, "
+                  f"netto {sum(r[4] for r in rows) / n:+.2f} ({min(r[4] for r in rows):+.2f}.."
+                  f"{max(r[4] for r in rows):+.2f}) m/s, "
                   f"roll trim {p.ctrl.roll_trim:+.3f}", flush=True)
     finally:
         api.set(P + "debug/uniform_ms", 0.0)
