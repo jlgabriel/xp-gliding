@@ -177,7 +177,8 @@ def updraft_velocity(r, z, zi, wstar, wgain=1.0, rgain=1.0, we=0.0,
     ring: a ring of sink from r2 out to (1 + ring_width) r2 at every height, deepest halfway
     across at ring times the mean updraft: a deviation from the paper, whose ring is only above
     z/zi = 0.5 and weak (`field.EDGE_RING`, the sharper thermal edges). ring_width is at most 1,
-    so the ring stays within the updraft's influence radius.
+    so the ring stays within the updraft's influence radius. It ends where the mean updraft does,
+    at z/zi = 1/1.1 (Neon's audit of the thermals, 2026-12-07: above it the ring was lift).
 
     stretch: how much wider than Allen's the updraft is (`field.SkyProfile`), a deviation from
     the paper. Above 1 it widens r2 and keeps the core radius r1, and the peak rises so that it
@@ -211,7 +212,9 @@ def updraft_velocity(r, z, zi, wstar, wgain=1.0, rgain=1.0, we=0.0,
         wd = swd * (math.pi / 6.0) * math.sin(math.pi * rr2)
         if wd > 0.0:
             wd = 0.0
-    if ring > 0.0 and 1.0 < rr2 < 1.0 + ring_width:
+    # The ring scales with the mean updraft, so only where there is one: above z/zi = 1/1.1 the
+    # mean turns negative (Eq. 11) and the ring would turn into a ring of lift.
+    if ring > 0.0 and wt > 0.0 and 1.0 < rr2 < 1.0 + ring_width:
         wd -= ring * math.sin(math.pi * (rr2 - 1.0) / ring_width)
 
     w2 = ws * wc + wd * wt

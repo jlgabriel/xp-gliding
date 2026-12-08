@@ -34,6 +34,25 @@ def test_a_narrower_ring_is_deepest_halfway_across_and_ends_sooner():
                 == u.updraft_velocity(rr2 * r2, z, ZI, WSTAR))
 
 
+def test_the_ring_ends_where_the_mean_updraft_does():
+    # Above z/zi = 1/1.1 the mean updraft is negative (Allen's Eq. 11): a ring scaled by it would
+    # be a ring of lift there (+0.05 m/s at 0.99 zi before 2026-12-08).
+    for zzi in (0.92, 0.95, 0.99):
+        z = zzi * ZI
+        _, r2 = u.core_radii(z, ZI)
+        for rr2 in (1.05, 1.25, 1.45):
+            assert (u.updraft_velocity(rr2 * r2, z, ZI, WSTAR, ring=0.2, ring_width=0.5)
+                    == u.updraft_velocity(rr2 * r2, z, ZI, WSTAR)), (zzi, rr2)
+    # Below it, unchanged: the ring sinks by ring times the mean updraft halfway across.
+    for zzi in (0.3, 0.6, 0.9):
+        z = zzi * ZI
+        _, r2 = u.core_radii(z, ZI)
+        plain = u.updraft_velocity(1.25 * r2, z, ZI, WSTAR)
+        ringed = u.updraft_velocity(1.25 * r2, z, ZI, WSTAR, ring=0.2, ring_width=0.5)
+        assert ringed < plain
+        assert ringed - plain == pytest.approx(-0.2 * u.mean_updraft(zzi, WSTAR), rel=1e-6), zzi
+
+
 def test_the_kick_is_the_lift_of_the_angle_of_attack_change():
     # ASK 21: 541 kg, 17.75 m2, aspect ratio 16.7, at 97 km/h near sea level.
     cla = inj.lift_slope(16.7)
