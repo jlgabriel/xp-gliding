@@ -126,7 +126,7 @@ def own_lift(th, field, e, n, z, t, wstar, zi, ground_m=None):
         return 0.0
     we = field.environment_sink(z, wstar, zi)
     r = math.hypot(e - th.e, n - th.n)
-    w = updraft.updraft_velocity(r / th.stretch, z, zi, wstar, th.wgain * th.gain, th.rgain * rf, we)
+    w = updraft.updraft_velocity(r, z, zi, wstar, th.wgain * th.gain, th.rgain * rf, we, stretch=th.stretch)
     return s * (w - we)
 
 

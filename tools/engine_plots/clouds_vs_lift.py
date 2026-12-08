@@ -80,10 +80,10 @@ def half_peak_radius(th, z, t):
     strength, rf = th.envelope(t)
     if strength == 0.0:
         return 0.0
-    peak = updraft.updraft_velocity(0.0, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf)
+    peak = updraft.updraft_velocity(0.0, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf, stretch=th.stretch)
     r = 0.0
     while r < 1500.0:
-        if updraft.updraft_velocity(r / th.stretch, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf) < 0.5 * peak:
+        if updraft.updraft_velocity(r, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf, stretch=th.stretch) < 0.5 * peak:
             return r
         r += 10.0
     return r
@@ -95,7 +95,7 @@ def contributors(field, e, n, z, t, we):
     count = 0
     for th, r in field.alive_within(e, n, t, reach):
         s, rf = th.envelope(t)
-        w = updraft.updraft_velocity(r / th.stretch, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf, we)
+        w = updraft.updraft_velocity(r, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf, we, stretch=th.stretch)
         if s * (w - we) > 0.5:
             count += 1
     return count

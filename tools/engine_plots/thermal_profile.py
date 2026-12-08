@@ -33,7 +33,7 @@ BANDS_M = ((50, 100), (100, 150), (150, 200), (200, 300), (300, 500))
 
 
 def lift(r, z, wg, rg, stretch, we):
-    return updraft.updraft_velocity(r / stretch, z, ZI, WSTAR, wg, rg, we)
+    return updraft.updraft_velocity(r, z, ZI, WSTAR, wg, rg, we, stretch=stretch)
 
 
 def half_peak(z, wg, rg, stretch, we):
@@ -91,10 +91,10 @@ def main(argv=None):
     for z in (400.0, 550.0, 700.0, 1000.0, 1300.0):
         we = field.environment_sink(z, WSTAR, ZI)
         for name, wg, rg, stretch in kinds:
-            r1, r2 = updraft.core_radii(z, ZI, rg)
+            r1, r2 = updraft.core_radii(z, ZI, rg, stretch)
             _, half = half_peak(z, wg, rg, stretch, we)
             vals = [lift(float(r), z, wg, rg, stretch, we) for r in RADII]
-            print(f"{z:5.0f} {name:7s} | {r1 * stretch:3.0f} {r2 * stretch:4.0f} {half:5d} | "
+            print(f"{z:5.0f} {name:7s} | {r1:3.0f} {r2:4.0f} {half:5d} | "
                   + " ".join(f"{v:+5.1f}" for v in vals) + f" | {we:+.2f}")
 
     print("\nBy distance at 550 m AGL")

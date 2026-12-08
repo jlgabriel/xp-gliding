@@ -868,11 +868,15 @@ def test_a_new_zi_loads_over_several_frames_while_the_old_sky_flies_on():
     inj_.weather.take(3000.0, 0.0)  # a new zi: another sky, at the same place and time
     inj_.slow_update(s)
     assert inj_.field is old and inj_.building and inj_.pending.config.zi_m == pytest.approx(4000.0)
+    # The same thermal, read at the new zi while the new sky loads: its core 18 % stronger
+    # stretched shape and all, 25 % with its core kept (updraft.stretch_core, 2026-12-08).
+    flying = inj_.step(s, Injection()).w_centre
+    assert flying == pytest.approx(lift, rel=0.3)
     frames = 0
     while not inj_.build(0.0):  # a tile or slot a frame
         frames += 1
         assert inj_.field is old
-        assert inj_.step(s, Injection()).w_centre == pytest.approx(lift, rel=0.2)  # the same thermal
+        assert inj_.step(s, Injection()).w_centre == flying
     assert frames > 10 and inj_.field is old and not inj_.building
     new = inj_.pending
     inj_.slow_update(s)  # the next slow update puts it in use, its floors set

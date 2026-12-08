@@ -335,12 +335,13 @@ LEVEL_KNOBS = {
     # (6607 alive within 10 km at zi 1100 m, seen 2026-11-29), where high is to be sparse.
     "high": ("medium_carriers", 1.5, 2.5, True, True),
 }
-# The stretch: how much wider than Allen's a thermal under one of X-Plane's clouds is, shape and
-# all (`field.SkyProfile`). Wider in X-Plane's sky than in the other mode's skies (Juan Luis,
-# 2026-12-03): under a low base on medium at 1.5 a circle 50 m off the core no longer climbed,
-# and he never got up. At a base 1300 m above the ground an ASK 21 centred in a small thermal low
-# down climbs about the same at any of these widths, but still climbs 30 m off centre at 1.5,
-# 70 m at 2.0 and 105 m at 2.5. Fewer of them under a cloud keep the ground they cover, and the
+# The stretch: how much wider than Allen's a thermal under one of X-Plane's clouds is, its core
+# kept (`field.SkyProfile`, `updraft.stretch_core`). Wider in X-Plane's sky than in the other mode's
+# skies (Juan Luis, 2026-12-03): under a low base on medium at 1.5 a circle 50 m off the core no
+# longer climbed, and he never got up. At a base 1300 m above the ground an ASK 21 centred in a
+# small thermal low down climbed about the same at any of these widths, but still climbed 30 m off
+# centre at 1.5, 70 m at 2.0 and 105 m at 2.5 (measured with the thermals stretched shape and
+# all, before 2026-12-08). Fewer of them under a cloud keep the ground they cover, and the
 # sink between, about as before (`cloudmap.LEVEL_SPOTS`).
 WSTAR_RANGE = (1.5, 5.0)  # weaker is not flown by a trainer; stronger is not what a pilot meant
 ZI_REF_M = 2000.0

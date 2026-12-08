@@ -120,3 +120,81 @@ def test_influence_radius_covers_the_profile():
         we = -0.2
         assert u.updraft_velocity(reach, z, ZI, WSTAR, we=we) == pytest.approx(we, abs=1e-9)
         assert u.updraft_velocity(reach * 2, z, ZI, WSTAR, we=we) == pytest.approx(we, abs=1e-9)
+
+# --- The stretch (Neon's audit of the thermals, 2026-12-07) ---------------------------------------
+
+SW, SZI = 3.0, 2000.0  # the audit's day: w* 3 m/s, zi 2000 m
+
+def _flux(stretch, z, rgain=1.34, wgain=1.36, steps=3000):
+    """The air an updraft lifts (m3/s), no environment sink."""
+    reach = u.influence_radius(z, SZI, rgain) * max(stretch, 1.0)
+    h = reach / steps
+    return sum(u.updraft_velocity((k + 0.5) * h, z, SZI, SW, wgain, rgain, stretch=stretch)
+               * 2.0 * math.pi * (k + 0.5) * h * h for k in range(steps))
+
+
+def _stretched_shape_and_all(r, z, stretch, we=0.0, rgain=1.34, wgain=1.36):
+    return u.updraft_velocity(r / stretch, z, SZI, SW, wgain, rgain, we)
+
+
+def test_row_flux_is_the_integral_of_each_row():
+    for row in range(len(u.SHAPE_R1R2)):
+        fine = u._row_flux(row, steps=20000)
+        assert u.ROW_FLUX[row] == pytest.approx(fine, rel=1e-5)
+    assert u.ROW_FLUX[0] < u.ROW_FLUX[-1]  # a pointier bell lifts less for one peak
+
+
+def test_no_stretch_and_a_narrowing_are_as_before():
+    for z in (200.0, 750.0, 1500.0):
+        for r in (0.0, 40.0, 120.0, 250.0, 400.0):
+            assert u.updraft_velocity(r, z, SZI, SW, 1.2, 1.1, -0.2, stretch=1.0) == \
+                u.updraft_velocity(r, z, SZI, SW, 1.2, 1.1, -0.2)
+            assert u.updraft_velocity(r, z, SZI, SW, 1.2, 1.1, -0.2, stretch=0.75) == \
+                pytest.approx(u.updraft_velocity(r / 0.75, z, SZI, SW, 1.2, 1.1, -0.2))
+
+
+@pytest.mark.parametrize("stretch", [1.5, 2.0, 2.5])
+@pytest.mark.parametrize("z", [390.0, 750.0, 1300.0])
+def test_a_stretch_keeps_the_air_lifted_and_the_width(stretch, z):
+    """As much air as the same updraft stretched shape and all, so the sink between thermals
+    (`field.mean_flux_gain`) stays right; as wide; its peak higher."""
+    shape_and_all = stretch * stretch * _flux(1.0, z)
+    assert _flux(stretch, z) == pytest.approx(shape_and_all, rel=0.01)
+    _, r2 = u.core_radii(z, SZI, 1.34)
+    assert u.core_radii(z, SZI, 1.34, stretch)[1] == pytest.approx(stretch * r2)
+    assert u.updraft_velocity(1.3 * stretch * r2, z, SZI, SW, 1.36, 1.34, stretch=stretch) <= 0.0
+    peak = u.updraft_velocity(0.0, z, SZI, SW, 1.36, 1.34, stretch=stretch)
+    assert 1.05 * _stretched_shape_and_all(0.0, z, stretch) < peak < 1.35 * _stretched_shape_and_all(0.0, z, stretch)
+
+
+def test_a_stretch_just_over_one_changes_nothing_much():
+    for r in (0.0, 60.0, 150.0):
+        assert u.updraft_velocity(r, 750.0, SZI, SW, stretch=1.0001) == \
+            pytest.approx(u.updraft_velocity(r, 750.0, SZI, SW), rel=1e-3)
+
+
+def _circle(stretch, off_m, radius_m=110.0, z=750.0, shape_and_all=False):
+    """Mean lift round a circle, and how much it swings (max - min)."""
+    vals = []
+    for k in range(72):
+        a = 2.0 * math.pi * k / 72
+        r = math.hypot(radius_m * math.cos(a) + off_m, radius_m * math.sin(a))
+        vals.append(_stretched_shape_and_all(r, z, stretch, -0.15) if shape_and_all
+                    else u.updraft_velocity(r, z, SZI, SW, 1.36, 1.34, -0.15, stretch=stretch))
+    return sum(vals) / len(vals), max(vals) - min(vals)
+
+
+@pytest.mark.parametrize("stretch", [2.0, 2.5])
+def test_a_wide_thermal_says_which_way_its_core_is(stretch):
+    """A circle 110 m in radius, 30 m off the core, met the same lift all round in a
+    thermal stretched shape and all: ±0.03-0.07 m/s. With the core kept it swings 2.5 times more,
+    and the circle centred climbs at least as well."""
+    centred_old, _ = _circle(stretch, 0.0, shape_and_all=True)
+    centred, _ = _circle(stretch, 0.0)
+    _, swing_old = _circle(stretch, 30.0, shape_and_all=True)
+    _, swing = _circle(stretch, 30.0)
+    assert swing > 2.5 * swing_old
+    assert swing > 0.5
+    assert centred >= centred_old
+    # And off the core it pays to move: the centred circle climbs best.
+    assert _circle(stretch, 30.0)[0] < centred and _circle(stretch, 60.0)[0] < _circle(stretch, 30.0)[0]

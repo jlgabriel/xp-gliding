@@ -95,9 +95,10 @@ def core_of(thermal, z, t, wstar, zi, we, sink_share=1.0):
         return we * sink_share, 0.0
     rgain = thermal.rgain * radius
     zit = thermal.zi(zi)
-    w = updraft.updraft_velocity(0.0, z, zit, wstar, thermal.wgain * thermal.gain, rgain, we)
-    r1, _ = updraft.core_radii(z, zit, rgain)
-    return we * sink_share + strength * (w - we), r1 * thermal.stretch
+    w = updraft.updraft_velocity(0.0, z, zit, wstar, thermal.wgain * thermal.gain, rgain, we,
+                                 stretch=thermal.stretch)
+    r1, _ = updraft.core_radii(z, zit, rgain, thermal.stretch)
+    return we * sink_share + strength * (w - we), r1
 
 
 def select_markers(field, e, n, z, t, wstar, zi, shown=(), params=None, ground_m=None):

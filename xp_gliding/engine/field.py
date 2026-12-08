@@ -215,11 +215,14 @@ class SkyProfile:
     """How a sky differs from the one the random stream draws. Defaults: not at all.
 
     Deviations from Allen's model, so they stay on record:
-    - `carrier_stretch` widens a thermal that carries a cloud by this factor, shape and all:
-      the lift at r is the lift Allen gives at r / stretch. Raising `rgain` instead would
-      follow his Eq. 13, where the core ratio grows with r2, so a wide thermal has a lower
-      peak and a flat top with a steep edge. The idea is the same strength, only wider.
-    - `carrier_gain` multiplies its strength. The stretch keeps the peak, so 1.0 is enough.
+    - `carrier_stretch` widens a thermal that carries a cloud by this factor: its outer radius
+      r2, keeping Allen's core radius r1, with the peak that lifts as much air as the thermal
+      stretched shape and all (`updraft.stretch_core`). Raising `rgain` instead would follow his
+      Eq. 13, where the core ratio grows with r2, so a wide thermal has a lower peak and a flat
+      top with a steep edge. Stretched shape and all (up to 2026-12-08), it had that flat top too:
+      240-300 m across at 2 and 2.5, where a pilot circling off the core could not tell which way
+      it was (Neon's audit, 2026-12-07). The idea is a wider thermal whose core still shows.
+    - `carrier_gain` multiplies its strength. The stretch raises the peak, so 1.0 is enough.
     - `blue_keep` is the share of the other thermals that exist at all. They are blue, with
       no cloud to mark them, and at Allen's density they hold most of the good air, so they
       pull a pilot away from the clouds. The density of `FieldConfig` stays the number drawn.
@@ -858,8 +861,8 @@ class ThermalField:
                     if zt != last_z or zit != last_zi:
                         last_z, last_zi = zt, zit
                         last_we = updraft.environment_sink(zt, zit, wstar, self._flux_density, MAX_SINK_FRAC)
-                    w = updraft.updraft_velocity(r / th.stretch, zt, zit, wstar, th.wgain * th.gain,
+                    w = updraft.updraft_velocity(r, zt, zit, wstar, th.wgain * th.gain,
                                                  th.rgain * rf, last_we, ring=ring,
-                                                 ring_width=EDGE_RING_WIDTH)
+                                                 ring_width=EDGE_RING_WIDTH, stretch=th.stretch)
                     total += s * (w - last_we)
         return total

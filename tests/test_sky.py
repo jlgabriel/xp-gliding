@@ -101,22 +101,26 @@ def test_blue_keep_is_the_share_kept():
     assert kept / drawn == pytest.approx(0.2, abs=0.03)
 
 
-def test_carrier_is_stretched_shape_and_all():
-    """The lift at r is today's at r / stretch: same peak, twice as wide."""
+def test_carrier_is_stretched_with_its_core_kept():
+    """Twice as wide as Allen's, its core as narrow and its peak higher (`updraft.stretch_core`),
+    and the field lifts it as the formula says."""
     field = make_field(WIDE)
     z = 550.0
     th = next(th for th in field.alive(T) if cl.carries_cloud(th, cl.CloudParams()))
     assert (th.gain, th.stretch) == (WIDE.carrier_gain, WIDE.carrier_stretch)
     we = field.environment_sink(z, WSTAR, ZI)
-    wide_at = updraft.updraft_velocity(200.0 / th.stretch, z, ZI, WSTAR, th.wgain, th.rgain, we)
-    plain_at = updraft.updraft_velocity(100.0, z, ZI, WSTAR, th.wgain, th.rgain, we)
-    assert wide_at == pytest.approx(plain_at)
+    wide = updraft.updraft_velocity(0.0, z, ZI, WSTAR, th.wgain, th.rgain, we, stretch=th.stretch)
+    plain = updraft.updraft_velocity(0.0, z, ZI, WSTAR, th.wgain, th.rgain, we)
+    assert wide > plain
+    _, r2 = updraft.core_radii(z, ZI, th.rgain)
+    assert updraft.core_radii(z, ZI, th.rgain, th.stretch)[1] == pytest.approx(th.stretch * r2)
     # As a real thermal of the field: alone in a field of one, against the formula.
     s, rf = th.envelope(T)
     lone = f.ThermalField(field.config, field.frame)
     th2 = f.Thermal(LAT, LON, th.birth, th.death, th.wgain, th.rgain, th.gain, th.stretch)
     lone._grid_add(th2)
-    expected = we + s * (updraft.updraft_velocity(100.0, z, ZI, WSTAR, th.wgain, th.rgain * rf, we) - we)
+    expected = we + s * (updraft.updraft_velocity(200.0, z, ZI, WSTAR, th.wgain, th.rgain * rf, we,
+                                                  stretch=th.stretch) - we)
     assert lone.lift_at(th2.e + 200.0, th2.n, z, T, WSTAR, ZI) == pytest.approx(expected)
 
 
@@ -139,11 +143,16 @@ def test_blue_thermals_are_weaker_and_as_wide_as_the_skys():
     assert (th.gain, th.stretch) == (WIDE.blue_gain, WIDE.blue_stretch)
     z = 550.0
     we = field.environment_sink(z, WSTAR, ZI)
-    core, r1 = markers.core_of(th, z, th.birth + 0.5 * (th.death - th.birth), WSTAR, ZI, we)
+    mid = th.birth + 0.5 * (th.death - th.birth)
+    core, r1 = markers.core_of(th, z, mid, WSTAR, ZI, we)
+    full = f.Thermal(th.lat, th.lon, th.birth, th.death, th.wgain, th.rgain, 1.0, th.stretch)
+    core1, r11 = markers.core_of(full, z, mid, WSTAR, ZI, we)
+    assert core - we == pytest.approx((core1 - we) * WIDE.blue_gain, rel=0.05)
+    assert r1 == r11
+    # As wide as the sky's, its core no wider than Allen's stretched would be.
     plain = f.Thermal(th.lat, th.lon, th.birth, th.death, th.wgain, th.rgain)
-    core0, r10 = markers.core_of(plain, z, th.birth + 0.5 * (th.death - th.birth), WSTAR, ZI, we)
-    assert core - we == pytest.approx((core0 - we) * WIDE.blue_gain, rel=0.05)
-    assert r1 == pytest.approx(r10 * WIDE.blue_stretch)
+    _, r10 = markers.core_of(plain, z, mid, WSTAR, ZI, we)
+    assert r10 <= r1 <= r10 * WIDE.blue_stretch
 
 
 @pytest.mark.parametrize("sky", [None, WIDE])
@@ -157,7 +166,8 @@ def test_the_grid_finds_every_stretched_thermal(sky):
             for th in field.alive(T):
                 s, rf = th.envelope(T)
                 r = math.hypot(e - th.e, n - th.n)
-                w = updraft.updraft_velocity(r / th.stretch, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf, we)
+                w = updraft.updraft_velocity(r, z, ZI, WSTAR, th.wgain * th.gain, th.rgain * rf, we,
+                                             stretch=th.stretch)
                 total += s * (w - we)
             assert field.lift_at(e, n, z, T, WSTAR, ZI) == pytest.approx(total, abs=1e-9)
 
