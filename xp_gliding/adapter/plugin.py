@@ -93,7 +93,7 @@ from .computer import Computer
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
 from .core import AircraftState, Injection, Injector, NativeThermalGuard, wind_layers
-from ..engine.airstart import (MIN_LEFT_S, SPEED_MS, clouds_from, keep_cloud, pick_cloud, place_near, spot_min_left_s,
+from ..engine.airstart import (SPEED_MS, clouds_from, pick_cloud, place_near,
                                 start_height_m, thermal_key)
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
@@ -203,7 +203,6 @@ DATAREFS = (
     ("tug/route", "tug", "status.route", "i", 0),  # the route flown, its place in ROUTE_CHOICES
     ("tug/height_m", "tug", "status.height_m", "f", 0),
     ("tug/speed_kmh", "tug", "status.speed_kmh", "f", 0),
-    ("tug/target_changes", "tug", "status.target_changes", "i", 0),  # up by one each new thermal flown to
     ("winch_driver_enabled", "settings", "winch_driver_enabled", "i", 1),
     ("winch_break_practice", "settings", "winch_break_practice", "i", 1),
     ("winch_cable_m", "settings", "winch_cable_m", "f", 1),
@@ -683,7 +682,7 @@ class PythonInterface:
         self.tow = TowRope(TowIO(), SkyObjects("rope"), lambda text: print(f"{TAG} {text}"))
         self.tow_failed = False
         self.launch_io = LaunchIO()
-        self.tug = TugControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"), cloud=self.tug_cloud)
+        self.tug = TugControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"), )
         self.winch = WinchControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"))
         self.wake = WakeControl(self.launch_io, lambda text: print(f"{TAG} {text}"))
         self.route_choice = RouteChoice(self.settings, changed=lambda: self.refresh_menu())
@@ -1246,10 +1245,8 @@ class PythonInterface:
     def on_write_thermals(self, commandRef, phase, refcon):
         """The thermals alive within 15 km of the aircraft to Output/xp-gliding/thermals.json, each
         where it is over the ground now, its `thermal_key` and whether a cloud spot fired it, with
-        its width and strength over Allen's (`stretch`, `gain`: a thermal with no cloud is weaker),
-        the key of the thermal the tug flies to (`tug_target`, null without one) and how many times
-        that has changed (`tug_target_changes`, as the dataref tug/target_changes); and the cloud
-        map's spots to xpsky-clouds.csv. For checks; logged if it fails."""
+        its width and strength over Allen's (`stretch`, `gain`: a thermal with no cloud is weaker);
+        and the cloud map's spots to xpsky-clouds.csv. For checks; logged if it fails."""
         if phase != xp.CommandBegin:
             return 1
         try:
@@ -1272,10 +1269,9 @@ class PythonInterface:
             path = os.path.join(self.output_folder, "thermals.json")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"lat": s.lat, "lon": s.lon, "sky_t_s": s.sky_t_s, "zi_m": injector.zi_m,
-                           "spots": self.xpsky.spots, "tug_target": self.tug.target_key,
-                           "tug_target_changes": self.tug.status.target_changes, "thermals": found}, f)
+                           "spots": self.xpsky.spots, "thermals": found}, f)
             print(f"{TAG} write_thermals: {len(found)} thermals ({sum(t['spot'] for t in found)} from cloud spots) "
-                  f"to {path}; the tug's cloud {self.tug_cloud(self.tug.target_key)}")
+                  f"to {path}")
             if injector.spots is not None:
                 self.write_cloud_map(injector.spots)
         except Exception:
@@ -2142,43 +2138,6 @@ class PythonInterface:
                 self.native_cable_m = None
         except Exception:
             print(f"{TAG} the winch cable's length could not be set, ignored:\n" + traceback.format_exc())
-
-    def tug_cloud(self, kept=None):
-        """Where the tug flies on the clouds route: (local x, z, the thermal's `thermal_key`), or
-        None while there is no cloud to fly to. The thermal it flies to already (kept: its key, or
-        None) while its cloud lasts, else the nearest cloud worth flying to, as for *Put me near a
-        cloud* (`keep_cloud`). In X-Plane's sky the clouds are X-Plane's: the thermals its cloud
-        maps fired under them (`ThermalField.spot_thermals`), never our catalog, which a Normal
-        flight before may have left behind (Gemini's and ChatGPT's audits, 2026-12-05)."""
-        st = self.settings
-        if not (st.enabled and self.eligible and st.thermals_enabled and not self.failed):
-            return None
-        injector, s = self.injector, self.state
-        frame = injector.frame
-        if frame is None or getattr(s, "sky_t_s", None) is None:
-            return None
-        left = MIN_LEFT_S
-        if st.xpsky_level:
-            if injector.plan is None or injector.spots is None or injector.field is None:
-                return None  # a blue day, or X-Plane's clouds not mapped yet: straight out
-            thermals = injector.field.spot_thermals()
-            # Its thermals live shorter in wind; the earlier map's still alive (inherited) as long.
-            # Asking the full strength to last the flight there too left the tug flying straight
-            # out for 345 s at 15 kt: few thermals of 5-7 min passed.
-            left = spot_min_left_s(injector.spots.lives_of(injector.field.config)[0])
-        else:
-            catalog = self.clouds.catalog
-            if not st.clouds_enabled or st.blue_day or catalog is None or not catalog.started:
-                return None
-            thermals = self.clouds.thermals()
-        drift, t = injector.drift, s.sky_t_s
-        e, n = frame.to_enu(*drift.to_air(s.lat, s.lon))
-        th, _ = keep_cloud(thermals, kept, e, n, t, self.clouds.planner.params, left)
-        if th is None:
-            return None
-        lat, lon = drift.to_ground(*frame.to_latlon(th.e, th.n))
-        x, _, z = self.launch_io.local_of(lat, lon)
-        return x, z, thermal_key(th)
 
     def tow_stopped(self, where):
         """An error in the tow rope: X-Plane's line back, the rope stopped until re-enabled."""

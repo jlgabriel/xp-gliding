@@ -2,6 +2,19 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **X-Plane's sky: thermals under X-Plane's own clouds.** A new kind of flight, *Plugins → XP-Gliding → Kind of flight → X-Plane's sky*, at low, medium or high difficulty. X-Plane draws the clouds and owns the weather; you set the day in X-Plane's weather window as for any aircraft, and the plugin reads it and lays its thermals out in it. Their top is X-Plane's cumulus base, all day. Their strength comes from *Climb Rate under Cumulus Clouds* if you set it, or from the difficulty if you leave it at 0. The plugin reads where X-Plane draws its cumulus from the cloud map X-Plane sends, and has thermals born under them, with blue thermals between. In wind the thermals drift with the air and X-Plane's clouds run ahead of them, so an older thermal is on its cloud's upwind side, and windy days have shorter thermals. A change of the weather in flight makes a new sky once it has reached the glider. The menu's two greyed lines say what was read, and what to change if the weather is outside what the mode has been tried in: one cumulus layer, *Few* or *Scattered*, its base 500 to 3500 m above the ground. It is a sky to fly, not a forecast, and its numbers are first guesses from a few hand flights. See *X-Plane's sky* in the pilot guide.
+- **Look at the clouds from above.** A new view, 20 km over the clouds, looking straight down, with a glider shape where you are. With *Training markers* on it also shows the thermals within 10 km.
+- **Read X-Plane's weather.** Says back what the plugin understood of the weather set in X-Plane, in any kind of flight.
+- ***Towards the clouds* is gone from *Tow route*; *Out, then left* is the default.** Chasing clouds, the tug could change thermal several times and end far from the field without circling one; the routes over the ground are flown the same every time. A saved *Towards the clouds* becomes *Out, then left*.
+- **Blue thermals as wide as the sky's.** In the wide and medium skies the thermals without a cloud were much narrower than the rest, and an ASG29 never climbed in them. They now take the sky's width, and fewer of them are kept, so they lift as much air as before and the sink between thermals is the same.
+- **A wide thermal has a core you can find.** A thermal two or more times Allen's width had a flat top a few hundred metres across, so the vario and the HUD could not tell you which way to move. Its core is now as narrow as Allen's and stronger, with the same air lifted in all. Marker colours read a little higher for the same climb.
+- **Thermals in deep valleys strengthen all the way up,** instead of holding the same lift through a band as deep as the valley. Over a ridge near the base the sink between thermals is no longer the sink of low down.
+- **The edges' bumps follow X-Plane's time acceleration:** at 2x or 4x they no longer read two to four times steeper.
+- **Netto for the ASG29 B21 in its X-Plane 12 conversion,** plain and NG, from a measured polar.
+- **A cloud layer that is not a number no longer stops the plugin.** At exactly UTC+12 the sky no longer starts over every few frames, and UTC+13 reads as +13.
+
 ## 2.6.2 — 2026-12-04
 
 - **The winch's power no longer jumps on the ground run.** Holding the pull under the weak link, the driver could cut the power nearly to nothing, faster at a higher frame rate, then give it all back in a single frame: 0.5 to 207 bhp at 120 frames a second. It now comes back up as it rose after "all out!", and is cut the same way at any frame rate.

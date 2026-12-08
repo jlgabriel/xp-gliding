@@ -57,9 +57,6 @@ ROLL_RATE_DS = 10.0
 PITCH_RATE_DS = 3.0
 AOA_DEG = 3.0
 SWITCH_M = 350.0  # a waypoint this close is reached
-CIRCLE_R_M = 350.0  # under a cloud the tug circles at this radius
-CIRCLE_AT_M = 600.0  # from this close to the cloud's centre
-CIRCLE_PULL = 0.1  # degrees of heading per metre off the circle
 
 # The release.
 WAVE_OFF_S = 45.0  # after reaching the release height, the tug rocks its wings
@@ -103,15 +100,13 @@ WAITING, SLACK, ROLL, TOWING, DEPART, RETURN, FINAL, ROLLOUT, PARKED, CLEARING =
 PHASE_NAMES = ("waiting", "slack", "roll", "towing", "depart", "return", "final", "rollout", "parked", "clearing")
 ON_GROUND = (WAITING, SLACK, ROLL, ROLLOUT, PARKED, CLEARING)
 
-# Routes: (waypoints (along, right) in metres from the tug's start, loops). "clouds" flies to the
-# target it is given, and out along the runway's heading while it has none.
+# Routes: (waypoints (along, right) in metres from the tug's start, loops).
 ROUTES = {
     "straight": (((20000.0, 0.0),), False),
     "left_circuit": (((2500.0, 0.0), (2500.0, -1500.0), (-1500.0, -1500.0), (-1500.0, 0.0)), True),
     "right_circuit": (((2500.0, 0.0), (2500.0, 1500.0), (-1500.0, 1500.0), (-1500.0, 0.0)), True),
     "out_left": (((2500.0, 0.0), (2500.0, -20000.0)), False),
     "out_right": (((2500.0, 0.0), (2500.0, 20000.0)), False),
-    "clouds": (((20000.0, 0.0),), False),
 }
 ROUTE_NAMES = tuple(ROUTES)
 
@@ -150,11 +145,9 @@ class TugInputs:
 
     started: the glider's brake is off and the tow under way; taut: the rope pulls; released: the
     rope is off; glider_agl_m: the glider's height above the ground; wind_e, wind_n: m/s; rho: kg/m3;
-    ground_u: the ground under the tug (m, up), None while unknown; target: (e, n) of a cloud for the
-    "clouds" route, or None."""
+    ground_u: the ground under the tug (m, up), None while unknown."""
 
-    __slots__ = ("started", "taut", "released", "glider_agl_m", "wind_e", "wind_n", "rho", "ground_u",
-                 "target")
+    __slots__ = ("started", "taut", "released", "glider_agl_m", "wind_e", "wind_n", "rho", "ground_u")
 
     def __init__(self):
         self.started = self.taut = self.released = False
@@ -162,7 +155,6 @@ class TugInputs:
         self.wind_e = self.wind_n = 0.0
         self.rho = RHO0
         self.ground_u = None
-        self.target = None
 
 
 class TugPilot:
@@ -195,7 +187,6 @@ class TugPilot:
         self.events_said = set()
         self.max_agl = 0.0
         self.turned = 0.0
-        self.circling = False
         points, self.loops = ROUTES[route]
         self.waypoints = [self.runway_point(a, r) for a, r in points]
         self.next_wp = 0
@@ -484,17 +475,6 @@ class TugPilot:
         """The heading the route wants now."""
         if height < ROUTE_MIN_M:
             return self._wind_corrected(self.runway_psi, tas, inp)
-        if self.route == "clouds" and inp.target is not None:
-            te, tn = inp.target
-            r = math.hypot(te - self.e, tn - self.n)
-            if r < CIRCLE_AT_M or (self.circling and r < 2.0 * CIRCLE_AT_M):
-                self.circling = True
-                bearing = math.degrees(math.atan2(te - self.e, tn - self.n))
-                off = max(-60.0, min(60.0, CIRCLE_PULL * (r - CIRCLE_R_M)))
-                return (bearing + 90.0 - off) % 360.0  # a left-hand circle round the cloud
-            self.circling = False
-            return heading_to(self.e, self.n, te, tn, tas, inp.wind_e, inp.wind_n)
-        self.circling = False  # no cloud now: circling one is over
         if self.free_heading is not None:
             return self.free_heading
         wp = self.waypoints[self.next_wp]

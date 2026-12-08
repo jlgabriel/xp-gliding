@@ -20,8 +20,8 @@ import types
 import pytest
 
 from xp_gliding.engine.areas import factors as area_factors
-from xp_gliding.engine.airstart import KEEP_MARGIN_M, MIN_LEFT_S, pick_cloud, spot_min_left_s, thermal_key
-from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps, thinning_from
+from xp_gliding.engine.airstart import pick_cloud, thermal_key
+from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps
 from xp_gliding.engine.field import INHERIT_KEY, SPOT_KEY, sky_named
 from xp_gliding.engine.geo import LocalFrame
 
@@ -1915,7 +1915,7 @@ MENU_SUBMENUS = (
                                 ("Left circuit over the field", "left_circuit"),
                                 ("Right circuit over the field", "right_circuit"),
                                 ("Out, then left", "out_left"), ("Out, then right", "out_right"),
-                                ("Towards the clouds", "clouds"), ("Any of these, at random", "random"))),
+                                ("Any of these, at random", "random"))),
     ("Tow release height", "tow_release_m", (("300 m (1000 ft)", 300.0), ("400 m (1300 ft)", 400.0),
                                              ("600 m (2000 ft)", 600.0), ("900 m (3000 ft)", 900.0))),
     ("Tug's wake on the glider", "tow_wake_share", (("X-Plane's, in full", 1.0), ("A quarter", 0.25),
@@ -4705,70 +4705,17 @@ def test_without_the_winchs_datarefs_the_tug_still_flies(plugin, monkeypatch):
     assert pi.tug.pilot is not None and not pi.launch_failed
 
 
-def test_the_tug_never_flies_to_a_cloud_a_normal_flight_left_behind(plugin):
-    """In X-Plane's sky our clouds are not drawn, so a catalog a Normal flight started stays as it
-    was: the tug flew towards its clouds, where there was none (Gemini's and ChatGPT's audits,
-    2026-12-05). Before X-Plane's clouds are mapped it flies straight out."""
-    pi, xp, data = plugin
-    first_clouds(pi, data)
-    fill_sky(pi, data)
-    assert pi.clouds.catalog.started and pi.tug_cloud() is not None
-    cumulus_weather(data)
-    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty")
-    slow_frame(pi, data)
-    assert pi.injector.plan is not None and pi.clouds.catalog.started
-    assert pi.tug_cloud() is None
-    pi.stop_radar()
-
-
-def test_the_tug_flies_to_the_thermals_of_x_planes_clouds(cloud_map):
-    env = cloud_map
-    pi = env.pi
-    assert pi.tug_cloud() is None  # no map yet
-    map_in_use(env)
-    inj, s = pi.injector, pi.state
-    thermals = inj.field.spot_thermals()
-    assert thermals
-    # In this 15 kt wind the map's thermals live 5-7 min: the tug asks less of them than 5 min left.
-    left = spot_min_left_s(inj.spots.lives_of(inj.field.config)[0])
-    assert left < MIN_LEFT_S
-    th, _ = pick_cloud(thermals, *inj.frame.to_enu(*inj.drift.to_air(s.lat, s.lon)), s.sky_t_s,
-                       pi.clouds.planner.params, left)
-    assert th is not None
-    lat, lon = inj.drift.to_ground(*inj.frame.to_latlon(th.e, th.n))
-    x, _, z = pi.launch_io.local_of(lat, lon)
-    assert pi.tug_cloud() == (x, z, thermal_key(th))
-    # Kept while its cloud lasts, though another is nearer (ChatGPT's review, 2026-12-05).
-    params = pi.clouds.planner.params
-    e, n = inj.frame.to_enu(*inj.drift.to_air(s.lat, s.lon))
-    reach = math.hypot(th.e - e, th.n - n) + KEEP_MARGIN_M
-    others = [o for o in thermals if o is not th and s.sky_t_s < thinning_from(o, params)
-              and math.hypot(o.e - e, o.n - n) < reach]
-    assert others, [(round(math.hypot(o.e - e, o.n - n)), round(thinning_from(o, params) - s.sky_t_s))
-                    for o in thermals]
-    assert pi.tug_cloud(thermal_key(others[0]))[2] == thermal_key(others[0])
-
-
-def test_written_thermals_carry_their_key_and_the_tugs(cloud_map):
-    """check_xpsky_tow measures the circle round the thermal the tug flies to, told as the tug tells
-    it (ChatGPT's review of 3675a6a, 2026-12-05), with the tug's count of changes of thermal, as
-    its dataref gives it (ChatGPT's review of 09e4d53, 2026-12-06)."""
+def test_written_thermals_carry_their_key(cloud_map):
     env = cloud_map
     pi, xp = env.pi, env.xp
     map_in_use(env)
-    pi.tug.target_key = pi.tug_cloud()[2]
-    pi.tug.status.target_changes = 7
     handler, refcon = xp.handlers["xp_gliding/debug/write_thermals"]
     handler("xp_gliding/debug/write_thermals", xp.CommandBegin, refcon)
     with open(os.path.join(pi.output_folder, "thermals.json"), encoding="utf-8") as f:
         sky = json.load(f)
     keys = [tuple(th["key"]) for th in sky["thermals"]]
-    assert tuple(sky["tug_target"]) in keys and len(set(keys)) == len(keys)
-    assert sky["tug_target_changes"] == 7 == dataref(xp, "tug/target_changes")
-    pi.tug.target_key = None
-    handler("xp_gliding/debug/write_thermals", xp.CommandBegin, refcon)
-    with open(os.path.join(pi.output_folder, "thermals.json"), encoding="utf-8") as f:
-        assert json.load(f)["tug_target"] is None
+    assert keys and len(set(keys)) == len(keys)
+    assert {tuple(thermal_key(th)) for th in pi.injector.field.spot_thermals()} & set(keys)
     pi.stop_radar()
 
 

@@ -42,7 +42,7 @@ DEFAULTS = {
     "tow_rope_enabled": True,
     # Our tug pilot (adapter/tug.py): X-Plane's tug flown along a route, a name in TOW_ROUTES:
     # "xplane" leaves it to X-Plane. Towards the clouds by default: the tug takes the glider to lift.
-    "tow_route": "clouds",
+    "tow_route": "out_left",
     "tow_release_m": 600.0,  # the height above the field at which the tug says to release
     # X-Plane's wake turbulence on the glider while on tow (adapter/wake.py), a share of X-Plane's:
     # 1 leaves it alone.
@@ -124,7 +124,7 @@ COMPUTER_VIEWS = ("map", "flight", "task")  # THERMAL joins with its stage
 COMPUTER_LAYOUTS = ("flight", "glide")
 COMPUTER_SCREENS = ("glide", "info", "thermal")
 # Kept here as names, as the tug's adapter's ROUTE_CHOICES: the settings import nothing of X-Plane's.
-TOW_ROUTES = ("xplane", "straight", "left_circuit", "right_circuit", "out_left", "out_right", "clouds", "random")
+TOW_ROUTES = ("xplane", "straight", "left_circuit", "right_circuit", "out_left", "out_right", "random")
 NAMES = {"sky": tuple(SKIES), "hud_units": UNIT_NAMES, "computer_view": COMPUTER_VIEWS,
          "computer_layout": COMPUTER_LAYOUTS, "computer_screen": COMPUTER_SCREENS, "tow_route": TOW_ROUTES}
 WINDOW_LIMIT = 100000  # no coordinate of a saved window is further out than this (pop-out windows go to 100000)
@@ -172,7 +172,6 @@ MENU_CHOICES = (
         ("Right circuit over the field", "right_circuit"),
         ("Out, then left", "out_left"),
         ("Out, then right", "out_right"),
-        ("Towards the clouds", "clouds"),
         ("Any of these, at random", "random"),
     )),
     ("Tow release height", "tow_release_m", (

@@ -8,14 +8,13 @@ from xp_gliding.engine import tug as T
 
 
 def fly(route="straight", wind=(0.0, 0.0), release_after_s=10.0, release_m=600.0, heading=13.0,
-        glider_flies=True, never_release=False, target=None, seconds=1500.0, dt=1 / 60):
+        glider_flies=True, never_release=False, seconds=1500.0, dt=1 / 60):
     """A tow with a stand-in glider: on the runway until the tug passes 20 m/s, then flying 1.5 m
     over it; released release_after_s after the release height. Returns (pilot, trace, events)."""
     p = T.TugPilot(route, (0.0, 0.0, 101.5), (heading, 11.0, 0.0), 100.0, tow_kmh=110.0, release_m=release_m)
     inp = T.TugInputs()
     inp.wind_e, inp.wind_n = wind
     inp.ground_u = 100.0
-    inp.target = target
     trace, events = [], []
     t = 0.0
     top_at = None
@@ -125,15 +124,6 @@ def test_rocks_then_releases_the_glider():
     rocking = [row[7] for row in trace[top:] if row[1] == T.TOWING]
     assert max(rocking) > 8.0 and min(rocking) < -8.0
     assert p.phase == T.PARKED
-
-
-def test_circles_under_its_cloud():
-    cloud = (800.0, 3000.0)
-    p, trace, _ = fly("clouds", target=cloud, release_after_s=120.0)
-    after = [row for row in trace if row[1] == T.TOWING and row[4] > 650.0]
-    dist = [math.hypot(row[2] - cloud[0], row[3] - cloud[1]) for row in after]
-    assert dist and max(dist[-1000:]) < 2 * T.CIRCLE_AT_M
-    assert min(dist) < T.CIRCLE_R_M + 150.0
 
 
 def test_abandoned_take_off_stops_on_the_runway():

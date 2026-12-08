@@ -79,7 +79,9 @@ def typical_core(field, frame, drift, lat, lon, top_m, t, wstar, zi, is_spot=Non
     """The core a pilot meets (m/s): the median, over the thermals alive within the field's range
     that a cloud spot of X-Plane's cloud map fired (all of them with no map), of the lift at each
     one's centre, read as `choose` reads them, halfway up each thermal's own layer, with the sink
-    of the air around and each one's age, gains and area in it. None with none.
+    of the air around and each one's age and gains in it. None with none. A cloud spot's thermal
+    has no good or bad area in it (`CloudMap` does not read them); with no map, the random
+    field's thermals do.
 
     The menu said the plan's core before (`xpsky.SkyPlan.core_per_wstar`: a thermal of median
     strength, mature, with no sink around it), and in Juan Luis's flights of 2026-12-07 the cores
