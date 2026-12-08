@@ -109,7 +109,7 @@ DATA = {
 }
 
 
-XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty (under study)" for level in ("low", "medium", "high")]
+XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty" for level in ("low", "medium", "high")]
 OWN_STYLES = "xp-gliding-cloud-styles"  # in the fake X-Plane's folder, for the pilot's cloud styles
 ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.computer",
                    "xp_gliding.adapter.styles",
@@ -3372,9 +3372,9 @@ def cumulus_weather(data, base_msl=2500.0, cover=0.4, where="aircraft"):
 def test_xplanes_sky_reads_the_weather_and_lays_the_sky_out_in_it(plugin):
     pi, xp, data = plugin
     cumulus_weather(data)
-    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty")
     assert pi.settings.xpsky_level == 2 and saved(pi)["xpsky_level"] == 2
-    assert checked(xp, "Kind of flight") == ["X-Plane's sky, medium difficulty (under study)"]
+    assert checked(xp, "Kind of flight") == ["X-Plane's sky, medium difficulty"]
     slow_frame(pi, data)
     inj = pi.injector
     assert inj.plan is not None and inj.plan.level == "medium"
@@ -3484,7 +3484,7 @@ def test_config_with_both_kinds_flies_xplanes_sky(with_hotspots):
     pi.use_hotspots()
     slow_frame(pi, data)
     assert pi.injector.hotspots is None and pi.injector.plan is not None
-    assert checked(xp, "Kind of flight") == ["X-Plane's sky, low difficulty (under study)"]
+    assert checked(xp, "Kind of flight") == ["X-Plane's sky, low difficulty"]
 
 
 # --- X-Plane's sky, stage 4: X-Plane's cloud map (RADR) in the plugin, with a fake socket ---------
@@ -3568,7 +3568,7 @@ def cloud_map(plugin, monkeypatch):
     xp.getWeatherAtLocation = weather_at
     cumulus_weather(data)
     cumulus_weather(data, where="region")  # the pilot's setting, reached
-    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty")
     return env
 
 
@@ -4422,7 +4422,7 @@ def test_a_weather_change_cut_short_still_brings_its_own_rate(cloud_map, how):
     weather_looked_at(env)
     assert pi.sky_change is not None
     if how == "level":
-        choose(env.xp, "Kind of flight", "X-Plane's sky, low difficulty (under study)")
+        choose(env.xp, "Kind of flight", "X-Plane's sky, low difficulty")
     else:
         pi.settings.enabled = False
         tick(env)
@@ -4449,7 +4449,7 @@ def test_a_weather_changed_in_a_normal_flight_brings_its_own_rate_to_x_planes_sk
     pilot_sets_cumulus(env, 3000.0)  # real weather turned on, rate 0
     env.data["sim/weather/region/weather_source"] = 1
     tick(env, seconds=pi.guard.period_s + 0.5, slow=True)
-    choose(env.xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    choose(env.xp, "Kind of flight", "X-Plane's sky, medium difficulty")
     tick(env, slow=True)
     module = sys.modules["xp_gliding.adapter.plugin"]
     assert until(env, lambda: pi.injector.plan is not None and pi.injector.plan.rate_ms is None,
@@ -4714,7 +4714,7 @@ def test_the_tug_never_flies_to_a_cloud_a_normal_flight_left_behind(plugin):
     fill_sky(pi, data)
     assert pi.clouds.catalog.started and pi.tug_cloud() is not None
     cumulus_weather(data)
-    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty (under study)")
+    choose(xp, "Kind of flight", "X-Plane's sky, medium difficulty")
     slow_frame(pi, data)
     assert pi.injector.plan is not None and pi.clouds.catalog.started
     assert pi.tug_cloud() is None

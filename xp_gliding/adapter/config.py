@@ -58,7 +58,7 @@ DEFAULTS = {
     # A hotspot flight: a file's name in Output/xp-gliding/hotspots/, whose hotspots are the only
     # thermals (engine/hotspots.py); "" for a normal flight. A file not there gives a normal flight.
     "hotspots": "",
-    # X-Plane's sky (engine/xpsky.py), the third kind of flight, under study: X-Plane draws the clouds
+    # X-Plane's sky (engine/xpsky.py), the third kind of flight: X-Plane draws the clouds
     # and the thermals are laid out in its weather. 0: not chosen; 1, 2, 3: low, medium and high
     # difficulty. It comes before a hotspot flight when config.json has both.
     "xpsky_level": 0,

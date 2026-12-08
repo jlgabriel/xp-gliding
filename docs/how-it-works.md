@@ -76,7 +76,7 @@ In wind shear, the wind at the glider carries the sky. It keeps a glider with it
 
 ## X-Plane's sky
 
-A third kind of flight, beside the normal one and the hotspot flight, and still under study: X-Plane draws the clouds and owns the weather, and the plugin reads that weather and lays its thermals out in it. The question it answers is not which thermals the weather would really hold, which no plugin can know, but which thermals can be put in it so that it flies and looks reasonable: the weather's numbers set the bounds and the day's character, and the sky is laid out for flying inside them. The plugin draws no clouds, writes nothing to the weather but X-Plane's thermal rate, and uses the same engine, lift, wind drift and instruments as the other kinds of flight.
+A third kind of flight, beside the normal one and the hotspot flight: X-Plane draws the clouds and owns the weather, and the plugin reads that weather and lays its thermals out in it. The question it answers is not which thermals the weather would really hold, which no plugin can know, but which thermals can be put in it so that it flies and looks reasonable: the weather's numbers set the bounds and the day's character, and the sky is laid out for flying inside them. The plugin draws no clouds, writes nothing to the weather but X-Plane's thermal rate, and uses the same engine, lift, wind drift and instruments as the other kinds of flight.
 
 ### The day from the weather
 

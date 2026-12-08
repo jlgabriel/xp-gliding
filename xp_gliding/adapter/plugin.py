@@ -54,7 +54,7 @@ Commands (also in the menu):
   xp_gliding/view/from_above   the view from high above the glider, straight down at the clouds,
                                the nose up; again, or any view of X-Plane's, back (`xpio.SkyView`)
   xp_gliding/xpsky/read        read X-Plane's weather and say back what it means for X-Plane's sky,
-                               the mode under study in which X-Plane draws the clouds
+                               the kind of flight in which X-Plane draws the clouds
                                (`engine/xpsky.py`; the menu's two last lines, the log, a voice)
   xp_gliding/tow/rope/toggle   our tow rope over X-Plane's aerotow, or X-Plane's straight line
                                (on by default; `tow.py`, two flight loops of its own)
@@ -163,7 +163,7 @@ HOTSPOTS_TITLE = "Kind of flight"
 INSTRUMENT_TITLE = "Instrument"
 NORMAL_FLIGHT_LABEL = "Normal flight"
 # X-Plane's sky, the third kind of flight (engine/xpsky.py): one item per level, 1-3.
-XPSKY_LABELS = tuple(f"X-Plane's sky, {level} difficulty (under study)" for level in XPSKY_LEVELS)
+XPSKY_LABELS = tuple(f"X-Plane's sky, {level} difficulty" for level in XPSKY_LEVELS)
 READ_SKY_LABEL = "Read X-Plane's weather (X-Plane's sky, first step)"
 SKY_VIEW_LABEL = "Look at the clouds from above"
 SKY_LINES = ("X-Plane's weather: not read yet", " ")  # the two lines above the status line
