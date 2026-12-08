@@ -192,7 +192,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings: the switches with a dot where they are on, then the submenus from Instrument to Hotspot flight, with Tow route open and Towards the clouds ticked, and the status line at the bottom](images/menu.png)
+![The XP-Gliding menu with its default settings and X-Plane's sky at medium difficulty: the switches with a dot where they are on, then the submenus from Instrument to Kind of flight, with Kind of flight open and X-Plane's sky, medium difficulty ticked, and at the bottom the two lines on X-Plane's weather and the status line](images/menu.png)
 
 | Item | What it does | Command |
 | --- | --- | --- |
