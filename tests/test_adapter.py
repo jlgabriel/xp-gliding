@@ -949,3 +949,71 @@ def test_without_the_weather_a_new_sky_stands_on_the_ground_under_the_aircraft()
     s.msl_m = 1100.0
     inj_.slow_update(s)
     assert inj_.heights.level_m == pytest.approx(600.0 + inj_.heights.span_m)
+
+
+# --- the kick's clock -----------------------------------------------------------
+
+class _Steps:
+    """Stands in for the kick's filter and the edge's bumps: keeps the dt of each step."""
+
+    def __init__(self):
+        self.dts = []
+
+    def step(self, *args):
+        self.dts.append(args[-2] if len(args) == 3 else args[-1])  # kick: (w, dt, tau)
+        return 0.0
+
+    def reset(self):
+        pass
+
+
+def _kick_dts(monkeypatch, sim_per_wall, frames=150, frame_s=1.0 / 60.0, quantum=0.0):
+    """The kick's and the bumps' dt over `frames` frames at `sim_per_wall` time acceleration."""
+    import types
+
+    from xp_gliding.adapter import core
+    wall = [100.0]
+    monkeypatch.setattr(core, "time", types.SimpleNamespace(perf_counter=lambda: wall[0]))
+    inj_ = injector()
+    inj_.kick, inj_.turbulence = _Steps(), _Steps()
+    s = state()
+    t0 = s.sky_t_s
+    for k in range(frames):
+        wall[0] = 100.0 + k * frame_s
+        t = t0 + k * frame_s * sim_per_wall
+        s.sky_t_s = round(t / quantum) * quantum if quantum else t
+        inj_._kick(s, 1.0, 1.0, 1.0, 1.0)
+    return inj_, inj_.kick.dts, inj_.turbulence.dts
+
+
+def test_at_1x_the_kick_steps_on_the_wall_clock(monkeypatch):
+    # The sky's clock in single precision's 3.9 ms steps at 19:00 UTC: still read as 1x.
+    _, kick, bumps = _kick_dts(monkeypatch, 1.0, quantum=2.0 ** -8)
+    assert kick[0] == 0.0
+    assert all(dt == pytest.approx(1.0 / 60.0) for dt in kick[1:])
+    assert bumps == kick
+
+
+def test_at_2x_the_kick_steps_on_simulated_time_after_a_second(monkeypatch):
+    inj_, kick, bumps = _kick_dts(monkeypatch, 2.0, quantum=2.0 ** -8)
+    assert inj_.sim_rate.rate == pytest.approx(2.0, rel=0.01)
+    assert all(dt == pytest.approx(1.0 / 60.0) for dt in kick[1:60])  # measuring
+    assert all(dt == pytest.approx(2.0 / 60.0, rel=0.01) for dt in kick[61:])
+    assert bumps == kick
+
+
+def test_a_clock_set_by_hand_or_a_pause_leaves_the_rate_alone():
+    from xp_gliding.adapter.core import SimRate
+    r = SimRate()
+    r.update(0.0, 1000.0)
+    assert r.update(1.0, 1004.0) == 4.0
+    r.update(2.0, 1004.0 + 3600.0)  # the pilot set the clock an hour on
+    assert r.rate == 4.0
+    r.update(3.0, 1004.0 + 3600.0 - 7200.0)  # and back
+    assert r.rate == 4.0
+    r.update(4.0, math.nan)
+    assert r.rate == 4.0
+    # A pause: the restart after the gap measures from after it, not across it.
+    r.restart()
+    r.update(30.0, 9000.0)
+    assert r.update(31.0, 9001.0) == 1.0

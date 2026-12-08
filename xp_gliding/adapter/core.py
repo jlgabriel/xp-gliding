@@ -109,6 +109,12 @@ WEATHER_KEEP_M = 100.0  # a later base closer than this to the one in use is not
 # sky): more, or a value that is not a number, is a fault, and no force is better than a wrong one.
 MAX_LIFT_MS = 50.0
 MAX_KICK_GAP_S = 0.25  # frames further apart than this (a pause, a hitch) start the kick over
+# X-Plane's time acceleration, as `SimRate` measures it: over this long a wall clock, within
+# SIM_RATE_SNAP of 1 read as 1 (the sky's clock is single precision: 4 ms steps by day), and
+# above MAX_SIM_RATE, or not above 0, a clock set by hand rather than a rate.
+SIM_RATE_WINDOW_S = 1.0
+SIM_RATE_SNAP = 0.03
+MAX_SIM_RATE = 32.0
 
 
 def wind_layers(altitudes_msl_m, speeds_kt, from_deg, ground_m):
@@ -325,6 +331,43 @@ class NativeThermalGuard:
         self._renewing = False
 
 
+class SimRate:
+    """Simulated seconds per wall second: X-Plane's time acceleration (2x, 4x), or less than 1
+    when X-Plane slows its clock at a low frame rate.
+
+    The kick and the edge's bumps step on the wall clock (`time.perf_counter`, fine-grained), and
+    their filters and gradients are in simulated seconds, so their frame's dt is the wall's
+    times this. Measured from the sky's clock, already read each frame, over a second of wall
+    clock: no dataref more, and the sky's single-precision clock (4 ms steps by day) is precise
+    enough over a second but not over a frame. A change of acceleration is followed a second
+    later; a clock set by hand gives no rate and the last is kept; `restart` after a pause, a
+    replay or a hitch, which stop the sky's clock but not the wall's.
+    """
+
+    __slots__ = ("rate", "_wall0", "_sim0")
+
+    def __init__(self):
+        self.rate = 1.0
+        self._wall0 = self._sim0 = None
+
+    def restart(self):
+        """Measure afresh from the next frame, keeping the rate in use until then."""
+        self._wall0 = self._sim0 = None
+
+    def update(self, wall_s, sim_s):
+        """The rate for this frame, from the wall clock and the sky's (both in seconds)."""
+        if self._wall0 is None or not math.isfinite(sim_s):
+            self._wall0, self._sim0 = wall_s, sim_s
+            return self.rate
+        span = wall_s - self._wall0
+        if span >= SIM_RATE_WINDOW_S:
+            rate = (sim_s - self._sim0) / span
+            if 0.0 < rate <= MAX_SIM_RATE:
+                self.rate = 1.0 if abs(rate - 1.0) <= SIM_RATE_SNAP else rate
+            self._wall0, self._sim0 = wall_s, sim_s
+        return self.rate
+
+
 class WeatherBase:
     """The cloud base from X-Plane's weather, read when a sky begins and once more later.
 
@@ -402,6 +445,7 @@ class Injector:
         self.geometry = None
         self.kick = inj.HighPass()  # what changes in the lift, for the kick (sharper edges)
         self._kick_t = None  # time.perf_counter of the kick's last frame
+        self.sim_rate = SimRate()  # the kick's simulated seconds per wall second
         self.turbulence = EdgeTurbulence()  # how strong the edge's bumps are where the glider is
         self.turb_ms = 0.0  # their amplitude, last frame: published
         self.set_geometry(geometry)
@@ -763,13 +807,16 @@ class Injector:
         force's, from the smooth lift.
         """
         # perf_counter, not monotonic: on Windows Python 3.12's monotonic ticks every 15.6 ms,
-        # so at 60 fps a frame's dt read 15.6 or 31.2 ms, and above 64 fps often 0.
+        # so at 60 fps a frame's dt read 15.6 or 31.2 ms, and above 64 fps often 0. Turned into
+        # simulated seconds, so that 2x or 4x time acceleration does not steepen the edges.
         now = time.perf_counter()
-        dt = 0.0 if self._kick_t is None else now - self._kick_t
+        wall = 0.0 if self._kick_t is None else now - self._kick_t
         self._kick_t = now
-        if dt > MAX_KICK_GAP_S:
+        if wall > MAX_KICK_GAP_S:
             self.kick.reset()
             self.turbulence.reset()
+            self.sim_rate.restart()
+        dt = wall * self.sim_rate.update(now, s.sky_t_s)
         span = self.geometry.span_m
         amp = self.turbulence.step(wc, inj.span_gradient(wl, wr, span), s.tas_ms, dt)
         self.turb_ms = amp
@@ -787,6 +834,7 @@ class Injector:
         self.kick.reset()
         self.turbulence.reset()
         self._kick_t = None
+        self.sim_rate.restart()
         self.turb_ms = 0.0
         return 0.0, 0.0
 
