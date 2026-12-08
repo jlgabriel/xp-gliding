@@ -8,7 +8,7 @@ from PIL import Image
 
 from xp_gliding.engine import markers as mk
 from xp_gliding.engine import updraft
-from xp_gliding.engine.field import FieldConfig, LOW_HEIGHT_M, ThermalField
+from xp_gliding.engine.field import FieldConfig, ThermalField, height_over_floor
 from xp_gliding.engine.geo import LocalFrame
 
 KHOB = (32.6875, -103.2170)
@@ -200,5 +200,7 @@ def test_a_glider_high_over_a_deep_valley_still_gets_markers(field):
                                params=mk.MarkerParams(min_core_ms=-10.0))
     assert chosen
     th = chosen[0].thermal
-    core, _ = mk.core_of(th, LOW_HEIGHT_M, NOON, WSTAR, ZI, field.environment_sink(LOW_HEIGHT_M, WSTAR, ZI))
+    zt = height_over_floor(z, ground, 3000.0, field.config.sky.cloud_base_zzi * ZI)
+    assert 0.0 < zt < ZI
+    core, _ = mk.core_of(th, zt, NOON, WSTAR, ZI, field.environment_sink(zt, WSTAR, ZI))
     assert chosen[0].core_ms == pytest.approx(core)

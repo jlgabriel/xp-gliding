@@ -187,6 +187,12 @@ class FixedDrift:
     def to_ground(self, lat, lon):
         return lat + self.dlat_deg, lon + self.dlon_deg
 
+    def to_ground_at(self, lat, lon, t_s):
+        """As `AirDrift.to_ground_at` (the clouds' heights ask it since their whole drift counts),
+        right in calm air only: this stand-in knows no time, so with wind it says where the point
+        is as the flight starts."""
+        return self.to_ground(lat, lon)
+
 
 class RaisedPlace:
     """Where to start, for a thermal whose cloud is raised, and what this oracle knows about it."""

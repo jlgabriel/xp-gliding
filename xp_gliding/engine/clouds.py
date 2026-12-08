@@ -52,8 +52,8 @@ Pure Python: no `xp`. `CloudPlanner.step` returns what to do, the adapter does i
 
 import math
 
-from .field import (CARRIER_MIN_FLUX, CARRIER_MIN_LIFE_S, DECAY_FRACTION, HOTSPOT_KEY, FieldConfig,
-                    generate_tile, hotspot_keys, smoothstep, tile_reach)
+from .field import (BASE_MARGIN_M, CARRIER_MIN_FLUX, CARRIER_MIN_LIFE_S, DECAY_FRACTION, HOTSPOT_KEY,
+                    FieldConfig, generate_tile, hotspot_keys, smoothstep, tile_reach)
 from .geo import radii_of_curvature, wrap_lon_deg
 from .hotspots import RADIUS_M as HOTSPOT_RADIUS_M
 from .rng import hash_key
@@ -68,8 +68,8 @@ SCALE_WR = 1.7
 # cloud is now about 850 m wide and 420 m tall, the biggest no longer over 1.
 CLOUD_SIZE = 0.7
 SCALE_RANGE = (0.6 * CLOUD_SIZE, 1.4 * CLOUD_SIZE)
-# The height of a cloud. First guesses.
-BASE_MARGIN_M = 300.0
+# The height of a cloud. First guesses. BASE_MARGIN_M (the least a cloud's base stands over the
+# ground under it) is the field's, which reads the sink between thermals by it.
 GROUND_STEP_M = 1000.0  # the ground is read this far apart along a cloud's drift
 CLOUD_HALF_WIDTH_M = 500.0  # at scale 1, as `tools/make_cloud_objs.py` draws it
 SHADE_MIN_SCALE = 0.3  # the smallest a shaded cloud is drawn, against the object's size

@@ -256,14 +256,21 @@ def one_thermal(floor_m=None, zi=2000.0):
 
 def test_the_height_in_a_thermal_comes_from_its_floor():
     th = f.Thermal(LAT, LON, 0.0, 2000.0, 1.0, 1.0)
-    assert f.height_in_thermal(th, 800.0, 1500.0) == 800.0  # no floor
+    span = 1500.0  # its cloud's base over its floor
+    assert f.height_in_thermal(th, 800.0, 1500.0, span) == 800.0  # no floor
     th.floor_m = 500.0
-    assert f.height_in_thermal(th, 800.0, None) == 800.0  # no ground
-    assert f.height_in_thermal(th, 800.0, 1500.0) == 1800.0  # high ground
-    assert f.height_in_thermal(th, 800.0, 500.0) == 800.0  # on the flat, exactly
-    assert f.height_in_thermal(th, 800.0, 100.0) == 400.0  # a valley under the floor
-    assert f.height_in_thermal(th, 800.0, -1000.0) == f.LOW_HEIGHT_M  # deeper than the climb
-    assert f.height_in_thermal(th, 50.0, -1000.0) == 50.0  # never above the glider's own height
+    assert f.height_in_thermal(th, 800.0, None, span) == 800.0  # no ground
+    assert f.height_in_thermal(th, 800.0, 1500.0, span) == 1800.0  # high ground
+    assert f.height_in_thermal(th, 800.0, 500.0, span) == 800.0  # on the flat, exactly
+    # A valley 1500 m under the floor: its 3000 m up to the base read as the floor's 1500 m.
+    assert f.height_in_thermal(th, 800.0, -1000.0, span) == pytest.approx(400.0)
+    assert f.height_in_thermal(th, 3000.0, -1000.0, span) == pytest.approx(span)  # at the base
+    assert f.height_in_thermal(th, 50.0, -1000.0, span) == pytest.approx(25.0)
+    # Neon's audit (T6): it was held at 100 m from 100 m up to 1600 m; now it climbs all the way.
+    heights = [f.height_in_thermal(th, z, -1000.0, span) for z in range(100, 1700, 100)]
+    assert all(b > a for a, b in zip(heights, heights[1:]))
+    # And meets the floor's with no step: a valley 1 mm deep is the flat.
+    assert f.height_in_thermal(th, 800.0, 499.999, span) == pytest.approx(800.0, abs=1e-3)
 
 
 def test_with_the_floor_on_the_ground_no_floor_or_no_ground_the_lift_is_the_same():
@@ -315,21 +322,42 @@ def test_at_its_clouds_base_the_lift_over_a_hill_is_what_it_is_on_the_flat():
     over_flat = flat.lift_at(0.0, 0.0, base - 1000.0, t, WSTAR, zi, 1000.0)
     z_hill = base + 1300.0 - 2400.0  # over ground of 2400 m, near the cloud
     over_hill = hill.lift_at(0.0, 0.0, z_hill, t, WSTAR, zi, 2400.0)
-    # All but the sink between thermals, which stays with the height above the ground.
+    # All but the sink between thermals, which with no sky floor stays with the height above the ground.
     own = over_flat - flat.environment_sink(base - 1000.0, WSTAR, zi)
     assert over_hill - hill.environment_sink(z_hill, WSTAR, zi) == pytest.approx(own)
+    # With the sky's floor that sink is read from it too, and the whole lift is the flat's (T6):
+    # a hill so high that its cloud is raised to the margin over it, as `clouds.cloud_base_m` does.
+    span = flat.config.sky.cloud_base_zzi * zi  # the field's own sky, not this test's 0.75
+    ridge = 1000.0 + span + 700.0
+    raised, _ = one_thermal(floor_m=ridge + f.BASE_MARGIN_M - span, zi=zi)
+    flat.floor_m = raised.floor_m = 1000.0
+    z_flat = 0.9 * span
+    z_ridge = z_flat - (span - f.BASE_MARGIN_M)
+    assert z_ridge > 0.0
+    assert raised.lift_at(0.0, 0.0, z_ridge, t, WSTAR, zi, ridge) == pytest.approx(
+        flat.lift_at(0.0, 0.0, z_flat, t, WSTAR, zi, 1000.0))
 
 
-def test_in_a_valley_deeper_than_the_level_the_lift_is_as_at_the_low_height():
+def test_in_a_valley_deeper_than_the_level_the_thermal_is_drawn_out_to_its_base():
+    """Neon's audit (T6): the lift was the same from 100 m up to the floor + 100 m."""
     zi = 2000.0
     t = 1000.0
     field, _ = one_thermal(floor_m=2000.0, zi=zi)
-    low, _ = one_thermal(zi=zi)
-    z = 800.0
-    lift = field.lift_at(0.0, 0.0, z, t, WSTAR, zi, 500.0)
-    own = low.lift_at(0.0, 0.0, f.LOW_HEIGHT_M, t, WSTAR, zi) - low.environment_sink(f.LOW_HEIGHT_M, WSTAR, zi)
-    assert lift - field.environment_sink(z, WSTAR, zi) == pytest.approx(own)
-    assert lift > 0.0
+    flat, _ = one_thermal(zi=zi)
+    field.floor_m = 2000.0  # the sky's floor too, so the sink between is read as the thermal is
+    span = field.config.sky.cloud_base_zzi * zi
+    deep = 1500.0  # ground at 500 m
+
+    def own(fld, z, ground=None):
+        zt = z if ground is None else f.height_over_floor(z, ground, 2000.0, span)
+        return fld.lift_at(0.0, 0.0, z, t, WSTAR, zi, ground) - fld.environment_sink(zt, WSTAR, zi)
+
+    # Halfway up and at the base, as halfway up and at the base on the flat.
+    for share in (0.5, 0.95):
+        assert own(field, share * (deep + span), 500.0) == pytest.approx(own(flat, share * span))
+    lifts = [own(field, float(z), 500.0) for z in range(100, 1700, 100)]
+    assert max(lifts) - min(lifts) > 1.0
+    assert all(w > 0.0 for w in lifts)
 
 
 def test_no_jump_where_a_valley_meets_the_floor():
@@ -367,3 +395,24 @@ def test_the_tiles_wanted_cover_the_range_up_to_the_limit_and_shrink_beyond_it()
     assert f.tile_reach(10000.0, 0.02, lat - 1.0)[1] < f.tile_reach(10000.0, 0.02, lat)[1]
     assert f.tile_reach(10000.0, 0.02, lat + 5.0) == f.tile_reach(10000.0, 0.02, lat)
     assert f.tile_reach(10000.0, 0.02, -lat - 5.0) == f.tile_reach(10000.0, 0.02, -lat)
+
+
+def test_the_sink_between_thermals_reads_its_height_from_the_skys_floor():
+    """Neon's audit (T6): over a ridge near the base the sink was the one of low down, and over
+    a valley deeper than the layer it stopped short under the base."""
+    zi = 2000.0
+    t = 1000.0
+    field, _ = one_thermal(zi=zi)
+    far = (9000.0, 9000.0)  # no thermal near: only the sink between them
+    span = field.config.sky.cloud_base_zzi * zi
+    field.floor_m = 1000.0
+    # Over a ridge 1000 m above the floor, 400 m up: the sink of 1400 m over the floor.
+    assert field.lift_at(*far, 400.0, t, WSTAR, zi, 2000.0) == pytest.approx(field.environment_sink(1400.0, WSTAR, zi))
+    assert field.lift_at(*far, 400.0, t, WSTAR, zi, 2000.0) != pytest.approx(field.environment_sink(400.0, WSTAR, zi))
+    # Over a valley 900 m under it, 2000 m up (zi over that ground, still under the base): some sink.
+    z_air = f.height_over_floor(2000.0, 100.0, 1000.0, span)
+    assert z_air < span
+    assert field.lift_at(*far, 2000.0, t, WSTAR, zi, 100.0) == pytest.approx(field.environment_sink(z_air, WSTAR, zi))
+    assert field.lift_at(*far, 2000.0, t, WSTAR, zi, 100.0) < 0.0
+    # On the floor's own ground, as before.
+    assert field.lift_at(*far, 700.0, t, WSTAR, zi, 1000.0) == pytest.approx(field.environment_sink(700.0, WSTAR, zi))

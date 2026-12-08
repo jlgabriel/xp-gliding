@@ -42,7 +42,7 @@ from replay_sky import FPM_TO_MS, load  # noqa: E402
 from replay_vario import KT_TO_KMH  # noqa: E402
 from xp_gliding.engine import updraft  # noqa: E402
 from xp_gliding.engine.clouds import CLOUD_HALF_WIDTH_M, CloudParams, carries_cloud, cloud_scale  # noqa: E402
-from xp_gliding.engine.field import (SKIES, SKY_NAMES, FieldConfig, ThermalField, height_in_thermal,  # noqa: E402
+from xp_gliding.engine.field import (SKIES, SKY_NAMES, FieldConfig, ThermalField,  # noqa: E402
                                       sky_time)
 from xp_gliding.engine.geo import LocalFrame  # noqa: E402
 from xp_gliding.engine.markers import core_of  # noqa: E402
@@ -117,7 +117,7 @@ def own_lift(th, field, e, n, z, t, wstar, zi, ground_m=None):
     """This one thermal's part of the lift at a point, as `ThermalField.lift_at` adds it."""
     if z <= 0.0:
         return 0.0
-    z = height_in_thermal(th, z, ground_m)
+    z = field.thermal_height(th, z, ground_m, zi)
     zi = th.zi(zi)  # its own depth (the daily cycle's depth)
     if z >= zi:
         return 0.0
@@ -135,7 +135,7 @@ def ceiling_agl(th, field, sink, t, z_from, wstar, zi, ground_m=None):
     z = max(z_from, CEILING_STEP_M)
     zit = th.zi(zi)  # its own depth (the daily cycle's depth)
     while True:
-        zt = height_in_thermal(th, z, ground_m)
+        zt = field.thermal_height(th, z, ground_m, zi)
         if zt >= zit:
             return z - (zt - zit)
         core, _ = core_of(th, zt, t, wstar, zi, field.environment_sink(zt, wstar, zit))
@@ -238,7 +238,7 @@ def read_climb(log, sky_t, e, n, frame, a, b, seed, day, sky, wstar, zi, cycle=F
     c.base, c.base_from, c.ceiling_msl, c.phase, c.half_width = None, "", None, "", None
     if best is None:
         return c
-    z_mid = height_in_thermal(best, float(np.mean(agl[rows])), float(np.mean(ground[rows])) if has_floors else None)
+    z_mid = field.thermal_height(best, float(np.mean(agl[rows])), float(np.mean(ground[rows])) if has_floors else None, zi)
     c.core, _ = core_of(best, z_mid, mid, wstar, zi, field.environment_sink(z_mid, wstar, best.zi(zi)))
     c.phase = phase_of_life(best, mid)
     c.ceiling_msl = (elev[b] - agl[b]) + ceiling_agl(best, field, c.sink, sky_t[b], agl[b], wstar, zi, ground[b])

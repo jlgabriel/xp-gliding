@@ -135,9 +135,10 @@ HOTSPOT_MARGIN_M = 500.0  # a hotspot's thermals start within 250 m of it (`hots
 # of hotspots packed close under a high base could pass it: there the sink stays as at this share.
 MAX_SINK_FRAC = 0.5
 
-# Below a thermal's floor, in a valley deeper than the sky's level: lift as at this height (m),
-# so a thermal still comes from the ground under it, weakly, and nothing jumps at the floor.
-LOW_HEIGHT_M = 100.0
+# The least a cloud's base stands over the ground under its drift (`clouds.cloud_base_m`), first
+# guess: over high ground the clouds, and the layer with them, are raised to it.
+BASE_MARGIN_M = 300.0
+
 
 
 def sky_time(zulu_s, local_s, lon_deg=None):
@@ -162,17 +163,38 @@ def sky_time(zulu_s, local_s, lon_deg=None):
     return local_s - offset
 
 
-def height_in_thermal(thermal, z, ground_m):
+def height_over_floor(z, ground_m, floor_m, span_m):
+    """The height Allen's profile is read at, for a point z metres over ground_m (m MSL), in a
+    layer whose height starts at floor_m (m MSL) and whose clouds' base is span_m over it.
+
+    Over ground at or above the floor, z from the floor: over a hill the lift is read higher up
+    and ends where it does on the flat. In a valley under the floor, the column from the valley's
+    ground up to the base is read as the floor's up to the base, drawn out over the extra depth:
+    the lift rises from the ground under it, and at the base it is what it is on the flat. Until
+    2026-12-08 the height there was held at 100 m from 100 m over the valley's ground up to 100 m
+    over the floor, a band as deep as the valley in which the lift did not change (Neon's audit of
+    the thermals, finding T6). With no floor, or no ground, it is z.
+    """
+    if floor_m is None or ground_m is None:
+        return z
+    rise = ground_m - floor_m
+    if rise >= 0.0:
+        return z + rise
+    if span_m <= 0.0:
+        return z
+    return z * span_m / (span_m - rise)
+
+
+def height_in_thermal(thermal, z, ground_m, span_m):
     """The height a thermal's profile is read at, for a point z metres over ground_m (m MSL).
 
     Allen's z is over flat ground, and the lift has to end where its cloud is, whatever the
-    ground under the glider is doing. So a thermal with a `floor_m` measures z from there.
-    The adapter sets it so that the cloud's base is at the sky's `cloud_base_zzi`: over any ground
-    the lift at a cloud's base is what it is on the flat. With no floor, or no ground, it is z.
+    ground under the glider is doing. So a thermal with a `floor_m` measures z from there
+    (`height_over_floor`). The adapter sets it so that the cloud's base is at the sky's
+    `cloud_base_zzi` of the thermal's zi, span_m over the floor (`ThermalField.thermal_height`
+    works it out): over any ground the lift at a cloud's base is what it is on the flat.
     """
-    if thermal.floor_m is None or ground_m is None:
-        return z
-    return max(z + (ground_m - thermal.floor_m), min(z, LOW_HEIGHT_M))
+    return height_over_floor(z, ground_m, thermal.floor_m, span_m)
 
 
 def smoothstep(x):
@@ -583,6 +605,9 @@ class ThermalField:
             self._flux_density += (self.spots.alive_per_km2(config.zi_m) * 1e-6 * MEAN_LIFE_FLUX
                                    * carrier_mean_flux(config) * sky.carrier_gain * sky.carrier_stretch ** 2)
         self._max_stretch = config.sky.max_stretch
+        # The sky's floor (m MSL), where the height of the air between thermals starts, as each
+        # thermal's `floor_m` starts its own: set from outside with theirs. None: z over the ground.
+        self.floor_m = None
         # The share of a full day's thermals alive, which scales the sink between them. 1 with
         # no sun; with it, set by `update`.
         self.sink_share = 1.0
@@ -768,6 +793,11 @@ class ThermalField:
     def alive(self, t):
         return [th for th in self.thermals() if th.birth <= t < th.death]
 
+    def thermal_height(self, thermal, z, ground_m, zi):
+        """`height_in_thermal` in this field, made for zi: the base is the sky's `cloud_base_zzi`
+        of the thermal's own zi over its floor."""
+        return height_in_thermal(thermal, z, ground_m, self.config.sky.cloud_base_zzi * thermal.zi(zi))
+
     def environment_sink(self, z, wstar, zi):
         """The sink of a full day at z, which each thermal's profile is drawn against. The air
         between thermals sinks at this times `sink_share`, at the zi of the moment."""
@@ -817,12 +847,21 @@ class ThermalField:
         wstar is the convective velocity of the moment (m/s) and zi the field's depth (m AGL),
         which each thermal reads at its own `depth`. ground_m is the
         ground's height MSL under the point: with it, a thermal with a floor is read at its
-        own height (`height_in_thermal`). The sink between thermals stays with z, and is
-        the one for the zi of the moment (`depth_share`).
+        own height (`height_in_thermal`), and the sink between thermals at the height over the
+        sky's floor (`floor_m`) as it would be read, raised over ground too high for it as the
+        clouds are, for the zi of the moment (`depth_share`).
+        Until 2026-12-08 that sink stayed with z: over a ridge near the base it was the sink of
+        low down, 0.12 m/s where the thermals around had 0.03 (Neon's audit, finding T6).
         """
         if zi <= 0.0 or z <= 0.0 or (z >= zi and ground_m is None):
             return 0.0
-        we = updraft.environment_sink(z, zi * self.depth_share, wstar, self._flux_density, MAX_SINK_FRAC)
+        zi_now = zi * self.depth_share
+        z_air = z
+        if ground_m is not None and self.floor_m is not None:
+            # Over ground higher than the layer allows, raised with the clouds (`BASE_MARGIN_M`).
+            span = self.config.sky.cloud_base_zzi * zi_now
+            z_air = height_over_floor(z, ground_m, max(self.floor_m, ground_m + BASE_MARGIN_M - span), span)
+        we = updraft.environment_sink(z_air, zi_now, wstar, self._flux_density, MAX_SINK_FRAC)
         # With floors a thermal can be at any height of its own, so the widest of them all.
         reach_z = z if ground_m is None else 0.999 * zi
         reach = updraft.influence_radius(reach_z, zi, RGAIN_RANGE[1]) * self._max_stretch
@@ -834,7 +873,8 @@ class ThermalField:
         total = we * self.sink_share * self.sink_gain
         ring = self.ring
         # Most thermals share a floor, the level's, and without the depth cycle a zi.
-        last_z, last_zi, last_we = z, zi * self.depth_share, we
+        base_zzi = self.config.sky.cloud_base_zzi
+        last_z, last_zi, last_we = z_air, zi_now, we
         for ix in range(cx - k, cx + k + 1):
             for iy in range(cy - k, cy + k + 1):
                 bucket = grid.get((ix, iy))
@@ -852,10 +892,10 @@ class ThermalField:
                     # Scale the whole perturbation, not wgain: Allen's stretch toward
                     # the environment sink (Eq. 23) leaves a residual of about |we|
                     # when wgain -> 0, which would jump at birth and death.
+                    zit = zi * th.depth
                     zt = z
                     if ground_m is not None and th.floor_m is not None:
-                        zt = height_in_thermal(th, z, ground_m)
-                    zit = zi * th.depth
+                        zt = height_in_thermal(th, z, ground_m, base_zzi * zit)
                     if zt >= zit:
                         continue  # above its own layer: nothing of it, nor of its sink
                     if zt != last_z or zit != last_zi:

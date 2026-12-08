@@ -37,7 +37,6 @@ Pure Python: no `xp`.
 import math
 
 from . import updraft
-from .field import height_in_thermal
 
 # Ring radii (m) that exist as objects, steps of sqrt(2): instances cannot be
 # scaled. They cover the core radius r1 of what passes `min_core_ms` with the
@@ -116,7 +115,7 @@ def select_markers(field, e, n, z, t, wstar, zi, shown=(), params=None, ground_m
         kept = th in shown
         if not kept and r > params.range_m:
             continue
-        zt = height_in_thermal(th, z, ground_m)
+        zt = field.thermal_height(th, z, ground_m, zi)
         core, r1 = core_of(th, zt, t, wstar, zi, field.environment_sink(zt, wstar, th.zi(zi)),
                            field.sink_share)
         if core < (params.keep_core_ms if kept else params.min_core_ms):

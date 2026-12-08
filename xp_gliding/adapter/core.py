@@ -737,6 +737,8 @@ class Injector:
             heights.reset()
             heights.span_m = base_zzi * zi
             heights.level_m = (weather.ground_m if from_weather else s.msl_m - s.agl_m) + heights.span_m
+            # The air between thermals reads its height from the same ground (`field.lift_at`).
+            self.field.floor_m = heights.level_m - heights.span_m
             cycle = self.field.cycle
             if self.blue:  # no thermal has a cloud of ours: each goes by the level
                 heights.blue = lambda th: True
