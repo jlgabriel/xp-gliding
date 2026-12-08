@@ -584,3 +584,72 @@ def test_in_wind_a_new_map_does_not_take_an_earlier_ones_places():
     calm = cm.CloudMap(lattice(shares), ONE, probe_m=2600.0)
     calm.adopt(old)
     assert calm._resolved
+
+
+# --- in wind a spot's thermals live shorter, so none ends far upwind of its cloud (Neon's T7) -----
+
+LIVES = (720.0, 1800.0)  # a spot's thermals' lives in calm: the field's, long enough for a cloud
+
+
+def made_in_wind(east_ms, north_ms, shares=None, level=ONE):
+    """A map made while X-Plane's clouds drift at (east_ms, north_ms), as the plugin makes it: its
+    sweep's frame already carried at that drift."""
+    drift = drifting(cm.CloudMap([], ONE), east_ms, north_ms, NOON - 20.0, NOON).drift
+    return cm.CloudMap(lattice(shares or {(0, 0): 0.5}), level, drift=drift)
+
+
+@pytest.mark.parametrize("cloud_ms", [0.0, 1.0, float("nan")])
+def test_in_calm_or_a_light_drift_the_spots_thermals_live_as_the_fields(cloud_ms):
+    assert cm.spot_lives(LIVES, cloud_ms, 0.0) == LIVES
+    assert cm.spot_lives(LIVES, 0.0, cloud_ms) == LIVES
+
+
+def test_in_wind_a_spots_thermal_ends_at_most_2_5_km_from_its_cloud():
+    for kt in (5.0, 10.0, 12.0, 15.0):
+        cloud = cm.CLOUD_DRIFT_FACTOR * kt * 0.5144  # X-Plane's clouds in a wind of kt at 900 m
+        lo, hi = cm.spot_lives(LIVES, 0.6 * cloud, -0.8 * cloud)  # whichever way
+        apart = 0.75 * kt * 0.5144  # the thermal goes with the air
+        assert hi * apart == pytest.approx(cm.SPOT_APART_M) or hi == cm.SPOT_LIFE_MIN_S
+        assert lo == pytest.approx(max(LIVES[0] * hi / LIVES[1], cm.SPOT_LIFE_MIN_S))
+    lo, hi = cm.spot_lives(LIVES, cm.CLOUD_DRIFT_FACTOR * 10.0 * 0.5144, 0.0)
+    assert 10.5 * 60.0 < hi < 11.0 * 60.0 and lo == cm.SPOT_LIFE_MIN_S  # 10 kt: 5 to 10.8 min
+    lo, hi = cm.spot_lives(LIVES, cm.CLOUD_DRIFT_FACTOR * 15.0 * 0.5144, 0.0)
+    assert 7.0 * 60.0 < hi < 7.5 * 60.0  # 15 kt: up to 7.2 min
+
+
+def test_in_a_gale_a_spots_thermals_still_live_allens_shortest():
+    assert cm.spot_lives(LIVES, 40.0, 0.0) == (cm.SPOT_LIFE_MIN_S, cm.SPOT_LIFE_MIN_S)
+
+
+def test_a_map_made_in_wind_keeps_its_spots_duty_with_shorter_lives():
+    c = config()
+    cloud = cm.CLOUD_DRIFT_FACTOR * 10.0 * 0.5144  # 10 kt
+    lo, hi = cm.spot_lives((cm.CARRIER_MIN_LIFE_S, c.lifetime_max_s), cloud, 0.0)
+    for duty in (0.9, 0.5):
+        m = made_in_wind(cloud, 0.0, level=(1, duty))
+        busy, lives = 0.0, []
+        for chunk in range(300, 330):
+            cycle = m.cycle_of(c, 0, chunk)
+            busy += sum(life for _, _, life in cycle)
+            lives += [life for _, _, life in cycle]
+        assert busy / (30 * 86400.0) == pytest.approx(duty, abs=0.06)
+        assert lo <= min(lives) and max(lives) <= hi
+
+
+def test_a_maps_lives_are_set_when_it_is_made_not_by_a_later_wind():
+    c = config()
+    calm = cm.CloudMap(lattice({(0, 0): 0.5}), ONE)
+    before = calm.cycle_of(c, 0, 305)
+    drifting(calm, 10.0, 0.0, NOON - 20.0, NOON)
+    assert calm.cycle_of(c, 0, 305) == before
+    assert max(life for _, _, life in before) > 1500.0  # the field's, up to 30 min
+
+
+def test_a_spots_short_lived_thermal_is_still_a_clouds():
+    c = config(f.SKIES["medium_carriers"].without_carriers())
+    m = made_in_wind(cm.CLOUD_DRIFT_FACTOR * 15.0 * 0.5144, 0.0)
+    got = [t for s in range(20, 60) for t in m.generate(c, 0, s)]
+    assert got
+    assert all(t.death - t.birth < cm.CARRIER_MIN_LIFE_S for t in got)
+    assert all(t.wgain * t.rgain * t.rgain >= f.CARRIER_MIN_FLUX for t in got)
+    assert len({t.wgain for t in got}) > len(got) // 2  # drawn, not the fallback's threshold

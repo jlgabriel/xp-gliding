@@ -93,7 +93,8 @@ from .computer import Computer
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
 from .core import AircraftState, Injection, Injector, NativeThermalGuard, wind_layers
-from ..engine.airstart import SPEED_MS, clouds_from, keep_cloud, pick_cloud, place_near, start_height_m, thermal_key
+from ..engine.airstart import (MIN_LEFT_S, SPEED_MS, clouds_from, keep_cloud, pick_cloud, place_near, spot_min_left_s,
+                                start_height_m, thermal_key)
 from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
@@ -2156,10 +2157,15 @@ class PythonInterface:
         frame = injector.frame
         if frame is None or getattr(s, "sky_t_s", None) is None:
             return None
+        left = MIN_LEFT_S
         if st.xpsky_level:
             if injector.plan is None or injector.spots is None or injector.field is None:
                 return None  # a blue day, or X-Plane's clouds not mapped yet: straight out
             thermals = injector.field.spot_thermals()
+            # Its thermals live shorter in wind; the earlier map's still alive (inherited) as long.
+            # Asking the full strength to last the flight there too left the tug flying straight
+            # out for 345 s at 15 kt: few thermals of 5-7 min passed.
+            left = spot_min_left_s(injector.spots.lives_of(injector.field.config)[0])
         else:
             catalog = self.clouds.catalog
             if not st.clouds_enabled or st.blue_day or catalog is None or not catalog.started:
@@ -2167,7 +2173,7 @@ class PythonInterface:
             thermals = self.clouds.thermals()
         drift, t = injector.drift, s.sky_t_s
         e, n = frame.to_enu(*drift.to_air(s.lat, s.lon))
-        th, _ = keep_cloud(thermals, kept, e, n, t, self.clouds.planner.params)
+        th, _ = keep_cloud(thermals, kept, e, n, t, self.clouds.planner.params, left)
         if th is None:
             return None
         lat, lon = drift.to_ground(*frame.to_latlon(th.e, th.n))

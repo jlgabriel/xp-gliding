@@ -20,7 +20,7 @@ import types
 import pytest
 
 from xp_gliding.engine.areas import factors as area_factors
-from xp_gliding.engine.airstart import KEEP_MARGIN_M, pick_cloud, thermal_key
+from xp_gliding.engine.airstart import KEEP_MARGIN_M, MIN_LEFT_S, pick_cloud, spot_min_left_s, thermal_key
 from xp_gliding.engine.clouds import SCALE_RANGE, carries_cloud, feeding_window, shade_keeps, thinning_from
 from xp_gliding.engine.field import INHERIT_KEY, SPOT_KEY, sky_named
 from xp_gliding.engine.geo import LocalFrame
@@ -4729,8 +4729,11 @@ def test_the_tug_flies_to_the_thermals_of_x_planes_clouds(cloud_map):
     inj, s = pi.injector, pi.state
     thermals = inj.field.spot_thermals()
     assert thermals
+    # In this 15 kt wind the map's thermals live 5-7 min: the tug asks less of them than 5 min left.
+    left = spot_min_left_s(inj.spots.lives_of(inj.field.config)[0])
+    assert left < MIN_LEFT_S
     th, _ = pick_cloud(thermals, *inj.frame.to_enu(*inj.drift.to_air(s.lat, s.lon)), s.sky_t_s,
-                       pi.clouds.planner.params)
+                       pi.clouds.planner.params, left)
     assert th is not None
     lat, lon = inj.drift.to_ground(*inj.frame.to_latlon(th.e, th.n))
     x, _, z = pi.launch_io.local_of(lat, lon)

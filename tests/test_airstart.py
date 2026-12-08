@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from xp_gliding.engine import airstart as a
 from xp_gliding.engine.clouds import CloudParams, thinning_from
 from xp_gliding.engine.field import Thermal
@@ -123,3 +125,15 @@ def test_at_santiago_the_first_clouds_come_late_in_the_morning():
     t = sky_time(local + 3 * 3600.0, local)
     when = a.clouds_from(cycle, -33.455, -70.549, t)
     assert 11 * 3600.0 <= local + (when - t) <= 12 * 3600.0  # about 10:10 solar
+
+
+def test_the_tug_asks_a_short_lived_cloud_thermal_for_half_its_full_strength():
+    assert a.spot_min_left_s(720.0) == pytest.approx(180.0)  # 0.2 to 0.7 of its life at full strength, half of it
+    assert a.spot_min_left_s(300.0) == pytest.approx(75.0)
+    assert a.spot_min_left_s(1800.0) == a.MIN_LEFT_S
+    # A 5 min thermal is worth flying to at some time of its life; with 5 min left asked, never.
+    th = Thermal(0.0, 0.0, 0.0, 300.0, 1.5, 1.5)
+    th.e, th.n = 0.0, 0.0
+    p = CloudParams()
+    assert not any(a.pick_cloud([th], 100.0, 0.0, t, p)[0] for t in range(0, 300, 5))
+    assert any(a.pick_cloud([th], 100.0, 0.0, t, p, a.spot_min_left_s(300.0))[0] for t in range(0, 300, 5))

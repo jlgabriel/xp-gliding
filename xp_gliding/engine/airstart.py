@@ -18,7 +18,7 @@ Pure Python: no `xp`.
 import math
 
 from .clouds import thinning_from
-from .field import RISE_FRACTION
+from .field import DECAY_FRACTION, RISE_FRACTION
 
 DISTANCE_M = 1500.0  # from the thermal's centre: about a minute's glide
 HEIGHT_SHARE = 0.6  # of the way from the ground to the cloud's base
@@ -28,6 +28,14 @@ SPEED_MS = 27.0  # about 97 km/h, the ASK 21's speed between thermals
 # The tug leaves the cloud it flies to for another only this much nearer: never one near its circle
 # (350 m round, 1.2 km at most), but a cloud near the field met on the way to a far one.
 KEEP_MARGIN_M = 1500.0
+
+
+def spot_min_left_s(shortest_life_s):
+    """The full strength a thermal of X-Plane's cloud map must have left for the tug to fly to it:
+    `MIN_LEFT_S`, or half the full-strength window of the map's shortest thermal if less. In wind
+    those thermals live 5-11 min (`cloudmap.spot_lives`), and a 5 min one is at full strength for
+    2.5 min: asked for 5 min left, the tug found no cloud at 15 kt."""
+    return min(MIN_LEFT_S, 0.5 * (1.0 - DECAY_FRACTION - RISE_FRACTION) * shortest_life_s)
 
 
 def pick_cloud(thermals, e, n, t, params, min_left_s=MIN_LEFT_S):

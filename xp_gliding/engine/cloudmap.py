@@ -50,7 +50,13 @@ that drifts with the clouds (`drift`, an `AirDrift` the adapter carries at their
 sweep on): its spots stay with their clouds, a thermal is born where its cloud is at its birth, and
 X-Plane is asked about the cloud where it is now. Once born, a thermal goes with the air, as every
 thermal does, so the glider circling it stays in it; its cloud runs on ahead of it, so an older
-thermal is upwind of its cloud (Juan Luis's choice, 2026-12-01: flyable first). A later sweep's map
+thermal is upwind of its cloud (Juan Luis's choice, 2026-12-01: flyable first). How far is set by
+its life: they part at the clouds' drift less the air's, 0.75 times the wind at 900 m, 2.3 km in 10
+min at 10 kt, and with lives up to 30 min many thermals ended kilometres upwind in clear sky while
+their cloud had none (Neon's audit, 2026-12-07, T7). So a map in wind shortens its thermals' lives
+(`spot_lives`), fixed when it is made from how its clouds drift then, so that one ends at most
+`SPOT_APART_M` from its cloud, never under `SPOT_LIFE_MIN_S`; the share of the time a spot works
+stays, so its thermals come as often as they are shorter. At 10 kt they live 5-11 min (were 12-30). A later sweep's map
 takes over for the births from when it is put in use (`t_from`); the thermals already born go on
 (`field.ThermalField.inherit`).
 
@@ -62,7 +68,7 @@ import math
 import time
 
 from . import sun
-from .field import Thermal
+from .field import CARRIER_MIN_LIFE_S, Thermal
 from .geo import wrap_lon_deg
 from .hotspots import HOTSPOT_STREAM, Hotspot, HotspotSet, _carrier_gains, chunk_of
 from .rng import SplitMix64, hash_key
@@ -92,6 +98,12 @@ SPOT_ZI_REF_M = 2000.0
 # X-Plane's clouds drift at this times the wind this high over the ground (E8).
 CLOUD_DRIFT_FACTOR = 1.75
 CLOUD_DRIFT_HEIGHT_M = 900.0
+# In wind a spot's thermal ends at most this far upwind of its cloud (`spot_lives`), and lives at
+# least this long: Allen's shortest, the field's default `lifetime_min_s`. 2.5 km gives the 6-10 min
+# Neon proposed at 12-15 kt (9.0 and 7.2 min), and about half the time a spot's thermal lives it is
+# within 1 km of its cloud, against 14-21 % at 10-15 kt with the field's lives.
+SPOT_APART_M = 2500.0
+SPOT_LIFE_MIN_S = 300.0
 KEEP_STREAM = 2  # part of the key of the stream that leaves a birth out in a deeper sky (`spot_keep`)
 
 
@@ -102,6 +114,21 @@ def cloud_drift(heights_m, east_ms, north_ms):
         return 0.0, 0.0
     east, north = layer_wind(CLOUD_DRIFT_HEIGHT_M, heights_m, east_ms, north_ms)
     return CLOUD_DRIFT_FACTOR * east, CLOUD_DRIFT_FACTOR * north
+
+
+def spot_lives(lives, cloud_e_ms, cloud_n_ms):
+    """(shortest, longest) life (s) of a cloud spot's thermals while X-Plane's clouds drift at
+    (cloud_e_ms, cloud_n_ms), from the field's `lives`. A thermal goes with the air and its cloud at
+    `CLOUD_DRIFT_FACTOR` times it, so they part at the cloud's speed times (1 - 1/factor); the
+    longest life is the time to part by `SPOT_APART_M`, the shortest shrinks with it in proportion,
+    neither under `SPOT_LIFE_MIN_S` nor longer than the field's. With our wind off the thermals stay
+    still and part from their clouds faster than this; that setting is for tests."""
+    lo, hi = lives
+    apart_ms = math.hypot(cloud_e_ms, cloud_n_ms) * (1.0 - 1.0 / CLOUD_DRIFT_FACTOR)
+    if not apart_ms * hi > SPOT_APART_M:  # calm, slow, or not a number: as the field's
+        return lo, hi
+    longest = max(SPOT_APART_M / apart_ms, SPOT_LIFE_MIN_S)
+    return min(max(lo * longest / hi, SPOT_LIFE_MIN_S), longest), longest
 
 
 def spot_keep(zi_m):
@@ -158,7 +185,8 @@ class CloudMap(HotspotSet):
     box: (lat, lon, half_lat_deg, half_lon_deg) the points were kept in; None: everywhere.
     drift: the `AirDrift` of the clouds since the sweep (its spots' places are where the clouds were
     then); None: a new one, still. Every place the map holds is in that frame; the ground's are
-    carried into it (`to_map`).
+    carried into it (`to_map`). How fast it drifts when the map is made sets its thermals' lives
+    for good (`cloud_ms`, `spot_lives`): a later wind is a later sweep's.
     """
 
     margin_m = MARGIN_M
@@ -178,6 +206,7 @@ class CloudMap(HotspotSet):
         self.probe_m = probe_m
         self.box = box
         self.drift = AirDrift() if drift is None else drift
+        self.cloud_ms = (self.drift.wind_e_ms, self.drift.wind_n_ms)  # its clouds' drift as made
         self.t_from = None  # births before this sky time are an earlier map's; None: all are this one's
         self.base_m = _median(spots.bases)
         self._resolved = {}  # (seed, day, spot key, chunk, n) -> (lat, lon) of the birth, or None
@@ -222,6 +251,10 @@ class CloudMap(HotspotSet):
         return alive if zi_m is None else alive * spot_keep(zi_m)
 
     # --- cycles and births ---------------------------------------------------------
+
+    def lives_of(self, config):
+        """Shorter in wind, so a thermal dies before it is far from its cloud (`spot_lives`)."""
+        return spot_lives(super().lives_of(config), *self.cloud_ms)
 
     def _cycle_rng(self, config, h, chunk):
         return SplitMix64(hash_key(config.seed, config.day, HOTSPOT_STREAM, SPOT_STREAM, CYCLE_STREAM,
@@ -279,7 +312,8 @@ class CloudMap(HotspotSet):
             if not self._sunlit(config, h, birth):
                 continue
             rng, places = self._draw(config, h, chunk, k)
-            wgain, rgain = _carrier_gains(rng, config, life)
+            # As a cloud's: drawn with the life the field would have given it, not the wind's.
+            wgain, rgain = _carrier_gains(rng, config, max(life, CARRIER_MIN_LIFE_S))
             found = self._place(config, h, chunk, k, places, loading=True)
             if found is None:
                 continue  # X-Plane has no cloud in this cell now: the blue field is there

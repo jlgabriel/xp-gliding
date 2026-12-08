@@ -182,7 +182,7 @@ class HotspotSet:
         thermal, in order, one after another, all within the day. Kept, as each of the day's
         slots asks for it."""
         h = self.hotspots[index]
-        life_lo, life_hi = _lives(config)
+        life_lo, life_hi = self.lives_of(config)
         key = (config.seed, config.day, index, chunk, life_lo, life_hi)
         found = self._cycles.get(key)
         if found is not None:
@@ -203,6 +203,10 @@ class HotspotSet:
             when += life
         self._cycles[key] = found
         return found
+
+    def lives_of(self, config):
+        """Its thermals' shortest and longest lives (s): the field's, long enough for a cloud."""
+        return _lives(config)
 
     def _cycle_rng(self, config, h, chunk):
         """The stream of a hotspot's cycle over day `chunk`."""
