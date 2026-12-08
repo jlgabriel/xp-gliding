@@ -161,7 +161,11 @@ REAL_WEATHER_SOURCE = 1  # `sim/weather/region/weather_source`: 0 preset, 1 real
 ENABLED_LABEL = "Enabled"
 CLOUD_STYLE_TITLE = "Cloud style"
 HOTSPOTS_TITLE = "Kind of flight"
-INSTRUMENT_TITLE = "Instrument"
+INSTRUMENT_TITLE = "Instruments"
+THERMALS_TITLE = "Thermals"
+CLOUDS_TITLE = "Clouds"
+AEROTOW_TITLE = "Aerotow"
+WINCH_TITLE = "Winch"
 NORMAL_FLIGHT_LABEL = "Normal flight"
 # X-Plane's sky, the third kind of flight (engine/xpsky.py): one item per level, 1-3.
 XPSKY_LABELS = tuple(f"X-Plane's sky, {level} difficulty" for level in XPSKY_LEVELS)
@@ -745,7 +749,7 @@ class PythonInterface:
              self.on_toggle, "thermals_enabled", "Thermals"),
             (xp.createCommand("xp_gliding/edge/toggle",
                               "XP-Gliding: sharper thermal edges on/off (a kick, a sink ring, more sink)"),
-             self.on_toggle, "edge_enabled", "Sharper thermal edges (experiment)"),
+             self.on_toggle, "edge_enabled", "Sharper thermal edges"),
             (xp.createCommand("xp_gliding/day/cycle/toggle",
                               "XP-Gliding: daily cycle on/off (off: the same strength all day, sun or not)"),
              self.on_toggle, "sun_enabled", "Daily cycle"),
@@ -755,20 +759,20 @@ class PythonInterface:
             (xp.createCommand("xp_gliding/wind/toggle", "XP-Gliding: thermals follow the wind on/off"),
              self.on_toggle, "wind_enabled", "Thermals follow the wind"),
             (xp.createCommand("xp_gliding/lean/toggle", "XP-Gliding: thermals lean with the wind on/off"),
-             self.on_toggle, "lean_enabled", "Thermals lean with the wind (experiment)"),
+             self.on_toggle, "lean_enabled", "Thermals lean with the wind"),
             (xp.createCommand("xp_gliding/wind/clouds/toggle",
                               "XP-Gliding: the sky moves with the wind at the clouds, not at the glider"),
-             self.on_toggle, "wind_at_clouds", "Sky moves with the wind at the clouds (experiment)"),
+             self.on_toggle, "wind_at_clouds", "Sky moves with the wind at the clouds"),
             (xp.createCommand("xp_gliding/markers/toggle", "XP-Gliding: training markers on/off"),
              self.on_toggle, "markers_enabled", "Training markers"),
             (xp.createCommand("xp_gliding/clouds/toggle", "XP-Gliding: cumulus on/off"),
              self.on_toggle, "clouds_enabled", "Cumulus clouds"),
             (xp.createCommand("xp_gliding/day/weather/toggle",
                               "XP-Gliding: cloud base from X-Plane's weather, not the menu's zi"),
-             self.on_toggle, "weather_base_enabled", "Cloud base from X-Plane's weather (experiment)"),
+             self.on_toggle, "weather_base_enabled", "Cloud base from X-Plane's weather"),
             (xp.createCommand("xp_gliding/tow/rope/toggle",
                               "XP-Gliding: our tow rope over X-Plane's aerotow on/off"),
-             self.on_toggle, "tow_rope_enabled", "Our tow rope (experiment)"),
+             self.on_toggle, "tow_rope_enabled", "Our tow rope"),
             (xp.createCommand("xp_gliding/winch/driver/toggle",
                               "XP-Gliding: our winch driver for X-Plane's winch launch on/off"),
              self.on_toggle, "winch_driver_enabled", "Our winch driver"),
@@ -776,36 +780,27 @@ class PythonInterface:
                               "XP-Gliding: a cable break, once, in each winch launch (practice)"),
              self.on_toggle, "winch_break_practice", "Cable break practice"),
         )
-        self.menu_item = xp.appendMenuItem(xp.findPluginsMenu(), "XP-Gliding", 0)
-        self.menu = xp.createMenu("XP-Gliding", xp.findPluginsMenu(), self.menu_item, None, None)
-        for cmd, handler, attr, label in self.commands:
+        for cmd, handler, attr, _ in self.commands:
             xp.registerCommandHandler(cmd, handler, 1, attr)
-            xp.appendMenuItemWithCommand(self.menu, label, cmd)
         self.audio_cmd = xp.createCommand("xp_gliding/audio_vario/toggle",
                                           "XP-Gliding: X-Plane's audio vario on/off (total energy)")
         xp.registerCommandHandler(self.audio_cmd, self.on_audio_toggle, 1, None)
-        self.audio_item = xp.appendMenuItemWithCommand(self.menu, AUDIO_LABEL, self.audio_cmd)
         self.glider_cmd = xp.createCommand("xp_gliding/aircraft/glider/toggle",
                                            "XP-Gliding: treat this aircraft as a glider (motor gliders)")
         xp.registerCommandHandler(self.glider_cmd, self.on_glider_toggle, 1, None)
-        self.glider_item = xp.appendMenuItemWithCommand(self.menu, "Treat this aircraft as a glider",
-                                                        self.glider_cmd)
         self.near_cloud_cmd = xp.createCommand("xp_gliding/airstart/near_cloud",
                                                "XP-Gliding: put the glider in the air near a cloud")
         xp.registerCommandHandler(self.near_cloud_cmd, self.on_near_cloud, 1, None)
-        xp.appendMenuItemWithCommand(self.menu, "Put me near a cloud", self.near_cloud_cmd)
         self.read_sky_cmd = xp.createCommand("xp_gliding/xpsky/read",
                                              "XP-Gliding: read X-Plane's weather and say what it means")
         xp.registerCommandHandler(self.read_sky_cmd, self.on_read_sky, 1, None)
-        xp.appendMenuItemWithCommand(self.menu, READ_SKY_LABEL, self.read_sky_cmd)
         self.sky_view_cmd = xp.createCommand("xp_gliding/view/from_above",
                                              "XP-Gliding: look at the clouds from high above (again: back)")
         xp.registerCommandHandler(self.sky_view_cmd, self.on_sky_view, 1, None)
         self.write_thermals_cmd = xp.createCommand("xp_gliding/debug/write_thermals",
                                                    "XP-Gliding: write the thermals around to a file, for checks")
         xp.registerCommandHandler(self.write_thermals_cmd, self.on_write_thermals, 1, None)
-        self.sky_view_item = xp.appendMenuItemWithCommand(self.menu, SKY_VIEW_LABEL, self.sky_view_cmd)
-        # The instruments' switches are not menu items: the Instrument submenu chooses between them.
+        # The instruments' switches are not menu items: the Instruments submenu chooses between them.
         self.instrument_cmds = (
             (xp.createCommand("xp_gliding/hud/toggle", "XP-Gliding: soaring HUD on/off"), "hud"),
             (xp.createCommand("xp_gliding/computer/toggle", "XP-Gliding: Flight Computer on/off"), "computer"),
@@ -815,58 +810,7 @@ class PythonInterface:
             xp.registerCommandHandler(cmd, self.on_instrument_toggle, 1, name)
         self.next_style_cmd = xp.createCommand("xp_gliding/clouds/style/next", "XP-Gliding: next cloud style")
         xp.registerCommandHandler(self.next_style_cmd, self.on_next_style, 1, None)
-        xp.appendMenuSeparator(self.menu)
-        self.submenus = []  # (menu, setting, values, in the menu's order)
-        # What each submenu item sets. An item carries only its place in this list: a tuple made
-        # for the call did not come back intact in X-Plane (2026-11-07), and XPPython3's samples
-        # pass plain numbers or functions kept alive elsewhere.
-        self.choices = []
-        self.zi_item = None  # greyed out while the weather sets zi
-        self.day_items = []  # the submenus X-Plane's sky sets for itself, greyed out while it flies
-        item = xp.appendMenuItem(self.menu, INSTRUMENT_TITLE, None)
-        submenu = xp.createMenu(INSTRUMENT_TITLE, self.menu, item, self.on_choice, None)
-        for label, name in INSTRUMENTS:
-            xp.appendMenuItem(submenu, label, len(self.choices))
-            self.choices.append(("instrument", name))
-        self.submenus.append((submenu, "instrument", tuple(name for _, name in INSTRUMENTS)))
-        if not self.computer.available:
-            for k, (_, name) in enumerate(INSTRUMENTS):
-                if name in COMPUTERS:
-                    xp.enableMenuItem(submenu, k, 0)
-        for title, attr, options in MENU_CHOICES:
-            item = xp.appendMenuItem(self.menu, title, None)
-            if attr == "zi_m":
-                self.zi_item = item
-            if attr in ("day", "sky", "wstar_ms", "zi_m"):
-                self.day_items.append(item)
-            submenu = xp.createMenu(title, self.menu, item, self.on_choice, None)
-            for label, value in options:
-                xp.appendMenuItem(submenu, label, len(self.choices))
-                self.choices.append((attr, value))
-            self.submenus.append((submenu, attr, tuple(value for _, value in options)))
-        if self.styles:
-            item = xp.appendMenuItem(self.menu, CLOUD_STYLE_TITLE, None)
-            submenu = xp.createMenu(CLOUD_STYLE_TITLE, self.menu, item, self.on_choice, None)
-            for style in self.styles:
-                xp.appendMenuItem(submenu, style.label, len(self.choices))
-                self.choices.append(("cloud_style", style.key))
-            self.submenus.append((submenu, "cloud_style", tuple(style.key for style in self.styles)))
-        item = xp.appendMenuItem(self.menu, HOTSPOTS_TITLE, None)
-        submenu = xp.createMenu(HOTSPOTS_TITLE, self.menu, item, self.on_choice, None)
-        # The kind of flight: (xpsky_level, hotspots) together, since one excludes the other.
-        kinds = ([(NORMAL_FLIGHT_LABEL, (0, ""))]
-                 + [(label, (k + 1, "")) for k, label in enumerate(XPSKY_LABELS)]
-                 + [(name, (0, name)) for name in self.hotspot_files])
-        for label, value in kinds:
-            xp.appendMenuItem(submenu, label, len(self.choices))
-            self.choices.append(("flight", value))
-        self.submenus.append((submenu, "flight", tuple(value for _, value in kinds)))
-        xp.appendMenuSeparator(self.menu)
-        self.sky_items = tuple(xp.appendMenuItem(self.menu, text, None) for text in SKY_LINES)
-        for item in self.sky_items:
-            xp.enableMenuItem(self.menu, item, 0)
-        self.status_item = xp.appendMenuItem(self.menu, "Starting", None)
-        xp.enableMenuItem(self.menu, self.status_item, 0)
+        self.build_menu()
         self.refresh_menu()
 
         self.loop = xp.createFlightLoop(self.flight_loop, xp.FlightLoop_Phase_BeforeFlightModel, None)
@@ -879,6 +823,110 @@ class PythonInterface:
         # the tug is this frame, at the winch's power for this frame.
         self.launch_loop = xp.createFlightLoop(self.launch_flight_loop, xp.FlightLoop_Phase_BeforeFlightModel, None)
         return self.Name, self.Sig, self.Desc
+
+    def build_menu(self):
+        """The menu: what a pilot uses in flight at the top, the rest in a submenu per subject,
+        then the aircraft, X-Plane's weather and the status line.
+
+        Each item is found again by the menu and the index X-Plane gave it, for its tick and its
+        greying: `switch_items`, `submenus`, `day_items`, `zi_item` and the single items. An item
+        carries only its place in `choices`: a tuple made for the call did not come back intact in
+        X-Plane (2026-11-07), and XPPython3's samples pass plain numbers or functions kept alive
+        elsewhere."""
+        switches = {attr: (cmd, label) for cmd, _, attr, label in self.commands}
+        titled = {attr: (title, options) for title, attr, options in MENU_CHOICES}
+        self.menus = []  # every menu made, the top one first, to destroy
+        self.switch_items = []  # (menu, item, setting) of each switch
+        self.submenus = []  # (menu, setting, ((item, value), ...)) of each set of choices
+        self.choices = []
+        self.day_items = []  # (menu, item) of the choices X-Plane's sky sets for itself, greyed out while it flies
+        self.zi_item = None  # (menu, item) of the depth, greyed out while the weather sets it
+
+        def submenu(parent, title, handler=None):
+            item = xp.appendMenuItem(parent, title, None)
+            menu = xp.createMenu(title, parent, item, handler, None)
+            self.menus.append(menu)
+            return item, menu
+
+        def switch(menu, attr):
+            cmd, label = switches[attr]
+            self.switch_items.append((menu, xp.appendMenuItemWithCommand(menu, label, cmd), attr))
+
+        def options(menu, attr, pairs):
+            items = []
+            for label, value in pairs:
+                items.append((xp.appendMenuItem(menu, label, len(self.choices)), value))
+                self.choices.append((attr, value))
+            self.submenus.append((menu, attr, tuple(items)))
+            return items
+
+        def chooser(parent, attr):
+            title, pairs = titled[attr]
+            item, menu = submenu(parent, title, self.on_choice)
+            options(menu, attr, pairs)
+            return parent, item
+
+        self.menu_item = xp.appendMenuItem(xp.findPluginsMenu(), "XP-Gliding", 0)
+        top = self.menu = xp.createMenu("XP-Gliding", xp.findPluginsMenu(), self.menu_item, None, None)
+        self.menus.append(top)
+        switch(top, "enabled")  # item 0, whose name says when the plugin stopped on an error
+        switch(top, "markers_enabled")
+        self.sky_view_item = xp.appendMenuItemWithCommand(top, SKY_VIEW_LABEL, self.sky_view_cmd)
+        xp.appendMenuItemWithCommand(top, "Put me near a cloud", self.near_cloud_cmd)
+        xp.appendMenuSeparator(top)
+
+        _, menu = submenu(top, HOTSPOTS_TITLE, self.on_choice)
+        # The kind of flight: (xpsky_level, hotspots) together, since one excludes the other.
+        options(menu, "flight", [(NORMAL_FLIGHT_LABEL, (0, ""))]
+                + [(label, (k + 1, "")) for k, label in enumerate(XPSKY_LABELS)]
+                + [(name, (0, name)) for name in self.hotspot_files])
+        self.day_items.append(chooser(top, "day"))
+
+        _, menu = submenu(top, THERMALS_TITLE)
+        switch(menu, "thermals_enabled")
+        for attr in ("sky", "wstar_ms", "zi_m"):
+            self.day_items.append(chooser(menu, attr))
+        self.zi_item = self.day_items[-1]
+        chooser(menu, "seed")
+        for attr in ("sun_enabled", "areas_enabled", "wind_enabled"):
+            switch(menu, attr)
+        xp.appendMenuSeparator(menu)  # what changes the air or the base, off by default
+        for attr in ("edge_enabled", "lean_enabled", "wind_at_clouds", "weather_base_enabled"):
+            switch(menu, attr)
+
+        _, menu = submenu(top, CLOUDS_TITLE)
+        switch(menu, "clouds_enabled")
+        if self.styles:
+            _, styles = submenu(menu, CLOUD_STYLE_TITLE, self.on_choice)
+            options(styles, "cloud_style", [(style.label, style.key) for style in self.styles])
+
+        _, menu = submenu(top, INSTRUMENT_TITLE, self.on_choice)
+        for item, name in options(menu, "instrument", INSTRUMENTS):
+            if name in COMPUTERS and not self.computer.available:
+                xp.enableMenuItem(menu, item, 0)
+        xp.appendMenuSeparator(menu)
+        chooser(menu, "hud_units")
+        self.audio_item = (menu, xp.appendMenuItemWithCommand(menu, AUDIO_LABEL, self.audio_cmd))
+
+        _, menu = submenu(top, AEROTOW_TITLE)
+        for attr in ("tow_route", "tow_release_m", "tow_wake_share"):
+            chooser(menu, attr)
+        switch(menu, "tow_rope_enabled")
+
+        _, menu = submenu(top, WINCH_TITLE)
+        switch(menu, "winch_driver_enabled")
+        chooser(menu, "winch_cable_m")
+        switch(menu, "winch_break_practice")
+
+        xp.appendMenuSeparator(top)
+        self.glider_item = xp.appendMenuItemWithCommand(top, "Treat this aircraft as a glider", self.glider_cmd)
+        xp.appendMenuItemWithCommand(top, READ_SKY_LABEL, self.read_sky_cmd)
+        xp.appendMenuSeparator(top)
+        self.sky_items = tuple(xp.appendMenuItem(top, text, None) for text in SKY_LINES)
+        for item in self.sky_items:
+            xp.enableMenuItem(top, item, 0)
+        self.status_item = xp.appendMenuItem(top, "Starting", None)
+        xp.enableMenuItem(top, self.status_item, 0)
 
     def XPluginStop(self):
         self.radar.stop()
@@ -901,9 +949,8 @@ class PythonInterface:
         xp.unregisterCommandHandler(self.sky_view_cmd, self.on_sky_view, 1, None)
         xp.unregisterCommandHandler(self.write_thermals_cmd, self.on_write_thermals, 1, None)
         xp.unregisterCommandHandler(self.next_style_cmd, self.on_next_style, 1, None)
-        for submenu, _, _ in self.submenus:
-            xp.destroyMenu(submenu)
-        xp.destroyMenu(self.menu)
+        for menu in reversed(self.menus):  # each submenu before the menu it is in
+            xp.destroyMenu(menu)
         xp.removeMenuItem(xp.findPluginsMenu(), self.menu_item)
         for ref in self.datarefs:
             xp.unregisterDataAccessor(ref)
@@ -1422,6 +1469,8 @@ class PythonInterface:
 
         An exception here would stay pending and surface in the next flight loop, which would
         stop the plugin's effect, so a failed choice is only written to the log."""
+        if itemRef is None:  # an item that opens a submenu (Units, in the Instruments submenu)
+            return
         try:
             attr, value = self.choices[itemRef]
             zi = self.settings.zi_m
@@ -1533,25 +1582,26 @@ class PythonInterface:
         if state == self._menu_state:
             return
         self._menu_state = state
-        for index, (_, _, attr, _) in enumerate(self.commands):
+        for menu, item, attr in self.switch_items:
             check = xp.Menu_Checked if getattr(self.settings, attr) else xp.Menu_Unchecked
-            xp.checkMenuItem(self.menu, index, check)
-        for submenu, attr, values in self.submenus:
+            xp.checkMenuItem(menu, item, check)
+        for menu, attr, items in self.submenus:
             current = self.chosen(attr)
-            for index, value in enumerate(values):
-                xp.checkMenuItem(submenu, index, xp.Menu_Checked if value == current else xp.Menu_Unchecked)
+            for item, value in items:
+                xp.checkMenuItem(menu, item, xp.Menu_Checked if value == current else xp.Menu_Unchecked)
         xp.checkMenuItem(self.menu, self.sky_view_item, xp.Menu_Checked if self.sky_view.on else xp.Menu_Unchecked)
         audio = state[-1]
-        xp.checkMenuItem(self.menu, self.audio_item, xp.Menu_Checked if audio else xp.Menu_Unchecked)
-        xp.enableMenuItem(self.menu, self.audio_item, int(audio is not None))
+        menu, item = self.audio_item
+        xp.checkMenuItem(menu, item, xp.Menu_Checked if audio else xp.Menu_Unchecked)
+        xp.enableMenuItem(menu, item, int(audio is not None))
         # Checked for any glider; only an aircraft with engines that is not filed as a glider can change it.
         glider = self.native_glider or self.settings.treated_as_glider(self.acf)
         xp.checkMenuItem(self.menu, self.glider_item, xp.Menu_Checked if glider else xp.Menu_Unchecked)
         xp.enableMenuItem(self.menu, self.glider_item, int(bool(self.acf) and not self.native_glider))
         xpsky = bool(self.settings.xpsky_level)
-        for item in self.day_items:
-            weather_zi = item == self.zi_item and self.settings.weather_base_enabled
-            xp.enableMenuItem(self.menu, item, int(not xpsky and not weather_zi))
+        for menu, item in self.day_items:
+            weather_zi = (menu, item) == self.zi_item and self.settings.weather_base_enabled
+            xp.enableMenuItem(menu, item, int(not xpsky and not weather_zi))
 
     def read_xpsky(self, s, now):
         """X-Plane's sky: the day from the pilot's weather, and the sky laid out in it at the level

@@ -110,13 +110,13 @@ def plugin(tmp_path, monkeypatch):
 
 
 def choose(xp, label):
-    menu = xp.menus["Instrument"]
+    menu = xp.menus["Instruments"]
     refcon = next(refcon for name, refcon in menu["items"] if name == label)
-    menu["handler"]("Instrument", refcon)
+    menu["handler"]("Instruments", refcon)
 
 
 def ticked(xp):
-    menu = xp.menus["Instrument"]
+    menu = xp.menus["Instruments"]
     return [menu["items"][k][0] for k in sorted(menu["checked"])]
 
 
@@ -144,8 +144,9 @@ def tick(pi, seconds=0.1):
 
 def test_the_instrument_submenu_keeps_at_most_one_on_and_is_saved(plugin):
     pi, xp, data = plugin
-    assert [name for name, _ in xp.menus["Instrument"]["items"]] == ["Soaring HUD", "Flight Computer",
-                                                                     "Glide Computer", "None"]
+    assert [name for name, _ in xp.menus["Instruments"]["items"]] == ["Soaring HUD", "Flight Computer",
+                                                                      "Glide Computer", "None", "-", "Units",
+                                                                      "X-Plane's audio vario"]
     assert ticked(xp) == ["Soaring HUD"]  # a fresh install shows the HUD, as before
     choose(xp, "Flight Computer")
     assert (pi.settings.hud_enabled, pi.settings.computer_enabled) == (False, True)
@@ -199,7 +200,7 @@ def test_without_browser_windows_the_entry_is_greyed_and_the_hud_stands_in(tmp_p
     pi, xp, data = start(tmp_path, monkeypatch, browser=False,
                          config={"hud_enabled": False, "computer_enabled": True})
     assert not pi.computer.available and dataref(xp, "computer/available") == 0
-    assert {1, 2} <= xp.menus["Instrument"]["disabled"]
+    assert {1, 2} <= xp.menus["Instruments"]["disabled"]
     assert (pi.settings.hud_enabled, pi.settings.computer_enabled) == (True, False)
     choose(xp, "Flight Computer")
     assert (pi.settings.hud_enabled, pi.settings.computer_enabled) == (True, False)

@@ -2,7 +2,7 @@ XP-Gliding cloud styles
 =======================
 
 Put cloud styles for XP-Gliding here, one folder each, and restart X-Plane.
-They show in Plugins > XP-Gliding > Cloud style.
+They show in Plugins > XP-Gliding > Clouds > Cloud style.
 
 A style sets only how the clouds look, as a livery does for an aircraft.
 Where the clouds are, how big, how high and how long they live stay the

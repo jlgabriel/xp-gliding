@@ -80,57 +80,70 @@ THE MENU (Plugins > XP-Gliding)
 -------------------------------
 
 - Enabled: the plugin on or off.
-- Sharper thermal edges (experiment): a jolt into and out of lift, bumps at
-  the edge, a ring of sink, more sink between thermals. Off by default.
-- Daily cycle: the thermals follow the sun, and are low in the morning. Off:
-  the same strength and depth all day.
-- Good and bad areas: more and stronger thermals in some areas, fewer and
-  weaker in others, so where you fly matters. Off by default.
 - Training markers: show where the thermals are.
-- Cumulus clouds: turn them off if you like.
-- X-Plane's audio vario: X-Plane's own audio vario, for gliders without an
-  AUDIO switch on the panel.
-- Treat this aircraft as a glider: for a motor glider, remembered by its file.
+- Look at the clouds from above: a view 20 km over the clouds, looking
+  straight down. Choose it again to come back.
 - Put me near a cloud: start flying 1.5 km from a cloud, heading for it.
-- Instrument: the Soaring HUD (the default), the Flight Computer, the Glide
-  Computer or none. The Flight Computer is a window with a map of your track,
-  larger readings and tasks: put SeeYou CUP files, or the Sim Soaring Club's
-  flight plans (.pln, height limits included), in
-  X-Plane 12/Output/xp-gliding/tasks/ and choose a task in its TASK tab. An
-  empty folder gets an example task, a 29.5 km triangle from Tobalaba,
-  Santiago, Chile. The Glide Computer is the same window with the functions
-  of Condor 3's flight computer: GLIDE, INFO and THERMAL screens (THERMAL
-  close in, its track coloured by climb), Condor's map colours, and commands
-  to bind to keys (XP-Gliding computer).
-- Day: a whole day at once: Easy, Typical, Demanding, Weak and low, or Blue
-  (the same thermals, no clouds to read). The items below set one thing each.
-- Sky: wide thermals (the default, easiest), medium, or narrow (hardest).
-- Strength of the day, Depth of the thermal layer: stronger or weaker
-  thermals (at the best time of the day), higher or lower clouds.
-- Seed of the sky: another arrangement of thermals.
-- Units: metric (m/s, m and km/h) or aviation (knots, feet and nautical
-  miles), for both instruments.
-- Cloud style: how the clouds look, like a livery. Standard is the
-  default; the three VR styles do not turn as you tilt your head in VR;
-  your own styles go in xp-gliding-cloud-styles.
-- Hotspot flight: thermals only where a file of hotspots from
+- Kind of flight: a normal flight (the default); X-Plane's sky, where
+  X-Plane draws the clouds and the plugin puts its thermals under them; or a
+  hotspot flight, with thermals only where a file of hotspots from
   thermal.kk7.ch says pilots find them. Put the file in
   X-Plane 12/Output/xp-gliding/hotspots/ and restart X-Plane.
-- Cloud base from X-Plane's weather (experiment): the clouds' height from the
-  weather you fly, in place of the depth.
-- Our tow rope (experiment): in X-Plane's aerotow, a rope that hangs and
-  trails, in place of X-Plane's straight line. The pull stays X-Plane's.
-- Tow route, Tow release height: in X-Plane's aerotow the plugin flies the
-  tug, to the clouds (the default), on a circuit or straight out, levels
-  off at the release height and says when to release. X-Plane's tug pilot
-  leaves it to X-Plane.
-- Tug's wake on the glider: X-Plane's wake turbulence softened while on tow.
-- Our winch driver, Cable break practice, Winch cable length: in X-Plane's
-  winch launch the plugin drives the winch from the moment you release the
-  wheel brake, with a weak link, a cable break to practise if you like, and
-  the cable's length.
-- Items marked (experiment) are off by default. The two about the wind are
-  best left off.
+- Day: a whole day at once: Easy, Typical, Demanding, Weak and low, or Blue
+  (the same thermals, no clouds to read).
+- Thermals >
+  - Thermals: the lift on or off.
+  - Sky: wide thermals (the default, easiest), medium, or narrow (hardest).
+  - Strength of the day, Depth of the thermal layer: stronger or weaker
+    thermals (at the best time of the day), higher or lower clouds.
+  - Seed of the sky: another arrangement of thermals.
+  - Daily cycle: the thermals follow the sun, and are low in the morning.
+    Off: the same strength and depth all day.
+  - Good and bad areas: more and stronger thermals in some areas, fewer and
+    weaker in others, so where you fly matters. Off by default.
+  - Thermals follow the wind.
+  - Then four switches, off by default: Sharper thermal edges (a jolt into and out of
+    lift, bumps at the edge, a ring of sink, more sink between thermals),
+    two about the wind, and Cloud base from X-Plane's weather (the clouds'
+    height from the weather you fly, in place of the depth).
+- Clouds >
+  - Cumulus clouds: turn them off if you like.
+  - Cloud style: how the clouds look, like a livery. Standard is the
+    default; the three VR styles do not turn as you tilt your head in VR;
+    your own styles go in xp-gliding-cloud-styles.
+- Instruments >
+  - Soaring HUD (the default), Flight Computer, Glide Computer or None. The
+    Flight Computer is a window with a map of your track, larger readings
+    and tasks: put SeeYou CUP files, or the Sim Soaring Club's flight plans
+    (.pln, height limits included), in X-Plane 12/Output/xp-gliding/tasks/
+    and choose a task in its TASK tab. An empty folder gets an example task,
+    a 29.5 km triangle from Tobalaba, Santiago, Chile. The Glide Computer is
+    the same window with the functions of Condor 3's flight computer:
+    GLIDE, INFO and THERMAL screens (THERMAL close in, its track coloured by
+    climb), Condor's map colours, and commands to bind to keys (XP-Gliding
+    computer).
+  - Units: metric (m/s, m and km/h) or aviation (knots, feet and nautical
+    miles), for both instruments.
+  - X-Plane's audio vario: X-Plane's own audio vario, for gliders without an
+    AUDIO switch on the panel.
+- Aerotow >
+  - Tow route, Tow release height: in X-Plane's aerotow the plugin flies
+    the tug, out and then left (the default), on a circuit or straight out,
+    levels off at the release height and says when to release. X-Plane's
+    tug pilot leaves it to X-Plane.
+  - Tug's wake on the glider: X-Plane's wake turbulence softened while on
+    tow.
+  - Our tow rope: a rope that hangs and trails, in place of
+    X-Plane's straight line. The pull stays X-Plane's.
+- Winch >
+  - Our winch driver, Winch cable length, Cable break practice: in
+    X-Plane's winch launch the plugin drives the winch from the moment you
+    release the wheel brake, with a weak link, the cable's length, and a
+    cable break to practise if you like.
+- Treat this aircraft as a glider: for a motor glider, remembered by its file.
+- Read X-Plane's weather: says what the plugin understood of the weather
+  set in X-Plane, in the two greyed lines under it.
+- The two switches about the wind are best left off.
 
 Your choices are saved for the next session.
 

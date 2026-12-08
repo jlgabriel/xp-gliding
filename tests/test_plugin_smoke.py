@@ -200,7 +200,7 @@ def make_fake_xp(tmp_path, data):
     xp.appendMenuItem = append_item
     xp.createMenu = create_menu
     xp.appendMenuItemWithCommand = lambda menu, name, cmd: append_item(menu, name, cmd)
-    xp.appendMenuSeparator = lambda menu: None
+    xp.appendMenuSeparator = lambda menu: append_item(menu, "-", None)  # X-Plane counts it as an item
     xp.checkMenuItem = check_item
 
     def rename_item(menu, index, name):
@@ -1837,7 +1837,7 @@ def test_the_setting_has_a_switch_in_the_menu_saved_and_taken_back_at_once(plugi
     handler("xp_gliding/wind/clouds/toggle", xp.CommandBegin, attr)
     assert pi.settings.wind_at_clouds
     assert saved(pi)["wind_at_clouds"] is True
-    assert "Sky moves with the wind at the clouds (experiment)" in checked(xp, "XP-Gliding")
+    assert "Sky moves with the wind at the clouds" in checked(xp, "Thermals")
     pi.next_lean = 0.0
     frame(pi, data)
     frame(pi, data)
@@ -1871,6 +1871,11 @@ def checked(xp, title):
     return [menu["items"][k][0] for k in sorted(menu["checked"])]
 
 
+def greyed(xp, title, label):
+    menu = xp.menus[title]
+    return [name for name, _ in menu["items"]].index(label) in menu["disabled"]
+
+
 def saved(pi):
     with open(pi.config_path, encoding="utf-8") as f:
         return json.load(f)
@@ -1884,23 +1889,41 @@ def test_the_menu_shows_the_current_choices(plugin):
     assert checked(xp, "Seed of the sky") == ["1"]
 
 
-# The menu as the pilot guide lists it (docs/pilot-guide.md, "The menu"): each switch's label,
-# command and setting, and each submenu's labels and values, in the menu's order.
+# The menu as the pilot guide lists it (docs/pilot-guide.md, "The menu"): each menu's items in
+# order ("-" a separator), each switch's label, menu, command and setting, and each set of
+# choices' labels and values.
+MENU_TREE = {
+    "XP-Gliding": ["Enabled", "Training markers", "Look at the clouds from above", "Put me near a cloud", "-",
+                   "Kind of flight", "Day", "Thermals", "Clouds", "Instruments", "Aerotow", "Winch", "-",
+                   "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
+                   "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
+    "Thermals": ["Thermals", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)", "Seed of the sky",
+                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "-",
+                 "Sharper thermal edges", "Thermals lean with the wind",
+                 "Sky moves with the wind at the clouds",
+                 "Cloud base from X-Plane's weather"],
+    "Clouds": ["Cumulus clouds", "Cloud style"],
+    "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
+    "Aerotow": ["Tow route", "Tow release height", "Tug's wake on the glider", "Our tow rope"],
+    "Winch": ["Our winch driver", "Winch cable length", "Cable break practice"],
+}
 MENU_SWITCHES = (
-    ("Enabled", "xp_gliding/toggle", "enabled"),
-    ("Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
-    ("Sharper thermal edges (experiment)", "xp_gliding/edge/toggle", "edge_enabled"),
-    ("Daily cycle", "xp_gliding/day/cycle/toggle", "sun_enabled"),
-    ("Good and bad areas", "xp_gliding/day/areas/toggle", "areas_enabled"),
-    ("Thermals follow the wind", "xp_gliding/wind/toggle", "wind_enabled"),
-    ("Thermals lean with the wind (experiment)", "xp_gliding/lean/toggle", "lean_enabled"),
-    ("Sky moves with the wind at the clouds (experiment)", "xp_gliding/wind/clouds/toggle", "wind_at_clouds"),
-    ("Training markers", "xp_gliding/markers/toggle", "markers_enabled"),
-    ("Cumulus clouds", "xp_gliding/clouds/toggle", "clouds_enabled"),
-    ("Cloud base from X-Plane's weather (experiment)", "xp_gliding/day/weather/toggle", "weather_base_enabled"),
-    ("Our tow rope (experiment)", "xp_gliding/tow/rope/toggle", "tow_rope_enabled"),
-    ("Our winch driver", "xp_gliding/winch/driver/toggle", "winch_driver_enabled"),
-    ("Cable break practice", "xp_gliding/winch/break_practice/toggle", "winch_break_practice"),
+    ("Enabled", "XP-Gliding", "xp_gliding/toggle", "enabled"),
+    ("Training markers", "XP-Gliding", "xp_gliding/markers/toggle", "markers_enabled"),
+    ("Thermals", "Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
+    ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),
+    ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),
+    ("Thermals follow the wind", "Thermals", "xp_gliding/wind/toggle", "wind_enabled"),
+    ("Sharper thermal edges", "Thermals", "xp_gliding/edge/toggle", "edge_enabled"),
+    ("Thermals lean with the wind", "Thermals", "xp_gliding/lean/toggle", "lean_enabled"),
+    ("Sky moves with the wind at the clouds", "Thermals", "xp_gliding/wind/clouds/toggle",
+     "wind_at_clouds"),
+    ("Cloud base from X-Plane's weather", "Thermals", "xp_gliding/day/weather/toggle",
+     "weather_base_enabled"),
+    ("Cumulus clouds", "Clouds", "xp_gliding/clouds/toggle", "clouds_enabled"),
+    ("Our tow rope", "Aerotow", "xp_gliding/tow/rope/toggle", "tow_rope_enabled"),
+    ("Our winch driver", "Winch", "xp_gliding/winch/driver/toggle", "winch_driver_enabled"),
+    ("Cable break practice", "Winch", "xp_gliding/winch/break_practice/toggle", "winch_break_practice"),
 )
 MENU_SUBMENUS = (
     ("Sky", "sky", (("Wide thermals under the clouds (x2)", "wide_carriers"),
@@ -1928,45 +1951,49 @@ MENU_SUBMENUS = (
 
 def test_the_menu_is_in_the_order_of_the_pilot_guide(plugin):
     pi, xp, data = plugin
-    labels = [name for name, _ in xp.menus["XP-Gliding"]["items"]]
-    assert labels[:-1] == ([label for label, _, _ in MENU_SWITCHES] + ["X-Plane's audio vario",
-                                                                     "Treat this aircraft as a glider",
-                                                                     "Put me near a cloud",
-                                                                     "Read X-Plane's weather (X-Plane's sky, first step)",
-                                                                     "Look at the clouds from above"]
-                           + ["Instrument", "Day"] + [title for title, _, _ in MENU_SUBMENUS] + ["Cloud style", "Kind of flight"]
-                           + ["X-Plane's weather: not read yet", " "])  # X-Plane's sky: its last reading
-    assert labels[-1] == status_line(xp)  # the status line closes it
+    for title, labels in MENU_TREE.items():
+        items = [name for name, _ in xp.menus[title]["items"]]
+        assert (items[:-1] if title == "XP-Gliding" else items) == labels, title
+    assert xp.menus["XP-Gliding"]["items"][-1][0] == status_line(xp)  # the status line closes it
+    # Every set of choices is in one of these menus, two levels deep at most.
+    opened = {name for labels in MENU_TREE.values() for name in labels}
+    assert set(xp.menus) - set(MENU_TREE) <= opened
+
+
+def test_every_switch_command_and_setting_is_in_the_menu_once(plugin):
+    # The menu shows every switch the plugin has, and nothing twice.
+    pi, xp, data = plugin
+    assert sorted(attr for _, _, attr, _ in pi.commands) == sorted(attr for _, _, _, attr in MENU_SWITCHES)
+    assert sorted(attr for _, _, attr in pi.switch_items) == sorted(attr for _, _, _, attr in MENU_SWITCHES)
 
 
 def test_every_switch_changes_its_own_setting_and_ticks_its_own_item(plugin):
     # New switches go in the middle of the menu, so a label, its command and its tick must not part.
     pi, xp, data = plugin
-    commands = dict(xp.menus["XP-Gliding"]["items"])
-    attrs = [attr for _, _, attr in MENU_SWITCHES]
-    for label, cmd, attr in MENU_SWITCHES:
-        assert commands[label] == cmd
+    attrs = [attr for _, _, _, attr in MENU_SWITCHES]
+    for label, menu, cmd, attr in MENU_SWITCHES:
+        assert dict(xp.menus[menu]["items"])[label] == cmd
         before = {a: getattr(pi.settings, a) for a in attrs}
         handler, refcon = xp.handlers[cmd]
         handler(cmd, xp.CommandBegin, refcon)
         assert [a for a in attrs if getattr(pi.settings, a) != before[a]] == [attr]
-        assert (label in checked(xp, "XP-Gliding")) == getattr(pi.settings, attr)
+        assert (label in checked(xp, menu)) == getattr(pi.settings, attr)
         handler(cmd, xp.CommandBegin, refcon)
         assert getattr(pi.settings, attr) == before[attr]
-        assert (label in checked(xp, "XP-Gliding")) == before[attr]
+        assert (label in checked(xp, menu)) == before[attr]
 
 
 def test_the_audio_vario_is_x_planes_own_switch_and_the_tick_follows_the_panel(plugin):
     pi, xp, data = plugin
     label, audio = "X-Plane's audio vario", "sim/cockpit2/switches/total_energy_audio"
-    cmd = dict(xp.menus["XP-Gliding"]["items"])[label]
+    cmd = dict(xp.menus["Instruments"]["items"])[label]
     handler, refcon = xp.handlers[cmd]
-    assert label not in checked(xp, "XP-Gliding")
+    assert label not in checked(xp, "Instruments")
     handler(cmd, xp.CommandBegin, refcon)
-    assert data[audio] == 1 and label in checked(xp, "XP-Gliding")
+    assert data[audio] == 1 and label in checked(xp, "Instruments")
     data[audio] = 0  # the AUDIO switch on the panel
     pi.refresh_menu()
-    assert label not in checked(xp, "XP-Gliding")
+    assert label not in checked(xp, "Instruments")
     handler(cmd, xp.CommandBegin, refcon)
     assert data[audio] == 1
     pi.save()
@@ -2047,6 +2074,16 @@ def test_a_bad_menu_choice_is_logged_and_does_not_stop_the_plugin(plugin, capsys
     assert "error in a menu choice" in capsys.readouterr().out
     frame(pi, data)
     assert not pi.failed
+
+
+def test_an_item_that_opens_a_submenu_chooses_nothing(plugin, capsys):
+    # Units opens its own submenu from the Instruments submenu, whose items are choices too.
+    pi, xp, data = plugin
+    before = pi.settings.as_dict()
+    refcon = dict(xp.menus["Instruments"]["items"])["Units"]
+    xp.menus["Instruments"]["handler"]("Instruments", refcon)
+    assert pi.settings.as_dict() == before
+    assert "error in a menu choice" not in capsys.readouterr().out
 
 
 def test_choosing_a_sky_changes_it_and_saves_it(plugin):
@@ -2429,7 +2466,7 @@ def switch(xp, cmd):
 
 
 def zi_item(xp):
-    labels = [name for name, _ in xp.menus["XP-Gliding"]["items"]]
+    labels = [name for name, _ in xp.menus["Thermals"]["items"]]
     return labels.index("Depth of the thermal layer (zi)")
 
 
@@ -2438,9 +2475,9 @@ def test_the_weather_sets_the_cloud_base_once_turned_on(plugin):
     weather_day(data)
     frame(pi, data)
     assert dataref(xp, "day/zi_m") == 2000.0 and dataref(xp, "day/weather_base_m") == -1.0
-    assert zi_item(xp) not in xp.menus["XP-Gliding"]["disabled"]
+    assert zi_item(xp) not in xp.menus["Thermals"]["disabled"]
     switch(xp, WEATHER_SWITCH)
-    assert zi_item(xp) in xp.menus["XP-Gliding"]["disabled"]
+    assert zi_item(xp) in xp.menus["Thermals"]["disabled"]
     frame(pi, data)
     zi = 1250.0 / sky_named(pi.settings.sky).cloud_base_zzi
     assert dataref(xp, "day/weather_base_m") == pytest.approx(1250.0)
@@ -2516,7 +2553,7 @@ def test_turning_the_weather_off_goes_back_to_the_menus_zi(plugin):
     switch(xp, WEATHER_SWITCH)
     frame(pi, data)
     switch(xp, WEATHER_SWITCH)
-    assert zi_item(xp) not in xp.menus["XP-Gliding"]["disabled"]
+    assert zi_item(xp) not in xp.menus["Thermals"]["disabled"]
     frame(pi, data)
     assert dataref(xp, "day/zi_m") == 2000.0
     assert pi.injector.heights.level_m == pytest.approx(1116.0 + sky_named(pi.settings.sky).cloud_base_zzi * 2000.0)
@@ -3397,14 +3434,13 @@ def test_xplanes_sky_reads_the_weather_and_lays_the_sky_out_in_it(plugin):
         clouds_tick(pi, data)
     assert not any("cumulus" in xp.objects.get(inst[0], "") for inst in xp.instances.values())
     assert not pi.clouds.holding and pi.clouds.catalog is None
-    disabled = xp.menus["XP-Gliding"]["disabled"]
-    labels = [name for name, _ in xp.menus["XP-Gliding"]["items"]]
-    for title in ("Day", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)"):
-        assert labels.index(title) in disabled  # X-Plane's sky sets them
+    for menu, title in (("XP-Gliding", "Day"), ("Thermals", "Sky"), ("Thermals", "Strength of the day (w*)"),
+                        ("Thermals", "Depth of the thermal layer (zi)")):
+        assert greyed(xp, menu, title)  # X-Plane's sky sets them
     choose(xp, "Kind of flight", "Normal flight")
     slow_frame(pi, data)
     assert pi.injector.plan is None and pi.injector.field.config.sky is sky_named("wide_carriers")
-    assert labels.index("Sky") not in xp.menus["XP-Gliding"]["disabled"]
+    assert not greyed(xp, "XP-Gliding", "Day") and not greyed(xp, "Thermals", "Sky")
 
 
 def test_xplanes_sky_on_a_blue_day_takes_espys_base_and_without_a_rate_the_level(plugin):

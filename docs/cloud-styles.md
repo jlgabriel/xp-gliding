@@ -2,9 +2,9 @@
 
 A cloud style sets how XP-Gliding's cumulus look, the way a livery sets how an aircraft looks. Where the clouds are, how big, how high and how long they live stay the plugin's, because a cloud tells the pilot about the thermal under it. A style changes only how the cloud is drawn.
 
-*Plugins → XP-Gliding → Cloud style* lists the styles found when X-Plane starts. The one ticked is the one drawn. Choosing another replaces the clouds at once, and new ones fill in over a few seconds. The choice is saved. The command `xp_gliding/clouds/style/next` steps to the next style; bound to a key in X-Plane's keyboard settings, it compares styles in flight. In X-Plane's sky the clouds are X-Plane's, and no style is drawn.
+*Plugins → XP-Gliding → Clouds → Cloud style* lists the styles found when X-Plane starts. The one ticked is the one drawn. Choosing another replaces the clouds at once, and new ones fill in over a few seconds. The choice is saved. The command `xp_gliding/clouds/style/next` steps to the next style; bound to a key in X-Plane's keyboard settings, it compares styles in flight. In X-Plane's sky the clouds are X-Plane's, and no style is drawn.
 
-![The Cloud style submenu of Plugins → XP-Gliding: Standard, the default, ticked, then Cotton (soft edges), Cauliflower (crisp, bright lobes), Popcorn (round white puffs), Billow (rendered heaps), Billow light (lighter, softer edges), VR Smooth (round puffs, steady in VR), VR Ragged (uneven edges, steady in VR) and VR Grain (faint texture, steady in VR)](images/menu-cloud-style.png)
+![The Cloud style submenu of Plugins → XP-Gliding → Clouds: Standard, the default, ticked, then Cotton (soft edges), Cauliflower (crisp, bright lobes), Popcorn (round white puffs), Billow (rendered heaps), Billow light (lighter, softer edges), VR Smooth (round puffs, steady in VR), VR Ragged (uneven edges, steady in VR) and VR Grain (faint texture, steady in VR)](images/menu-cloud-style.png)
 
 ## Installing a style
 
