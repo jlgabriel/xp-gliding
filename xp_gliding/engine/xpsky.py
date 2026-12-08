@@ -391,19 +391,23 @@ class SkyPlan:
             wstar = self.wstar_ref * (max(zi_m, 1.0) / ZI_REF_M) ** (1.0 / 3.0)
         return min(max(wstar, WSTAR_RANGE[0]), WSTAR_RANGE[1])
 
-    def describe(self, base_agl_m, zi_m):
-        """One line for the menu: the level, the top and the strength at the day's peak."""
+    def describe(self, base_agl_m, zi_m, core_ms=None):
+        """One line for the menu: the level, the top and the strength. core_ms: the core a pilot
+        meets, measured on the field (`overview.typical_core`); None: the plan's, at the day's peak."""
         wstar_ms = self.wstar_for(zi_m)
-        core_ms = wstar_ms * self.core_per_wstar(zi_m)
+        if core_ms is None:
+            core_ms = wstar_ms * self.core_per_wstar(zi_m)
         top = "no top yet" if base_agl_m is None else f"thermals up to the base, {base_agl_m:.0f} m above the ground"
         why = "the pilot's rate" if self.rate_ms is not None else f"chosen for {self.level}"
         return (f"X-Plane's sky, {self.level}: {top}; cores near {core_ms:.1f} m/s "
                 f"(w* {wstar_ms:.1f}, {why})")
 
-    def brief(self, base_agl_m, zi_m, xplane_base_agl_m=None):
+    def brief(self, base_agl_m, zi_m, xplane_base_agl_m=None, core_ms=None):
         """The plan for the menu, short: the top and the cores. With the base held inside what the
-        engine flies (xplane_base_agl_m given), X-Plane's own base in brackets."""
-        core_ms = self.wstar_for(zi_m) * self.core_per_wstar(zi_m)
+        engine flies (xplane_base_agl_m given), X-Plane's own base in brackets. core_ms as in
+        `describe`."""
+        if core_ms is None:
+            core_ms = self.wstar_for(zi_m) * self.core_per_wstar(zi_m)
         if base_agl_m is None:
             top = "no top yet"
         elif xplane_base_agl_m is not None:

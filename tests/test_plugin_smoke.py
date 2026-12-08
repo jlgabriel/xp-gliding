@@ -3386,7 +3386,10 @@ def test_xplanes_sky_reads_the_weather_and_lays_the_sky_out_in_it(plugin):
     # The pilot's rate (0.62 m/s, the guard's) gives the strength: clamped to the flyable least.
     assert inj.plan.wstar_for(inj.zi_m) == pytest.approx(1.5)
     assert status_line(xp).startswith("X-Plane's sky, medium")
-    assert sky_lines(xp)[1] == "Medium: thermals up to the base, cores near 1.4 m/s"
+    # The cores said are those a pilot meets, measured on the field: weaker than the plan's 1.4,
+    # which had no sink around it and every thermal mature.
+    assert pi.xpsky.core_ms is not None and 0.0 < pi.xpsky.core_ms < 1.4
+    assert sky_lines(xp)[1] == f"Medium: thermals up to the base, cores near {pi.xpsky.core_ms:.1f} m/s"
     assert inj.field is not None and pi.xpsky.plan.startswith(
         "X-Plane's sky, medium: thermals up to the base, 1384 m above the ground")
     # None of our clouds.

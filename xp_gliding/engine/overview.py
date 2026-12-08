@@ -75,6 +75,28 @@ def choose(field, frame, drift, lat, lon, top_m, t, wstar, zi, is_spot=None):
     return marks
 
 
+def typical_core(field, frame, drift, lat, lon, top_m, t, wstar, zi, is_spot=None):
+    """The core a pilot meets (m/s): the median, over the thermals alive within the field's range
+    that a cloud spot of X-Plane's cloud map fired (all of them with no map), of the lift at each
+    one's centre, read as `choose` reads them, halfway up each thermal's own layer, with the sink
+    of the air around and each one's age, gains and area in it. None with none.
+
+    The menu said the plan's core before (`xpsky.SkyPlan.core_per_wstar`: a thermal of median
+    strength, mature, with no sink around it), and in Juan Luis's flights of 2026-12-07 the cores
+    he met under the clouds were about 0.5-0.8 m/s weaker than it said."""
+    if field is None:
+        return None
+    r = field.config.range_m
+    e, n = frame.to_enu(*drift.to_air(lat, lon))
+    params = MarkerParams(range_m=r, keep_range_m=r, min_core_ms=0.0, max_count=1 << 30)
+    cores = sorted(m.core_ms for m in select_markers(field, e, n, SHARE * top_m, t, wstar, zi, params=params)
+                   if is_spot is None or is_spot(m.thermal))
+    if not cores:
+        return None
+    k = len(cores) // 2
+    return cores[k] if len(cores) % 2 else 0.5 * (cores[k - 1] + cores[k])
+
+
 def px_per_m(width_px, hfov_deg, depth_m):
     """Screen pixels per metre on a level plane depth_m under a camera looking straight down, its
     horizontal field of view hfov_deg across width_px. None where it cannot be said."""

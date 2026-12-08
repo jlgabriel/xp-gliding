@@ -222,6 +222,11 @@ def test_the_plan_takes_the_cumulus_base_or_none_on_a_blue_day():
     text = SkyPlan(Day(weather(CUMULUS, rate=400.0 * FPM)), "medium").describe(1388.0, 1388.0 / 0.75)
     assert text.startswith("X-Plane's sky, medium: thermals up to the base, 1388 m above the ground; cores near 2.0 m/s")
     assert "the pilot's rate" in text and text.isascii()
+    # The core a pilot meets, once measured on the field, replaces the plan's in both lines.
+    plan = SkyPlan(Day(weather(CUMULUS, rate=400.0 * FPM)), "medium")
+    assert "cores near 1.5 m/s (w* " in plan.describe(1388.0, 1388.0 / 0.75, 1.5)
+    assert plan.brief(1388.0, 1388.0 / 0.75, core_ms=1.5) == "Medium: thermals up to the base, cores near 1.5 m/s"
+    assert plan.brief(1388.0, 1388.0 / 0.75).endswith("cores near 2.0 m/s")
 
 
 # Gemini's audit of 2026-12-02: NaN where the first audit did not look.

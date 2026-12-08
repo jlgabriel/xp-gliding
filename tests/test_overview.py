@@ -116,3 +116,26 @@ def test_each_thermal_is_read_halfway_up_its_own_layer_over_any_ground():
 
 def test_without_a_field_there_is_nothing_to_mark():
     assert overview.choose(None, None, AirDrift(), *TOBALABA, 1700.0, T, WSTAR, ZI) == []
+
+
+def test_the_typical_core_is_the_median_of_the_thermals_met_and_weaker_than_the_plans():
+    from xp_gliding.engine import updraft
+    from xp_gliding.engine.markers import MarkerParams, select_markers
+    field = field_here()
+    lat, lon = TOBALABA
+    top = 1350.0
+    core = overview.typical_core(field, field.frame, AirDrift(), lat, lon, top, T, WSTAR, ZI)
+    e, n = field.frame.to_enu(lat, lon)
+    params = MarkerParams(range_m=6000.0, keep_range_m=6000.0, min_core_ms=0.0, max_count=1 << 30)
+    cores = sorted(m.core_ms for m in select_markers(field, e, n, overview.SHARE * top, T, WSTAR, ZI, params=params))
+    assert len(cores) > 10
+    assert core == pytest.approx(cores[len(cores) // 2] if len(cores) % 2 else
+                                 0.5 * (cores[len(cores) // 2 - 1] + cores[len(cores) // 2]))
+    # A mature thermal of median strength with no sink around it, what the plan said: stronger.
+    assert core < updraft.updraft_velocity(0.0, overview.SHARE * top, ZI, WSTAR)
+    # Only those a cloud spot fired, with a map; none without a field or a thermal.
+    some = {id(m.thermal) for m in select_markers(field, e, n, overview.SHARE * top, T, WSTAR, ZI, params=params)[:3]}
+    assert overview.typical_core(field, field.frame, AirDrift(), lat, lon, top, T, WSTAR, ZI,
+                                 lambda th: id(th) in some) is not None
+    assert overview.typical_core(field, field.frame, AirDrift(), lat, lon, top, T, WSTAR, ZI, lambda th: False) is None
+    assert overview.typical_core(None, field.frame, AirDrift(), lat, lon, top, T, WSTAR, ZI) is None

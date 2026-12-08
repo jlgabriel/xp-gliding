@@ -119,6 +119,7 @@ from .xpio import LaunchIO, SkyObjects, SkyView, TowIO, XPlaneIO
 SLOW_PERIOD_S = 1.0
 LEAN_PERIOD_S = 5.0  # X-Plane's layers of wind are read this often
 CLOUDS_PERIOD_S = 0.25  # cloud tiles load in small bites
+CORE_PERIOD_S = 30.0  # the core a pilot meets in X-Plane's sky, measured again (`measure_core`)
 TAG = "[xp-gliding]"
 # X-Plane's cloud at a point is asked this far over the base (E7), at most halfway up a thin layer:
 # above its top X-Plane has no cloud to answer with (Gemini's audit, 2026-12-02).
@@ -425,7 +426,7 @@ class Status:
 class SkyReading:
     """The last reading of the pilot's weather for X-Plane's sky, for the menu and datarefs."""
     __slots__ = ("reads", "base_agl_m", "cover", "thermal_rate_ms", "issues", "text", "check", "plan",
-                 "brief", "plan_brief", "cells", "spots", "map_points", "map_sweeps", "map_us", "probe_calls", "probe_calls_loading")
+                 "brief", "plan_brief", "core_ms", "cells", "spots", "map_points", "map_sweeps", "map_us", "probe_calls", "probe_calls_loading")
 
     def __init__(self):
         self.reads = 0
@@ -438,6 +439,7 @@ class SkyReading:
         self.plan = ""  # how X-Plane's sky lays its thermals out, while that kind of flight is chosen
         self.brief = ""  # `text` and `plan` short, for the menu
         self.plan_brief = ""
+        self.core_ms = None  # the core a pilot meets, measured on the field to 0.1 m/s; None: not yet
         self.cells = 0  # the cells with cloud of the map in use
         self.spots = 0  # X-Plane's cloud map: its cloud spots (cells with cloud) in use
         self.map_points = 0  # and the points of its last sweep
@@ -709,6 +711,7 @@ class PythonInterface:
         self.next_slow = 0.0
         self.next_markers = 0.0
         self.next_overview = 0.0
+        self.next_core = 0.0  # the next measure of the core a pilot meets (`measure_core`)
         self.next_clouds = 0.0
         self.next_lean = 0.0
         self.sky_zi_m = None  # the zi the clouds were made for: a new one starts them over
@@ -1583,6 +1586,8 @@ class PythonInterface:
             self.forget_cloud_map()  # no cumulus: nothing to put thermals under
         else:
             self.start_sweep(s, now, reading=True)  # each reading asks for X-Plane's clouds again
+        self.xpsky.core_ms = None  # the plan's until the new sky's is measured
+        self.next_core = 0.0
         self.describe_plan()
         print(f"{TAG} X-Plane's sky: {self.xpsky.plan} (reading {weather.reads})")
         self.show_sky_lines()
@@ -1598,12 +1603,30 @@ class PythonInterface:
         # off the base kept (the ground under the glider changes) is not news (seen 2026-12-02).
         held = (base is not None and day.base_agl_m is not None
                 and not BASE_MIN_M <= day.base_agl_m <= BASE_MAX_M)
-        r.plan = plan.describe(base, injector.zi_m)
-        r.plan_brief = plan.brief(base, injector.zi_m, day.base_agl_m if held else None)
+        r.plan = plan.describe(base, injector.zi_m, r.core_ms)
+        r.plan_brief = plan.brief(base, injector.zi_m, day.base_agl_m if held else None, r.core_ms)
         if held:
             r.plan += f" (X-Plane's base {day.base_agl_m:.0f} m: the thermals fly {base_limits_note()})"
         if injector.spots is not None:
             r.plan += f"; under {injector.spots.cells} cells of X-Plane's clouds"
+
+    def measure_core(self, s, now):
+        """Every `CORE_PERIOD_S` in X-Plane's sky: the core a pilot meets under its clouds now
+        (`overview.typical_core`), in the plan's lines when it changed by 0.1 m/s."""
+        injector = self.injector
+        field = injector.field
+        if now < self.next_core or field is None or injector.plan is None or injector.building:
+            return
+        self.next_core = now + CORE_PERIOD_S
+        top_m = field.config.sky.cloud_base_zzi * injector.zi_now_m
+        core = sky_overview.typical_core(field, injector.frame, injector.drift, s.lat, s.lon, top_m,
+                                         s.sky_t_s, injector.wstar_ms, injector.zi_m, self.spot_test(field))
+        core = None if core is None else round(core, 1)
+        if core != self.xpsky.core_ms:
+            self.xpsky.core_ms = core
+            self.describe_plan()
+            self.show_sky_lines()
+            print(f"{TAG} X-Plane's sky: {self.xpsky.plan_brief}")
 
     def follow_rate(self):
         """Once a slow update in X-Plane's sky: the pilot's thermal rate as the guard holds it now,
@@ -1820,6 +1843,7 @@ class PythonInterface:
         self.ahead_keys = set()
         r.spots = len(found)
         r.cells = found.cells
+        self.next_core = 0.0  # the core under these clouds, at the next slow update
         self.describe_plan()
         print(f"{TAG} X-Plane's cloud map in use: {found.cells} cells, {len(found)} cloud spots")
         self.show_sky_lines()
@@ -2236,6 +2260,7 @@ class PythonInterface:
                 self.new_wind()
             elif st.xpsky_level and not self.weather_changed(now):
                 self.follow_rate()
+                self.measure_core(s, now)
                 self.want_sweep(s, now)
                 self.ask_ahead(s)
             zi = self.injector.zi_m

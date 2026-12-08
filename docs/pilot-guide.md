@@ -265,7 +265,7 @@ In a normal flight the plugin draws its own clouds over its thermals. In X-Plane
 1. **Set the weather** in X-Plane's weather window: one cumulus layer, *Few* or *Scattered*, its base between 500 and 3500 m above the ground, no other cloud layer and no rain. This is where the mode has been tried, not a limit: any other weather flies too, with what it gives. Real weather works as well.
 2. **Choose the strength, or leave it.** At the bottom of the window, under *Thermals*, *Climb Rate under Cumulus Clouds* at 0 (X-Plane's default) lets the plugin choose the strength by the difficulty. Set above 0, it is the climb of the air in the core of a typical thermal halfway up to the base.
 3. **Choose** *Plugins → XP-Gliding → Kind of flight → X-Plane's sky* at low, medium or high difficulty.
-4. **Read the two greyed lines** above the menu's last one. The first says what was read: the cumulus cover and its base above the ground, the wind, and the thermal rate, or *rate not set*. The second says what the plugin makes of it: the difficulty, the cores' strength, and how many cells of X-Plane's clouds it knows, or what to change in the weather to come within the conditions above.
+4. **Read the two greyed lines** above the menu's last one. The first says what was read: the cumulus cover and its base above the ground, the wind, and the thermal rate, or *rate not set*. The second says what the plugin makes of it: the difficulty, how strong the cores you will meet under the clouds are now, and how many cells of X-Plane's clouds it knows, or what to change in the weather to come within the conditions above.
 
 ### The thermals
 
