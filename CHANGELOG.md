@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.8.1 — 2026-12-09
+
+- **The tow rope no longer goes wild in the air.** X-Plane's tow line is elastic, and its length breathes a little through the tow. When it shortened during a frame, our rope snapped straight and was thrown metres out the next frame, worst at low frame rates: in VR, at about 36 frames a second, 30 cm of breathing was enough. On the runway it looked right. It now stays nearly straight through the tow, hanging under a metre.
+
 ## 2.8 — 2026-12-09
 
 Two suggestions from a pilot on the forum.
