@@ -325,8 +325,17 @@ class TowRope:
     def _towing_length(self, a, b, line, dt):
         """The drawn length on the tow (see "How much it hangs"): the hooks' distance while the
         native rope pulls; slack, on the runway paying out and never shorter, in the air the
-        native rope's length. After release it stays as it was."""
-        taut = _dist(a, b) + TAUT_SLACK_M
+        native rope's length. After release it stays as it was.
+
+        Pulled, it is as long as the hooks were apart at the frame's start or are at its end,
+        whichever is more: the rope's substeps move the ends between the two, and the hooks are
+        never farther apart on the way than at one of them. Fitted to the end alone, a line
+        shortening through the frame (X-Plane's rope is a bungee) was longer than the rope on the
+        way: it snapped straight, and its speed from snapping threw it metres the frame after.
+        At 36 fps (in VR) the line breathing 0.3 m sent the rope 11 m out (Juan Luis,
+        2026-12-09: "se vuelve loca" in the air)."""
+        n = self.rope.nodes
+        taut = max(_dist(a, b), _dist(n[0], n[-1])) + TAUT_SLACK_M
         if taut >= NATIVE_SLACK_M:
             self._set_rope_length(taut)
             self._paid_out = NATIVE_SLACK_M  # all paid out

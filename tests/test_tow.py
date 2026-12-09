@@ -457,3 +457,30 @@ def test_an_object_that_did_not_load_is_not_unloaded():
     tow, io, objects, clock, logs = make()
     tow.shutdown()
     assert objects.unloaded == 1
+
+
+@pytest.mark.parametrize("fps", [36, 60])
+def test_in_the_air_a_breathing_line_does_not_throw_the_rope(fps):
+    """X-Plane's rope is a bungee: the hooks 0.3 m nearer and farther every two seconds. Fitted to
+    the frame's end alone, a line shortening through the frame snapped our rope straight on the
+    way and threw it metres out the frame after (in VR at 36 fps, 2026-12-09)."""
+    tow, io, objects, clock, logs = make()
+    r = io.r
+    r.towing, r.agl_m = True, 100.0
+    for p in (r.glider, r.aircraft):
+        p[1] += 100.0
+    dt, speed, sags = 1.0 / fps, 32.0, []
+    for k in range(int(12 * fps)):
+        clock.t += dt
+        io.move(0.0, 0.0, -speed * dt, tug_too=False, line_too=False)
+        r.aircraft[2] = r.glider[2] - 2.6
+        gap = 55.5 + 0.3 * math.sin(math.pi * clock.t)
+        r.payload[:] = [0.0, r.aircraft[1] + 15.0, r.aircraft[2] - math.sqrt(gap * gap - 15.0 ** 2)]
+        r.tug[:] = [0.0, r.payload[1] + 0.4, r.payload[2] - 4.3]
+        r.lat += speed * dt / 111_195.0
+        frame(tow, dt)
+        if clock.t > 6.0:  # settled after starting in the air
+            sags.append(tow.status.sag_m)
+    assert tow.state == TOWING
+    assert max(sags) < 1.5
+    assert max(abs(q - p) for p, q in zip(sags, sags[1:])) < 0.1
