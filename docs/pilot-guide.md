@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.7.1. Its known limits are listed at the end.
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.8. Its known limits are listed at the end.
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky, or fly under X-
 
 ## Installing
 
-1. Download `xp-gliding-2.7.1.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.8.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -192,7 +192,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top; the rest is in a submenu for each subject: *Kind of flight*, *Day*, *Thermals*, *Clouds*, *Instruments*, *Aerotow* and *Winch*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings in a normal flight: Enabled, Training markers, Look at the clouds from above and Put me near a cloud at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
+![The XP-Gliding menu with its default settings in a normal flight: Enabled, Training markers, Marker ring size, Look at the clouds from above and Put me near a cloud at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
 
 **At the top**
 
@@ -200,6 +200,7 @@ Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top;
 | --- | --- | --- |
 | Enabled | The plugin's whole effect, the HUD included | `xp_gliding/toggle` |
 | Training markers | A ring at your height over each nearby thermal, and a column up to its cloud | `xp_gliding/markers/toggle` |
+| Marker ring size | How tall the markers' rings are: large (6 m, the default), medium (4 m) or small (2 m). Circling inside a ring, a smaller one hides less of the landscape; the columns stay as they are | |
 | Look at the clouds from above | The camera 20 km above the highest cloud top at the glider, looking straight down, with the glider's nose up the screen, following it, and a glider shape in the middle where it is. With *Training markers* on it also shows the thermals around (see [X-Plane's sky](#x-planes-sky)). Choose it again, or another view, to come back. Not in VR or in a replay | `xp_gliding/view/from_above` |
 | Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts. Not in X-Plane's sky | `xp_gliding/airstart/near_cloud` |
 

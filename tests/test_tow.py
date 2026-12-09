@@ -141,6 +141,18 @@ def test_waiting_on_the_runway_the_rope_lies_on_the_ground_and_the_native_line_i
     assert min(xs) == pytest.approx(ground + GROUND_CLEAR_M, abs=0.05)
 
 
+@pytest.mark.parametrize("wind_x, side", [(0.0, 1.0), (0.5, 1.0), (3.0, 1.0), (-0.5, 1.0), (-3.0, -1.0)])
+def test_on_the_runway_the_slack_lies_downwind(wind_x, side):
+    """The glider looks north at the tug, so its right is east: the slack goes there in calm air
+    and in a light wind, and west with a wind blowing west across the line."""
+    tow, io, objects, clock, logs = make()
+    io.r.wind_x = wind_x
+    run(tow, io, clock, 0.1)
+    middle = tow.rope.nodes[SEGMENTS // 2][0]
+    assert middle * side > 0.3
+    assert tow.status.side_m == pytest.approx(middle, abs=0.05)  # the tug is due north: right is east
+
+
 def test_on_the_tow_and_after_release_the_rope_trails_behind_the_tug():
     tow, io, objects, clock, logs = make()
     io.r.towing = True

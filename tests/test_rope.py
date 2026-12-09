@@ -193,6 +193,16 @@ def test_slack_on_the_ground_curves_and_keeps_its_segments_whole():
     assert all(p[2] < 0.6 for p in rope.nodes)  # lying down
 
 
+def test_the_slack_can_be_laid_to_the_left():
+    right, left = Rope(length_m=53.0), Rope(length_m=53.0)
+    a, b = (0.0, 0.0, 0.3), (0.0, 46.0, 0.5)
+    right.reset(a, b)
+    left.reset(a, b, left=True)
+    assert max(p[0] for p in right.nodes) > 2.0  # a -> b goes north: its right is east
+    for p, q in zip(right.nodes, left.nodes):
+        assert (q[0], q[1], q[2]) == pytest.approx((-p[0], p[1], p[2]))
+
+
 def test_overrun_in_the_air_makes_a_bow_below():
     rope = Rope(length_m=53.0, segments=20)
     a, b = (0.0, 0.0, 500.0), (0.0, 56.0, 500.0)

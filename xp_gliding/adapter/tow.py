@@ -76,6 +76,10 @@ LENGTH_RATE_MS = 0.4  # a slack rope shortens this fast, never by a jump
 # a wide arc to one side (Juan Luis, 2026-11-22: "súper curva"). There it is drawn as long as
 # the hooks are apart and this much more, and pays out as the tug takes up the slack.
 GROUND_SLACK_M = 0.1
+# Laid out on the runway, the rope's slack curves to the right of the line, or downwind when the
+# wind across the line is at least this (about 2 kt). On the ground the wind then moves it as it
+# does in the air, against the ground's friction, which holds it in a light wind.
+CROSSWIND_MIN_MS = 1.0
 PROBE_POINTS = 5  # the ground is probed under this many nodes: the ends and between them
 # A rope resting on the runway lies on it: its axis one radius up, and a little more, since the
 # ground between two probes may be higher than a straight line between them. With its axis on
@@ -153,13 +157,14 @@ class LineReading:
 class TowStatus:
     """Published as datarefs, for the test pilot."""
 
-    __slots__ = ("state", "frame_us", "sag_m", "span_m", "half_dummy")
+    __slots__ = ("state", "frame_us", "sag_m", "span_m", "side_m", "half_dummy")
 
     def __init__(self):
         self.state = NONE
         self.frame_us = 0.0
         self.sag_m = 0.0  # the farthest node from the straight line between the ends
         self.span_m = 0.0  # between the ends
+        self.side_m = 0.0  # the middle node, to the right of the line from the glider to the tug
         # HALF_DATAREF exists so the object finds it when it loads; its own value is never used.
         self.half_dummy = 0.0
 
@@ -374,7 +379,10 @@ class TowRope:
         self._paid_out = self._ground_length(a, b)
         self._set_rope_length(max(self._paid_out, _dist(a, b) + TAUT_SLACK_M) if line.agl_m < GROUND_AGL_M
                               else max(NATIVE_SLACK_M, _dist(a, b) + TAUT_SLACK_M))
-        self.rope.reset(a, b)
+        # The slack lies downwind: with a crosswind from the right, to the left of the line.
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        across = line.wind_x * dy + line.wind_z * dx  # the wind (x, -z) on (dy, -dx): to the right
+        self.rope.reset(a, b, left=across < -CROSSWIND_MIN_MS * math.hypot(dx, dy))
         self._hook = None
         self._released_at = None
         self._want_instances = True
@@ -486,3 +494,7 @@ class TowRope:
                 sag = max(sag, off)
         self.status.sag_m = sag
         self.status.span_m = span
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        flat = math.hypot(dx, dy)
+        m = nodes[len(nodes) // 2]
+        self.status.side_m = ((m[0] - a[0]) * dy - (m[1] - a[1]) * dx) / flat if flat > 1e-6 else 0.0

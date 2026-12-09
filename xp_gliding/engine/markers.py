@@ -46,6 +46,10 @@ SIZES_M = (10.0, 14.0, 20.0, 28.0, 40.0, 56.0, 80.0, 112.0)
 # the ASK 21 can only slow its sink; then barely climbing, good, strong.
 STRENGTH_LIMITS_MS = (2.0, 3.0, 4.0)
 STRENGTH_COUNT = len(STRENGTH_LIMITS_MS) + 1
+# How tall the ring's band is (m), by the name the pilot chooses: each is its own set of objects.
+# Large is the first there was. Close to a ring, or inside it, the band hides the landscape (6 m
+# is 11 degrees of view from 30 m), which the smaller ones do two thirds and one third as much.
+RING_HEIGHTS_M = {"large": 6.0, "medium": 4.0, "small": 2.0}
 
 SIZE_MARGIN = 1.08  # a class is kept until the radius is 8% past its boundary
 STRENGTH_MARGIN_MS = 0.15
@@ -128,9 +132,11 @@ def select_markers(field, e, n, z, t, wstar, zi, shown=(), params=None, ground_m
     return [item[3] for item in ranked[:params.max_count]]
 
 
-def ring_object(size_index, strength):
-    """Name of the ring object of a size and strength class (tools/make_marker_objs.py)."""
-    return f"ring_r{SIZES_M[size_index]:03.0f}_s{strength}"
+def ring_object(size_index, strength, height="large"):
+    """Name of the ring object of a size and strength class, with a band of that height (a name
+    in RING_HEIGHTS_M; tools/make_marker_objs.py). The large ones keep the names they had."""
+    name = f"ring_r{SIZES_M[size_index]:03.0f}_s{strength}"
+    return name if height == "large" else f"{name}_h{RING_HEIGHTS_M[height]:.0f}"
 
 
 def column_object(strength):
@@ -138,11 +144,11 @@ def column_object(strength):
     return f"column_s{strength}"
 
 
-def all_objects():
-    """Names of every marker object."""
+def all_objects(height="large"):
+    """Names of the marker objects drawn with rings of one height: the columns and those rings."""
     names = [column_object(s) for s in range(STRENGTH_COUNT)]
     for s in range(STRENGTH_COUNT):
-        names.extend(ring_object(i, s) for i in range(len(SIZES_M)))
+        names.extend(ring_object(i, s, height) for i in range(len(SIZES_M)))
     return names
 
 

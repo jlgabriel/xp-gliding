@@ -108,7 +108,7 @@ from ..engine import overview as sky_overview
 from .radar import CloudRadar
 from .clouds import CumulusClouds
 from .hud import Hud
-from .markers import TrainingMarkers
+from .markers import RING_HEIGHTS_M, TrainingMarkers
 from .tow import TowRope
 from .tug import ROUTE_CHOICES, TugControl
 from .wake import WakeControl
@@ -197,6 +197,7 @@ DATAREFS = (
     ("tow/state", "tow", "status.state", "i", 0),  # 0 no rope, 1 on the tow, 2 released
     ("tow/frame_us", "tow", "status.frame_us", "f", 0),
     ("tow/sag_m", "tow", "status.sag_m", "f", 0),
+    ("tow/side_m", "tow", "status.side_m", "f", 0),
     ("tow/span_m", "tow", "status.span_m", "f", 0),
     ("tow/half_m", "tow", "status.half_dummy", "f", 0),  # per instance in the rope's object
     # Our tug pilot and winch driver (tug.py, winch.py). The route's place in tug.ROUTE_CHOICES can
@@ -243,6 +244,7 @@ DATAREFS = (
     ("roll_enabled", "settings", "roll_enabled", "i", 1),
     ("helix_enabled", "settings", "helix_enabled", "i", 1),
     ("markers_enabled", "settings", "markers_enabled", "i", 1),
+    ("markers/ring_choice", "ring_choice", "index", "i", 1),  # 0 large, 1 medium, 2 small
     ("clouds_enabled", "settings", "clouds_enabled", "i", 1),
     ("blue_day", "settings", "blue_day", "i", 1),
     ("clouds/rate", "clouds", "status.rate_dummy", "f", 0),
@@ -395,6 +397,9 @@ DATAREFS = (
 )
 
 
+RING_SIZES = tuple(RING_HEIGHTS_M)
+
+
 class RouteChoice:
     """The tow route as a number, its place in tug.ROUTE_CHOICES, for a dataref. changed: called
     when a script picks another, for the menu to show it."""
@@ -412,6 +417,27 @@ class RouteChoice:
     def index(self, value):
         if 0 <= value < len(ROUTE_CHOICES) and self.settings.tow_route != ROUTE_CHOICES[value]:
             self.settings.tow_route = ROUTE_CHOICES[value]
+            if self.changed is not None:
+                self.changed()
+
+
+class RingChoice:
+    """The markers' ring size as a number, its place in RING_SIZES, for a dataref. changed: called
+    when a script picks another, for the menu to show it."""
+
+    def __init__(self, settings, changed=None):
+        self.settings = settings
+        self.changed = changed
+
+    @property
+    def index(self):
+        size = self.settings.marker_ring
+        return RING_SIZES.index(size) if size in RING_SIZES else -1
+
+    @index.setter
+    def index(self, value):
+        if 0 <= value < len(RING_SIZES) and self.settings.marker_ring != RING_SIZES[value]:
+            self.settings.marker_ring = RING_SIZES[value]
             if self.changed is not None:
                 self.changed()
 
@@ -691,6 +717,7 @@ class PythonInterface:
         self.winch = WinchControl(self.launch_io, self.say, lambda text: print(f"{TAG} {text}"))
         self.wake = WakeControl(self.launch_io, lambda text: print(f"{TAG} {text}"))
         self.route_choice = RouteChoice(self.settings, changed=lambda: self.refresh_menu())
+        self.ring_choice = RingChoice(self.settings, changed=lambda: self.refresh_menu())
         self.launch_failed = False
         self.launch_rate = SimRate()  # simulated seconds per wall second, for the launches (`sim_dt`)
         self.winch_missing_said = False
@@ -873,6 +900,7 @@ class PythonInterface:
         self.menus.append(top)
         switch(top, "enabled")  # item 0, whose name says when the plugin stopped on an error
         switch(top, "markers_enabled")
+        chooser(top, "marker_ring")
         self.sky_view_item = xp.appendMenuItemWithCommand(top, SKY_VIEW_LABEL, self.sky_view_cmd)
         xp.appendMenuItemWithCommand(top, "Put me near a cloud", self.near_cloud_cmd)
         xp.appendMenuSeparator(top)
@@ -2316,6 +2344,7 @@ class PythonInterface:
                                self.injector.drift, self.injector.shade.share)
         elif markers and now >= self.next_markers and self.injector.field is not None:
             self.next_markers = now + SLOW_PERIOD_S
+            self.markers.set_ring_height(st.marker_ring)
             self.markers.update(self.injector.field, self.injector.frame, s, s.msl_m,
                                 self.io.local_position(), self.injector.wstar_ms, self.sky_zi_m, now,
                                 self.injector.drift, self.injector.lean_e_m, self.injector.lean_n_m)

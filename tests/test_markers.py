@@ -147,6 +147,17 @@ def test_strength_class_has_limits_with_a_margin():
     assert mk.strength_class(-1.0, previous=0) == 0
 
 
+def test_each_ring_height_has_its_own_objects_and_large_keeps_its_names():
+    assert list(mk.RING_HEIGHTS_M.items()) == [("large", 6.0), ("medium", 4.0), ("small", 2.0)]
+    assert mk.ring_object(4, 1) == mk.ring_object(4, 1, "large") == "ring_r040_s1"
+    assert mk.ring_object(4, 1, "medium") == "ring_r040_s1_h4"
+    assert mk.ring_object(4, 1, "small") == "ring_r040_s1_h2"
+    sets = [set(mk.all_objects(height)) for height in mk.RING_HEIGHTS_M]
+    columns = {mk.column_object(s) for s in range(mk.STRENGTH_COUNT)}
+    assert all(len(names) == 36 for names in sets)
+    assert sets[0] & sets[1] == sets[1] & sets[2] == sets[0] & sets[2] == columns
+
+
 def test_assets_match_their_generator():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools"))
     try:
@@ -164,7 +175,10 @@ def test_assets_match_their_generator():
     for strength in range(mk.STRENGTH_COUNT):
         assert mk.column_object(strength) + ".obj" in files
         for size in range(len(mk.SIZES_M)):
-            assert mk.ring_object(size, strength) + ".obj" in files
+            for height, band_m in mk.RING_HEIGHTS_M.items():
+                text = files[mk.ring_object(size, strength, height) + ".obj"].decode("ascii")
+                ys = {float(line.split()[2]) for line in text.splitlines() if line.startswith("VT ")}
+                assert ys == {-0.5 * band_m, 0.5 * band_m}
 
 
 def test_with_floors_on_the_ground_the_markers_are_the_same(field):

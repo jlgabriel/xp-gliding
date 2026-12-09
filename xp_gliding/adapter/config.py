@@ -22,6 +22,7 @@ import math
 import os
 
 from ..engine.field import SKIES
+from ..engine.markers import RING_HEIGHTS_M
 
 DEFAULTS = {
     "enabled": True,  # plugin effect on at start
@@ -37,6 +38,9 @@ DEFAULTS = {
     "roll_enabled": True,  # gust roll moment from the spanwise lift gradient
     "helix_enabled": True,  # cancel the climbing-turn overbanking of the energy force
     "markers_enabled": False,  # training mode: draw a ring and a column over nearby thermals
+    # How tall the markers' rings are: a name in engine.markers.RING_HEIGHTS_M. Large (6 m) is what
+    # there was; medium (4 m) and small (2 m) hide less of the landscape from close by.
+    "marker_ring": "large",
     "clouds_enabled": True,  # cumulus over the thermals that carry one
     # Our tow rope drawn over X-Plane's aerotow in place of its straight line (adapter/tow.py).
     "tow_rope_enabled": True,
@@ -125,7 +129,7 @@ COMPUTER_LAYOUTS = ("flight", "glide")
 COMPUTER_SCREENS = ("glide", "info", "thermal")
 # Kept here as names, as the tug's adapter's ROUTE_CHOICES: the settings import nothing of X-Plane's.
 TOW_ROUTES = ("xplane", "straight", "left_circuit", "right_circuit", "out_left", "out_right", "random")
-NAMES = {"sky": tuple(SKIES), "hud_units": UNIT_NAMES, "computer_view": COMPUTER_VIEWS,
+NAMES = {"sky": tuple(SKIES), "marker_ring": tuple(RING_HEIGHTS_M), "hud_units": UNIT_NAMES, "computer_view": COMPUTER_VIEWS,
          "computer_layout": COMPUTER_LAYOUTS, "computer_screen": COMPUTER_SCREENS, "tow_route": TOW_ROUTES}
 WINDOW_LIMIT = 100000  # no coordinate of a saved window is further out than this (pop-out windows go to 100000)
 
@@ -152,6 +156,9 @@ def day_index(settings):
 # are places in DAYS. The values of the sky are names in engine.field.SKIES, and all of them are
 # first guesses to judge by flying.
 MENU_CHOICES = (
+    ("Marker ring size", "marker_ring", (
+        ("Large: 6 m high", "large"), ("Medium: 4 m", "medium"), ("Small: 2 m", "small"),
+    )),
     ("Day", "day", tuple((label, k) for k, (label, _) in enumerate(DAYS))),
     ("Sky", "sky", (
         ("Wide thermals under the clouds (x2)", "wide_carriers"),

@@ -142,6 +142,7 @@ class Hud:
         self.drawer = None  # PanelDrawer or GLDrawer, made with the window
         self.prefer_panel = True  # False once Panel Graphics failed, or when asked for OpenGL
         self._rebuild = False  # a new window and drawer, asked anywhere, made by the next tick
+        self._visible = None  # what X-Plane was last told of the window; None: no window
         self.units = UNITS["metric"]
         self._samples = 0
         self._te_y = self._netto_y = self._average_y = tape_y(0.0, 1.0)
@@ -224,6 +225,7 @@ class Hud:
         self.window = xp.createWindowEx(x, y + HEIGHT, x + WIDTH, y, 1, self.on_draw,
                                         decoration=xp.WindowDecorationNone,
                                         layer=xp.WindowLayerFlightOverlay, **extra)
+        self._visible = True  # made visible
         self.drawer = drawer
         self.log(f"HUD drawn with {drawer.name}")
 
@@ -231,6 +233,7 @@ class Hud:
         if self.window is not None:
             xp.destroyWindow(self.window)
             self.window = None
+            self._visible = None
         if self.drawer is not None:
             drawer, self.drawer = self.drawer, None
             try:
@@ -251,8 +254,13 @@ class Hud:
             self._rebuild = True
 
     def _show(self, visible):
-        if self.window is not None:
+        """Told to X-Plane only when it changes. Told at every tick, ten times a second, X-Plane's
+        own windows lost their clicks while the HUD's window existed, shown or hidden: the notice
+        at the start of an aerotow could not be closed (seen 2026-12-09)."""
+        visible = bool(visible)
+        if self.window is not None and visible != self._visible:
             xp.setWindowIsVisible(self.window, 1 if visible else 0)
+            self._visible = visible
 
     def _fail(self, where):
         self.failed = True

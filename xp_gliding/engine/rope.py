@@ -86,10 +86,10 @@ class Rope:
         self._prev_b = None
         self.pinned_a = self.pinned_b = True
 
-    def reset(self, a, b):
+    def reset(self, a, b, left=False):
         """Lay the rope from a to b, at rest: straight if they are its length apart or more,
-        else in a flat arc to one side (a rope laid out on a runway), its whole length.
-        Use when a tow begins or the rope jumped."""
+        else in a flat arc to one side (a rope laid out on a runway), its whole length: to the
+        right of a -> b, or to its left if asked. Use when a tow begins or the rope jumped."""
         ax, ay, az = a
         dx, dy, dz = b[0] - ax, b[1] - ay, b[2] - az
         n = self.segments
@@ -99,6 +99,8 @@ class Rope:
         sx = sy = 0.0
         if 1e-6 < chord < self.length_m and horizontal > 1e-6:
             sx, sy = dy / horizontal, -dx / horizontal  # to the right of a -> b
+            if left:
+                sx, sy = -sx, -sy
             amplitude = _arc_amplitude(chord, self.length_m)
         # Nodes at equal arc length along the half sine, so every segment is its rest length.
         fractions = _equal_arc_fractions(chord, amplitude, n)

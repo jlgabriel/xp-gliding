@@ -787,6 +787,28 @@ def test_a_marker_object_that_cannot_load_turns_them_off_without_an_error(plugin
     assert xp.calls["loadObject"] == calls  # tried once, not every update
 
 
+def test_another_ring_size_draws_the_same_markers_with_its_own_rings(plugin):
+    pi, xp, data = plugin
+    dataref(xp, "markers_enabled", 1)
+    markers_tick(pi, data)
+    shown = set(pi.markers.shown)
+    rings = lambda: {p.rsplit("/", 1)[1] for p in xp.objects.values() if "ring_" in p}  # noqa: E731
+    assert shown and len(rings()) == 32 and not any("_h" in name for name in rings())
+    choose(xp, "Marker ring size", "Small: 2 m")
+    assert pi.settings.marker_ring == "small"
+    markers_tick(pi, data)
+    assert set(pi.markers.shown) == shown and len(xp.instances) == 2 * len(shown)
+    assert sum(name.endswith("_h2.obj") for name in rings()) == 32
+    used = {xp.objects[obj].rsplit("/", 1)[1] for obj, *_ in xp.instances.values()}
+    assert all(name.startswith("column_") or name.endswith("_h2.obj") for name in used)
+    loads = xp.calls["loadObject"]
+    choose(xp, "Marker ring size", "Large: 6 m high")  # already loaded: nothing asked for
+    markers_tick(pi, data)
+    assert xp.calls["loadObject"] == loads and len(xp.instances) == 2 * len(shown)
+    pi.settings.update({"marker_ring": "tiny"})  # not a size: left out
+    assert pi.settings.marker_ring == "large"
+
+
 def test_markers_wait_for_every_object_in_the_background(plugin):
     pi, xp, data = plugin
     xp.deliveries = []
@@ -853,6 +875,15 @@ def test_hud_reads_the_energy_and_only_when_wanted(plugin):
     pi.settings.enabled = False
     hud.tick()
     assert shown == [0]
+    # Said to X-Plane once, not at every tick: said ten times a second, X-Plane's own windows
+    # lost their clicks (the aerotow's notice could not be closed).
+    for _ in range(5):
+        hud.tick()
+    assert shown == [0]
+    pi.settings.enabled = True
+    for _ in range(5):
+        hud.tick()
+    assert shown == [0, 1]
 
 
 def test_the_hud_gives_the_climb_since_circling_began_and_greys_it_after(plugin):
@@ -1894,7 +1925,8 @@ def test_the_menu_shows_the_current_choices(plugin):
 # order ("-" a separator), each switch's label, menu, command and setting, and each set of
 # choices' labels and values.
 MENU_TREE = {
-    "XP-Gliding": ["Enabled", "Training markers", "Look at the clouds from above", "Put me near a cloud", "-",
+    "XP-Gliding": ["Enabled", "Training markers", "Marker ring size", "Look at the clouds from above",
+                   "Put me near a cloud", "-",
                    "Kind of flight", "Day", "Thermals", "Clouds", "Instruments", "Aerotow", "Winch", "-",
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
@@ -1927,6 +1959,8 @@ MENU_SWITCHES = (
     ("Cable break practice", "Winch", "xp_gliding/winch/break_practice/toggle", "winch_break_practice"),
 )
 MENU_SUBMENUS = (
+    ("Marker ring size", "marker_ring", (("Large: 6 m high", "large"), ("Medium: 4 m", "medium"),
+                                         ("Small: 2 m", "small"))),
     ("Sky", "sky", (("Wide thermals under the clouds (x2)", "wide_carriers"),
                     ("Medium thermals under the clouds (x1.5)", "medium_carriers"),
                     ("Narrow thermals, as the paper", "default"))),
@@ -4801,6 +4835,15 @@ def test_a_route_from_a_script_shows_in_the_menu_at_once(plugin):
     from xp_gliding.adapter.tug import ROUTE_CHOICES
     dataref(xp, "tow/route_choice", ROUTE_CHOICES.index("left_circuit"))
     assert checked(xp, "Tow route") == ["Left circuit over the field"]
+
+
+def test_a_ring_size_from_a_script_shows_in_the_menu_at_once(plugin):
+    pi, xp, data = plugin
+    assert dataref(xp, "markers/ring_choice") == 0
+    dataref(xp, "markers/ring_choice", 2)
+    assert pi.settings.marker_ring == "small" and checked(xp, "Marker ring size") == ["Small: 2 m"]
+    dataref(xp, "markers/ring_choice", 7)  # not a size: ignored
+    assert pi.settings.marker_ring == "small"
 
 
 def test_the_tug_winch_and_wake_go_back_each_on_its_own(plugin):

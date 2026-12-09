@@ -81,6 +81,8 @@ THE MENU (Plugins > XP-Gliding)
 
 - Enabled: the plugin on or off.
 - Training markers: show where the thermals are.
+- Marker ring size: large (6 m high), medium (4 m) or small (2 m). A smaller
+  ring hides less of the landscape when you circle inside it.
 - Look at the clouds from above: a view 20 km over the clouds, looking
   straight down. Choose it again to come back.
 - Put me near a cloud: start flying 1.5 km from a cloud, heading for it.

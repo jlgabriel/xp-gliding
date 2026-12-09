@@ -11,7 +11,9 @@ object, and a marker that changes class gets a new instance in the same update
 (nothing is drawn in between, updates run in a flight loop). Loading an object
 blocks the frame (measured: ~5 ms each), so the first time the markers are
 switched on every object is loaded in the background, and nothing is drawn until
-they are all there; they stay loaded until the plugin is disabled.
+they are all there; they stay loaded until the plugin is disabled. The rings come in three
+heights, the pilot's choice (`engine.markers.RING_HEIGHTS_M`): only the chosen height's objects
+are loaded, and another's when it is first chosen.
 
 Never per frame. `update` runs about once a second: it sets the position of
 every instance, so a ring follows the glider's height and every marker follows
@@ -31,12 +33,12 @@ Nothing here imports `xp`: the SDK calls are in `xpio.SkyObjects`.
 import math
 import time
 
-from ..engine.markers import (SIZES_M, all_objects, column_object, ring_object,
+from ..engine.markers import (RING_HEIGHTS_M, SIZES_M, all_objects, column_object, ring_object,
                               select_markers, size_class, strength_class)
 
 SELECT_PERIOD_S = 5.0
 MIN_LEAN_HEIGHT_M = 50.0  # closer to its top than this, a column stays upright
-OBJECT_COUNT = len(all_objects())
+OBJECTS = {height: tuple(all_objects(height)) for height in RING_HEIGHTS_M}
 
 
 class MarkerStatus:
@@ -85,19 +87,35 @@ class TrainingMarkers:
         self.failed = False
         self.closed = False
         self._next_select = 0.0
+        self.ring_height = "large"  # a name in RING_HEIGHTS_M
+        self._have = None  # the ring height whose objects are known to be all here
+
+    def set_ring_height(self, height):
+        """Rings of another height: the ones drawn go, and the next update draws the new ones
+        (once their objects are loaded, the first time)."""
+        if height != self.ring_height and height in RING_HEIGHTS_M:
+            self.clear()
+            self.ring_height = height
 
     # --- objects -----------------------------------------------------------------
 
     def _ready(self):
-        """Ask for the objects still missing; True when all are here."""
-        if len(self.objects) < OBJECT_COUNT:
-            for name in all_objects():
+        """Ask for the objects still missing; True when all of the chosen height are here."""
+        if self.failed:
+            return False
+        if self._have == self.ring_height:
+            return True
+        names = OBJECTS[self.ring_height]
+        for name in names:
+            if name not in self.objects and name not in self._loading:
+                self._loading.add(name)
+                self.sky.load_async(name, self._loaded)  # may answer at once
                 if self.failed:
-                    break
-                if name not in self.objects and name not in self._loading:
-                    self._loading.add(name)
-                    self.sky.load_async(name, self._loaded)
-        return not self.failed and len(self.objects) == OBJECT_COUNT
+                    return False
+        if all(name in self.objects for name in names):
+            self._have = self.ring_height
+            return True
+        return False
 
     def _loaded(self, obj, name):
         self._loading.discard(name)
@@ -116,6 +134,7 @@ class TrainingMarkers:
         for obj in self.objects.values():
             self.sky.unload(obj)
         self.objects.clear()
+        self._have = None
 
     # --- about once a second ---------------------------------------------------
 
@@ -192,7 +211,7 @@ class TrainingMarkers:
             strength = strength_class(marker.core_ms, item.strength)
             if size == item.size and strength == item.strength:
                 continue
-            ring = self.sky.create(self.objects[ring_object(size, strength)])
+            ring = self.sky.create(self.objects[ring_object(size, strength, self.ring_height)])
             column = (item.column if strength == item.strength
                       else self.sky.create(self.objects[column_object(strength)]))
             if item.ring is not None:

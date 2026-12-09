@@ -3,7 +3,7 @@
 Usage:
     python tools/make_marker_objs.py
 
-Writes one ring per radius and strength class (`xp_gliding.engine.markers`),
+Writes one ring per radius, strength class and band height (`xp_gliding.engine.markers`),
 one column per strength class, and their two small textures. All of it is
 authored here, in OBJ8 by hand; the output is committed, and a test checks that
 it matches this script. Nothing comes from another plugin's assets.
@@ -50,13 +50,15 @@ from PIL import Image
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from xp_gliding.engine.markers import (SIZES_M, STRENGTH_COUNT, column_object,  # noqa: E402
-                                       ring_object)
+from xp_gliding.engine.markers import (RING_HEIGHTS_M, SIZES_M, STRENGTH_COUNT,  # noqa: E402
+                                       column_object, ring_object)
 
 OUT_DIR = os.path.join(REPO, "xp_gliding", "assets", "markers")
 
-RING_HALF_HEIGHT_M = 3.0  # 6 m of band: 2 pixels at 3 km (the column does the long range),
-# and not a wall when flying through it (16 m was: ~30 deg of view from 30 m)
+# The band's heights are RING_HEIGHTS_M, the pilot's choice. The largest, 6 m: 2 pixels at 3 km
+# (the column does the long range), and not a wall when flying through it (16 m was: ~30 deg of
+# view from 30 m). Circling inside the ring it still hid the landscape for some pilots, hence the
+# smaller two.
 RING_SEGMENTS = 36
 COLUMN_RADIUS_M = 4.0  # 8 m wide: ~0.15 deg at the 3 km of the markers' range, about 3 pixels
 COLUMN_HEIGHT_M = 6000.0  # taller than any zi plus terrain relief we expect
@@ -153,10 +155,11 @@ def outputs():
              "markers_LIT.png": png_bytes(texture(lit=True))}
     for strength in range(STRENGTH_COUNT):
         for size_index, radius in enumerate(SIZES_M):
-            name = ring_object(size_index, strength)
-            mesh = prism(radius, -RING_HALF_HEIGHT_M, RING_HALF_HEIGHT_M, RING_SEGMENTS,
-                         palette_st(strength, 0), both_faces=True)
-            files[name + ".obj"] = obj_text(*mesh, name).encode("ascii")
+            for height, band_m in RING_HEIGHTS_M.items():
+                name = ring_object(size_index, strength, height)
+                mesh = prism(radius, -0.5 * band_m, 0.5 * band_m, RING_SEGMENTS,
+                             palette_st(strength, 0), both_faces=True)
+                files[name + ".obj"] = obj_text(*mesh, name).encode("ascii")
         name = column_object(strength)
         mesh = prism(COLUMN_RADIUS_M, -COLUMN_HEIGHT_M, 0.0, COLUMN_SIDES,
                      palette_st(strength, 1), both_faces=False)
