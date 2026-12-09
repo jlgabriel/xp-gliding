@@ -1,6 +1,6 @@
 # How it works
 
-How XP-Gliding builds its sky and puts its lift on a glider, for pilots who want to know what they are flying in and for anyone reading or changing the code. It describes version 2.7. The [pilot guide](pilot-guide.md) covers flying it.
+How XP-Gliding builds its sky and puts its lift on a glider, for pilots who want to know what they are flying in and for anyone reading or changing the code. It describes version 2.7.1. The [pilot guide](pilot-guide.md) covers flying it.
 
 ## Two parts
 
@@ -23,7 +23,7 @@ The world is cut into tiles of 0.02° of latitude and longitude, and time into s
 - **No thermal is born with the sun under 10°** at its place and birth time. The sun's height is worked out from the date, time and place (NOAA's approximation, good to about 0.5°), not read from X-Plane, so a sky can be rebuilt for any moment. Those born before sunset live out their lives, so the sky fades over about half an hour.
 - **The lift at a point** is the sink of the air between thermals plus the sum of every nearby thermal's own lift. Two thermals that overlap merge into a stronger one, and the lift never jumps from one to the other.
 
-The engine loads the thermals within 10 km of the glider. It costs 42 ms the first time at zi 2000 m, and a few milliseconds as new rows of tiles come into range.
+The engine loads the thermals within 10 km of the glider. It costs about 45 ms the first time at zi 2000 m, and a few milliseconds as new rows of tiles come into range. The next 30-minute slot's thermals are loaded over the two minutes before it begins, a few tiles a frame: loaded in the one update that crosses into it, they were a hitch of 35 ms, and over 100 ms on a shallow day (until 2.7).
 
 **A hotspot flight.** In place of that field, a file of hotspots, as thermal.kk7.ch gives them: places on the ground with the probability of finding a thermal there. Each hotspot works in cycles, one thermal at a time: a thermal lives its life, a pause follows, then the next. The share of the time it has a thermal is its probability, as kk7 means it, up to 95%, so a hotspot of 100% has short pauses and one of 60% long ones. One thermal at a time keeps two from starting within 250 m of each other, where their lift would add into one far too strong. Each starts within 250 m of its hotspot. They are born over the ground, so with wind each is put in the air where that ground was at its birth, and drifts from there. Their strength and size are drawn as the field's, but only among the thermals that carry a cloud, so each can be read from the air. The draws are keyed by the seed, the date and the hotspot's place, so the same file gives the same sky. The sink between thermals comes from the hotspots' own flux, spread over the file's area, so a sparse sky does not sink as a full one; where a file's hotspots are packed so close that, under a high base, their thermals would cover more than half the ground, the sink stays as at half. The good and bad areas shape the field only, and do not apply.
 

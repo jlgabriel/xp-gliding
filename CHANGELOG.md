@@ -2,6 +2,12 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.7.1 — 2026-12-09
+
+- **No more stutter every half hour.** At each half hour of the sim's clock the plugin loaded the next 30 minutes' thermals in a single frame: 35 ms on the default day, over 100 ms on a shallow one. They are now loaded over the two minutes before, a few milliseconds a frame.
+- **The tug, the winch driver and our tow rope follow X-Plane's time acceleration.** At 2x the tug flew at half its speed for the glider, 50 km/h, under the ASK 21's stall. Under 19 frames a second, where X-Plane slows its clock, it flew faster than the speed it reported. They now move in simulated time, as the glider does.
+- **A PLN file in an encoding that cannot be read no longer stops the Flight Computer,** or the plugin's start if it was the saved task. It is listed with a note, like any file that is not a task.
+
 ## 2.7 — 2026-12-08
 
 - **X-Plane's sky: thermals under X-Plane's own clouds.** A new kind of flight, *Plugins → XP-Gliding → Kind of flight → X-Plane's sky*, at low, medium or high difficulty. X-Plane draws the clouds and owns the weather; you set the day in X-Plane's weather window as for any aircraft, and the plugin reads it and lays its thermals out in it. Their top is X-Plane's cumulus base, all day. Their strength comes from *Climb Rate under Cumulus Clouds* if you set it, or from the difficulty if you leave it at 0. The plugin reads where X-Plane draws its cumulus from the cloud map X-Plane sends, and has thermals born under them, with blue thermals between. In wind the thermals drift with the air and X-Plane's clouds run ahead of them, so an older thermal is on its cloud's upwind side, and windy days have shorter thermals. A change of the weather in flight makes a new sky once it has reached the glider. The menu's two greyed lines say what was read, and what to change if the weather is outside what the mode has been tried in: one cumulus layer, *Few* or *Scattered*, its base 500 to 3500 m above the ground. It is a sky to fly, not a forecast, and its numbers are first guesses from a few hand flights. See *X-Plane's sky* in the pilot guide.
