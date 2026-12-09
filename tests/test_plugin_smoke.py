@@ -54,6 +54,7 @@ DATA = {
     "sim/flightmodel/forces/L_plug_acf": 0.0,
     "sim/weather/region/thermal_rate_ms": 0.62,
     "sim/time/total_running_time_sec": 100.0,
+    "sim/time/total_flight_time_sec": 100.0,
     "sim/flightmodel/position/indicated_airspeed": 48.6,
     "sim/aircraft/engine/acf_num_engines": 0,
     "sim/aircraft2/metadata/is_glider": 1,
@@ -4657,6 +4658,46 @@ def test_no_cloud_from_a_sweep_no_reading_asked_keeps_the_map_in_use(cloud_map, 
 
 def launch_frame(pi):
     assert pi.launch_flight_loop(1 / 60, 0.0, 0, None) == -1
+
+
+def test_the_launches_step_on_simulated_time(plugin, monkeypatch):
+    """X-Plane calls a flight loop with the wall's seconds; the tug, the winch and the rope move in
+    simulated ones, as the glider does (at 2x the tug flew at half its speed, 2026-12-09)."""
+    pi, xp, data = plugin
+    mod = sys.modules["xp_gliding.adapter.plugin"]
+    wall = [1000.0]
+    monkeypatch.setattr(mod.time, "perf_counter", lambda: wall[0])
+    clock = "sim/time/total_flight_time_sec"
+
+    def frames(n, rate):
+        for _ in range(n):
+            wall[0] += 1 / 60
+            data[clock] += rate / 60
+            dt = pi.sim_dt(1 / 60)
+        return dt
+
+    assert frames(120, 1.0) == 1 / 60  # exactly the wall's at 1x
+    assert frames(120, 2.0) == pytest.approx(2 / 60, rel=0.01)
+    data["sim/time/paused"] = 1
+    assert frames(600, 0.0) == pytest.approx(2 / 60, rel=0.01)  # the last rate kept, not the pause's 0
+    data["sim/time/paused"] = 0
+    assert frames(30, 2.0) == pytest.approx(2 / 60, rel=0.01)  # nor a mean over the pause
+    wall[0] += 1.0  # a hitch: the wall ran, X-Plane's clock did not
+    assert pi.sim_dt(1.0) == pytest.approx(2.0, rel=0.01)
+    assert frames(30, 2.0) == pytest.approx(2 / 60, rel=0.01)
+    assert frames(120, 0.75) == pytest.approx(0.75 / 60, rel=0.01)  # X-Plane's slowed clock at a low rate
+    data[clock] = 0.0  # a new flight: its clock starts over
+    assert frames(30, 1.0) == pytest.approx(0.75 / 60, rel=0.01)
+    assert frames(120, 1.0) == 1 / 60
+    # And that is what the tug is given.
+    seen = []
+    monkeypatch.setattr(pi.tug, "update", lambda dt, *a, **k: seen.append(dt))
+    monkeypatch.setattr(pi, "launches_ours", lambda: True)
+    frames(120, 2.0)
+    wall[0] += 1 / 60
+    data[clock] += 2 / 60
+    launch_frame(pi)
+    assert seen[-1] == pytest.approx(2 / 60, rel=0.01)
 
 
 def test_the_winch_cable_is_ours_only_while_chosen(plugin):

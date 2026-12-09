@@ -36,7 +36,7 @@ DEPTH_CAP_SOLAR_H = 15.0  # zi stops growing at this solar hour
 FIRST_CLOUDS_DEPTH = 0.55  # thermals carry clouds once zi is this share of the afternoon's
 STEP_S = 300.0  # the table's step
 CELL_DEG = 0.1  # the table's place is rounded to this
-CACHE_DAYS = 8  # tables kept
+CACHE_DAYS = 64  # tables kept: a field's load touches 10 to 30 places, and 8 were made over and over
 
 
 class _Day:

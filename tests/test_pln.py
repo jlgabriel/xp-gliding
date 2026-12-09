@@ -223,6 +223,10 @@ def test_an_assigned_area_task_is_said_with_the_task():
 @pytest.mark.parametrize("data,note", [
     (b"", "not read: not XML"),
     (b"<a><b></a>", "not read: not XML"),
+    # Encodings expat does not read, or nobody knows: an error of another kind, a note all the same.
+    (b'<?xml version="1.0" encoding="GBK"?><a/>', "not read: not XML"),
+    (b'<?xml version="1.0" encoding="Shift_JIS"?><a/>', "not read: not XML"),
+    (b'<?xml version="1.0" encoding="no-such-encoding"?><a/>', "not read: not XML"),
     (b"<SimBase.Document><Other/></SimBase.Document>", "not read: no FlightPlan.FlightPlan in it"),
     (b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>', "not read: it declares"),
     (b"<FlightPlan.FlightPlan><Title>t</Title></FlightPlan.FlightPlan>", "no task: a task needs"),

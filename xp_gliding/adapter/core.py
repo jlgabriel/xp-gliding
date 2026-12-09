@@ -766,6 +766,16 @@ class Injector:
         about budget_s (s). True when it is done: the next slow update puts it in use."""
         return self.pending is not None and self.pending.build_some(budget_s)
 
+    @property
+    def loading_ahead(self):
+        """Has the field in use tiles of its next slot still to load (`ThermalField.update`)?"""
+        return self.field is not None and self.field.building
+
+    def load_ahead(self, budget_s):
+        """Every frame while `loading_ahead`, outside the slow update: some of the next slot's
+        tiles, for about budget_s (s). Their thermals get their floors at the next slow update."""
+        self.field.build_some(budget_s)
+
     def _set_floors(self, s, new_sky, changed):
         """Give each thermal its floor when it loads. A new sky has a new level, and every thermal
         gets its floor again. The level stands over the ground the base was measured over: with

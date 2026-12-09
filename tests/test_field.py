@@ -56,8 +56,59 @@ def test_a_field_loaded_a_little_at_a_time_is_the_one_loaded_at_once():
         assert done == (not field.building)
     assert calls == len(whole._tiles) > 10
     assert signature(field) == signature(whole)
-    assert not field.update(12 * 3600.0, LAT, LON)  # nothing left for update to load
+    assert field.update(12 * 3600.0, LAT, LON)  # nothing left to load, but new thermals since the last
+    assert signature(field) == signature(whole)
+    assert not field.update(12 * 3600.0, LAT, LON)
     assert field.build_some(1.0)  # with none queued: done at once
+
+
+def test_the_next_slot_is_loaded_ahead_a_little_at_a_time():
+    cfg = f.FieldConfig(seed=7, day=9800, range_m=4000.0)
+    edge = 13 * 3600.0  # a slot begins
+    field = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    field.update(edge - f.LOAD_AHEAD_S - 5.0, LAT, LON)
+    assert not field.building  # too early
+    before = signature(field)
+    t = edge - f.LOAD_AHEAD_S + 1.0
+    assert not field.update(t, LAT, LON)
+    assert field.building and signature(field) == before  # queued, none loaded by update itself
+    assert not field.build_some(0.0)  # one tile a call
+    assert field.update(t + 1.0, LAT, LON)  # new thermals: they get their floors
+    assert field.building  # and the rest is still queued, the one loaded kept
+    while not field.build_some(0.0):
+        pass
+    field.update(t + 2.0, LAT, LON)
+    assert not field.building
+    # None of them is born before its slot, so the lift until then is as without them.
+    late = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    late.update(t + 2.0, LAT, LON)
+    extra = set(signature(field)) - set(signature(late))
+    assert extra and all(birth >= edge for _, _, birth in extra)
+    assert field.alive(t + 2.0) == [] or len(field.alive(t + 2.0)) == len(late.alive(t + 2.0))
+    # Crossing into the slot loads nothing more, and the field is the one loaded there at once.
+    loaded = {key: id(ts) for key, ts in field._tiles.items()}
+    field.update(edge + 1.0, LAT, LON)
+    assert all(id(field._tiles[key]) == loaded[key] for key in field._tiles)
+    whole = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    whole.update(edge + 1.0, LAT, LON)
+    assert signature(field) == signature(whole)
+
+
+def test_tiles_loaded_ahead_follow_the_glider_and_go_with_a_jump_back():
+    cfg = f.FieldConfig(seed=7, day=9800, range_m=4000.0)
+    edge = 13 * 3600.0
+    field = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    field.update(edge - 10.0, LAT, LON)
+    while not field.build_some(0.0):
+        pass
+    field.update(edge - 9.0, LAT + 0.2, LON)  # elsewhere: the next slot's tiles there, not here
+    whole = f.ThermalField(cfg, LocalFrame(LAT, LON))
+    whole.update(edge - 9.0, LAT + 0.2, LON)
+    assert field.building and signature(field) == signature(whole)
+    while not field.build_some(0.0):
+        pass
+    field.update(edge - 1000.0, LAT + 0.2, LON)  # the clock set back: no next slot near
+    assert not field.building and signature(field) == signature(whole)
 
 
 def test_a_field_loads_as_much_as_its_time_allows_a_call():

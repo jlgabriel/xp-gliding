@@ -178,7 +178,9 @@ def parse(data):
         return plan
     try:
         root = ET.fromstring(data)
-    except ET.ParseError as exc:
+    except (ET.ParseError, ValueError, LookupError) as exc:
+        # ValueError: an encoding expat does not read (GBK, Shift_JIS, UTF-32); LookupError: one
+        # Python does not know. Neither is a ParseError, and raised they stopped the computer.
         plan.notes.append(f"not read: not XML ({exc})")
         return plan
     fp = root if root.tag == "FlightPlan.FlightPlan" else root.find("FlightPlan.FlightPlan")

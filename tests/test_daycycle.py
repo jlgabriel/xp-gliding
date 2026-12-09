@@ -2,7 +2,7 @@
 
 import pytest
 
-from xp_gliding.engine import sun
+from xp_gliding.engine import daycycle, sun
 from xp_gliding.engine.daycycle import DayCycle
 
 HOBBS = (32.69, -103.22)
@@ -108,9 +108,9 @@ def test_tables_are_kept_and_bounded():
     cycle = DayCycle(NOV_2)
     lat, lon = HOBBS
     t = solar(lon, NOV_2, 11.0)
-    for k in range(40):  # a glider crossing many cells
+    for k in range(100):  # a glider crossing many cells
         cycle.strength_share(lat + 0.1 * k, lon, t)
-    assert len(cycle._days) <= 8
+    assert len(cycle._days) == daycycle.CACHE_DAYS
     # Within one solar day and one cell, one table.
     fresh = DayCycle(NOV_2)
     for h in range(6, 20):

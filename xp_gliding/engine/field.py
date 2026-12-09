@@ -127,7 +127,8 @@ CARRIER_STREAM = 2  # and of the third, for leaving carriers out (`SkyProfile.ca
 HOTSPOT_KEY = "hotspot"  # first part of a loaded hotspot's key, beside the tiles' (i, j, slot)
 SPOT_KEY = "cloudspot"  # and of a cloud spot's (`cloudmap.py`)
 INHERIT_KEY = ("inherited",)  # an earlier cloud map's thermals still alive (`ThermalField.inherit`)
-HOTSPOT_MARGIN_M = 500.0  # a hotspot's thermals start within 250 m of it (`hotspots.RADIUS_M`)
+LOAD_AHEAD_S = 120.0  # the next slot's tiles are loaded from this long before it (`ThermalField.update`)
+HOTSPOT_MARGIN_M = 500.0 # a hotspot's thermals start within 250 m of it (`hotspots.RADIUS_M`)
 
 # The most of the ground the thermals are taken to cover in the sink between them (Eq. 21), which
 # grows as 1 / (1 - share) and has no answer at all of it. A random sky stays far below (0.01-0.15);
@@ -585,7 +586,8 @@ class ThermalField:
         self.ground_at = ground_at
         self._tiles = {}  # (i, j, slot), or (HOTSPOT_KEY, hotspot, slot) -> list of Thermal
         self._grid = {}  # (cx, cy) -> list of Thermal
-        self._todo = []  # keys `queue_build` left for `build_some`
+        self._todo = []  # keys `queue_build` or `update` left for `build_some`
+        self._fresh = False  # `build_some` loaded tiles since the last `update`
         # Effective full-size updrafts per m2 for the environment sink (Eq. 21):
         # life-cycle average of strength * radius^2 times the mean flux of a thermal.
         # With areas, more thermals are stronger too, so the mean flux is higher (`areas.MEAN_FLUX`).
@@ -673,8 +675,15 @@ class ThermalField:
             self.depth_share = self.cycle.depth_share(lat, lon, t)
         self._drop_dead_inherited(t)
         wanted = self.wanted_keys(t, lat, lon)
-        changed = False
-        for key in [k for k in self._tiles if k not in wanted]:
+        # The next slot's tiles, when it is near: loaded ahead a little a frame (`build_some`), not
+        # all in the update that crosses into it, a hitch of 35 to 150 ms every 30 minutes. Its
+        # thermals are all born after the crossing, so loaded early they change no lift.
+        c = self.config
+        ahead = set()
+        if math.floor((t + LOAD_AHEAD_S) / c.slot_s) != math.floor(t / c.slot_s):
+            ahead = self.wanted_keys(t + LOAD_AHEAD_S, lat, lon) - wanted
+        changed, self._fresh = self._fresh, False  # tiles loaded ahead since the last update
+        for key in [k for k in self._tiles if k not in wanted and k not in ahead]:
             for th in self._tiles.pop(key):
                 self._grid_remove(th)
             changed = True
@@ -682,7 +691,7 @@ class ThermalField:
             if key not in self._tiles:
                 self._load(key)
                 changed = True
-        self._todo.clear()  # all loaded
+        self._todo = [key for key in ahead if key not in self._tiles]
         return changed
 
     def inherit(self, old, t):
@@ -737,6 +746,7 @@ class ThermalField:
     # frames instead: `queue_build` once, then `build_some` each frame until it says it is done.
     # Which thermals a tile holds does not depend on when it loads, so the field is the one
     # `update` would give at that place and time; `update` afterwards catches up with the glider.
+    # The field in use loads its next slot the same way: `update` queues it `LOAD_AHEAD_S` early.
 
     def queue_build(self, t, lat, lon):
         """Make ready to load, over several calls of `build_some`, what `update(t, lat, lon)` would."""
@@ -744,7 +754,7 @@ class ThermalField:
 
     @property
     def building(self):
-        """Are tiles queued by `queue_build` still to load?"""
+        """Are tiles queued by `queue_build`, or by `update` for the next slot, still to load?"""
         return bool(self._todo)
 
     def build_some(self, budget_s, clock=time.perf_counter):
@@ -755,6 +765,7 @@ class ThermalField:
             key = todo.pop()
             if key not in self._tiles:
                 self._load(key)
+                self._fresh = True
             if clock() - t0 >= budget_s:
                 break
         return not todo

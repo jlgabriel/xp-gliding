@@ -92,7 +92,8 @@ from .aircraft import DEFAULT_GEOMETRY, read_acf_geometry
 from .computer import Computer
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
-from .core import AircraftState, Injection, Injector, NativeThermalGuard, wind_layers
+from .core import (MAX_KICK_GAP_S, AircraftState, Injection, Injector, NativeThermalGuard, SimRate,
+                   wind_layers)
 from ..engine.airstart import (SPEED_MS, clouds_from, pick_cloud, place_near,
                                 start_height_m, thermal_key)
 from ..engine.sun import SUN_MIN_DEG
@@ -691,6 +692,7 @@ class PythonInterface:
         self.wake = WakeControl(self.launch_io, lambda text: print(f"{TAG} {text}"))
         self.route_choice = RouteChoice(self.settings, changed=lambda: self.refresh_menu())
         self.launch_failed = False
+        self.launch_rate = SimRate()  # simulated seconds per wall second, for the launches (`sim_dt`)
         self.winch_missing_said = False
         self.short_cable_said = False
         self.native_cable_m = None  # X-Plane's own winch cable while ours is written, None while it is X-Plane's
@@ -2100,7 +2102,7 @@ class PythonInterface:
         if self.tow_failed:
             return 0
         try:
-            self.tow.update(sinceLast, self.settings.enabled and self.settings.tow_rope_enabled)
+            self.tow.update(self.sim_dt(sinceLast), self.settings.enabled and self.settings.tow_rope_enabled)
             return -1
         except Exception:
             self.tow_stopped("moving it")
@@ -2128,6 +2130,7 @@ class PythonInterface:
                 return -1
             self.launch_io.prepare()
             r = self.launch_io.read()
+            sinceLast = self.sim_dt(sinceLast)
             self.tug.update(sinceLast, r, st.tow_route, st.tow_release_m, enabled=active)
             self.wake.update(sinceLast, r, st.tow_wake_share, enabled=active and not self.launch_io.wake_missing)
             self.winch.update(sinceLast, r, enabled=active and st.winch_driver_enabled
@@ -2136,6 +2139,20 @@ class PythonInterface:
         except Exception:
             self.launch_stopped("flying the tug or driving the winch")
             return 0
+
+    def sim_dt(self, since_last):
+        """A flight loop's time since its last call in simulated seconds, for the tug, the winch,
+        the wake and the rope. X-Plane gives it by the wall clock, and moves the glider and its
+        own line in simulated time: at 2x our tug, moved by the wall's, flew at half its speed for
+        the glider, 50 km/h (seen in X-Plane 12.4.4, 2026-12-09), and under 19 fps, where X-Plane
+        slows its clock, faster than it said. Measured as the kick's is (`core.SimRate`), from
+        X-Plane's flight time: exactly 1 at 1x, and a second behind a change. Paused, in replay or
+        after a hitch the two clocks part for a moment: measured afresh, the last rate kept."""
+        rate = self.launch_rate
+        if since_last > MAX_KICK_GAP_S or self.io.frozen():
+            rate.restart()
+            return since_last * rate.rate
+        return since_last * rate.update(time.perf_counter(), self.io.flight_time())
 
     def launch_stopped(self, where):
         self.launch_failed = True
@@ -2291,6 +2308,8 @@ class PythonInterface:
         elif self.injector.building:
             if self.injector.build(BUILD_BUDGET_S):
                 self.next_slow = 0.0  # loaded: in use at the next frame
+        elif self.injector.loading_ahead:
+            self.injector.load_ahead(BUILD_BUDGET_S)  # the next 30 minutes' thermals, before they are due
         elif clouds and now >= self.next_clouds and self.injector.field is not None:
             self.next_clouds = now + CLOUDS_PERIOD_S
             self.clouds.update(self.injector.field, self.injector.frame, s, s.msl_m, self.sky_zi_m, now,
