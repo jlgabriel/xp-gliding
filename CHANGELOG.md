@@ -2,6 +2,14 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.8 — 2026-12-09
+
+Two suggestions from a pilot on the forum.
+
+- **Marker ring size.** *Plugins → XP-Gliding → Marker ring size* sets how tall the training markers' rings are: large (6 m, as before, and the default), medium (4 m) or small (2 m). Circling inside a ring, a smaller one hides less of the landscape. The columns are unchanged, and the choice is saved.
+- **On the runway the tow rope's slack lies downwind.** It always curved to the right of the line to the tug. With 1 m/s (2 kt) or more of wind across the runway it now curves to the downwind side; in less wind, to the right as before.
+- **X-Plane's notices can be closed with the HUD's window there.** The HUD told X-Plane whether its window was shown ten times a second, and X-Plane's own windows lost their clicks: the notice at the start of an aerotow could not be closed with *Understood*. It is now told only when it changes.
+
 ## 2.7.1 — 2026-12-09
 
 - **No more stutter every half hour.** At each half hour of the sim's clock the plugin loaded the next 30 minutes' thermals in a single frame: 35 ms on the default day, over 100 ms on a shallow one. They are now loaded over the two minutes before, a few milliseconds a frame.
