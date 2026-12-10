@@ -1,0 +1,269 @@
+"""Mountain wave (engine/wave.py): Scorer's trapped lee wave, held to the full linear solution.
+
+The oracle: steady, linear, two-dimensional flow over a bell-shaped ridge h(x) = h0 a^2 / (x^2 +
+a^2), solved in Fourier space. Each wavenumber k obeys w'' + (l^2 - k^2) w = 0, with w = i k U h
+at the ground, continuity of w and w' at the layers' interface, and above it the root that decays
+or carries energy up. The trapped mode is a pole on the real k axis: a little Rayleigh friction
+(l^2 -> l^2 (1 + i delta / k)) moves it off and puts the waves downwind, as causality does. Tests
+may use numpy; the plugin does not.
+"""
+
+import math
+
+import numpy as np
+import pytest
+
+from xp_gliding.engine import wave as wv
+from xp_gliding.engine.geo import LocalFrame
+
+U, L_LOWER, L_UPPER, DEPTH = 20.0, 1e-3, 4e-4, 2500.0  # the case checked first (10.9 km)
+
+
+def full_solution(x, z, u, l_lower, l_upper, depth, h0=300.0, half_width=2500.0, friction=2e-5):
+    """Linear w (m/s) on the grid x (m, even spacing) at height z above the ground."""
+    n, dx = x.size, x[1] - x[0]
+    k = 2.0 * np.pi * np.fft.fftfreq(n, dx)
+    with np.errstate(all="ignore"):
+        damp = 1.0 + 1j * friction / np.where(k == 0.0, 1.0, k)
+        m = np.sqrt(l_lower ** 2 * damp - k ** 2 + 0j)
+        mu = np.sqrt(k ** 2 - l_upper ** 2 * damp + 0j)
+        mu = np.where(mu.real < 0.0, -mu, mu)  # decaying (or, with the friction, carrying energy up)
+        h_hat = h0 * half_width * np.pi * np.exp(-np.abs(k) * half_width) / dx
+        w0 = 1j * k * u * h_hat
+        s, c = np.sin(m * depth), np.cos(m * depth)
+        b = (m * s - mu * c) / (m * c + mu * s)
+        if z <= depth:
+            w_hat = w0 * (np.cos(m * z) + b * np.sin(m * z))
+        else:
+            w_hat = w0 * (c + b * s) * np.exp(-mu * (z - depth))
+    w_hat = np.nan_to_num(w_hat)
+    w_hat[0] = 0.0
+    return np.real(np.fft.ifft(w_hat * np.exp(1j * k * x[0])))
+
+
+def extremes(x, w, lo, hi):
+    sel = (x > lo) & (x < hi)
+    xs, ws = x[sel], w[sel]
+    up = np.where((ws[1:-1] > ws[:-2]) & (ws[1:-1] > ws[2:]))[0] + 1
+    down = np.where((ws[1:-1] < ws[:-2]) & (ws[1:-1] < ws[2:]))[0] + 1
+    return xs[up], ws[up], xs[down], ws[down]
+
+
+@pytest.fixture(scope="module")
+def oracle():
+    x = np.arange(-200e3, 600e3, 50.0)
+    return x, full_solution(x, 1500.0, U, L_LOWER, L_UPPER, DEPTH)
+
+
+def test_the_trapping_condition():
+    assert wv.trapped(1e-3, 4e-4, 2500.0)
+    assert not wv.trapped(4e-4, 1e-3, 2500.0)  # more stable above: nothing trapped
+    assert not wv.trapped(1e-3, 1e-3, 2500.0)  # one layer
+    critical = math.sqrt(4e-4 ** 2 + (math.pi / (2 * 2500.0)) ** 2)
+    assert not wv.trapped(0.999 * critical, 4e-4, 2500.0)
+    assert wv.trapped(1.001 * critical, 4e-4, 2500.0)
+    assert wv.trapped_mode(4e-4, 1e-3, 2500.0) is None
+
+
+def test_the_root_solves_the_dispersion_relation():
+    k, m, mu = wv.trapped_mode(L_LOWER, L_UPPER, DEPTH)
+    assert L_UPPER < k < L_LOWER
+    assert math.pi / 2 < m * DEPTH < math.pi
+    assert math.tan(m * DEPTH) == pytest.approx(-m / mu, rel=1e-9)
+    assert 2 * math.pi / k == pytest.approx(10890.0, abs=10.0)
+
+
+def test_the_waves_stand_downwind_only(oracle):
+    x, w = oracle
+    upwind = np.abs(w[(x > -60e3) & (x < -20e3)]).max()
+    downwind = np.abs(w[(x > 20e3) & (x < 60e3)]).max()
+    assert upwind < 0.05 * downwind
+
+
+def test_the_wavelength_is_the_full_solutions(oracle):
+    x, w = oracle
+    k, _, _ = wv.trapped_mode(L_LOWER, L_UPPER, DEPTH)
+    ups, _, downs, _ = extremes(x, w, 15e3, 70e3)  # past the ridge's own forcing
+    assert np.diff(ups).mean() == pytest.approx(2 * math.pi / k, rel=0.01)
+    assert np.diff(downs).mean() == pytest.approx(2 * math.pi / k, rel=0.01)
+
+
+def test_the_phase_is_the_full_solutions(oracle):
+    """First updraft half a wavelength downwind of the crest and the next downdraft at one, after
+    the sink over the lee slope itself; the closed form puts them there. The closed form leaves
+    the lee slope's sink out (its ramp): there X-Plane's own lee sink stands."""
+    x, w = oracle
+    k, _, _ = wv.trapped_mode(L_LOWER, L_UPPER, DEPTH)
+    lam = 2 * math.pi / k
+    ups, _, downs, _ = extremes(x, w, 0.0, 70e3)
+    assert downs[0] < 0.1 * lam  # the lee slope's sink
+    assert ups[0] == pytest.approx(0.5 * lam, abs=0.03 * lam)
+    assert downs[1] == pytest.approx(lam, abs=0.03 * lam)
+    wave = wv.Wave(wv.Ridge("test", 0.0, 0.0, 1.0, 0.0, 1000.0, 0.0, DEPTH, L_LOWER, L_UPPER))
+    wave.set_wind(-U, 0.0)  # across a north-south ridge, toward the west
+    closed = [wave.w_at(xi, 50e3, 1500.0, 1500.0, 3.0) for xi in (0.5 * lam, lam, 1.5 * lam)]
+    assert closed[0] > 0 and closed[1] < 0 and closed[2] > 0
+
+
+def test_the_vertical_shape_is_the_full_solutions():
+    """The ratio of the wave aloft to the wave low, at the same crest, as the mode gives it."""
+    x = np.arange(-200e3, 600e3, 50.0)
+    k, m, mu = wv.trapped_mode(L_LOWER, L_UPPER, DEPTH)
+    lam = 2 * math.pi / k
+    sel = (x > 2 * lam) & (x < 4 * lam)
+    amp = {z: np.abs(full_solution(x, z, U, L_LOWER, L_UPPER, DEPTH)[sel]).max() for z in (800.0, 1500.0, 4000.0)}
+    for z in (800.0, 4000.0):
+        assert amp[z] / amp[1500.0] == pytest.approx(wv.profile(z, m, mu, DEPTH) / wv.profile(1500.0, m, mu, DEPTH),
+                                                     rel=0.05)
+
+
+def test_the_profile_peaks_at_one_and_decays_aloft():
+    k, m, mu = wv.trapped_mode(L_LOWER, L_UPPER, DEPTH)
+    zs = np.linspace(0.0, 10000.0, 2001)
+    phi = [wv.profile(z, m, mu, DEPTH) for z in zs]
+    assert max(phi) == pytest.approx(1.0, abs=1e-4)
+    assert wv.profile(-100.0, m, mu, DEPTH) == 0.0
+    assert wv.profile(DEPTH + 1.0 / mu, m, mu, DEPTH) == pytest.approx(math.sin(m * DEPTH) / math.e, rel=1e-6)
+    # continuous at the interface
+    assert wv.profile(DEPTH - 1e-6, m, mu, DEPTH) == pytest.approx(wv.profile(DEPTH + 1e-6, m, mu, DEPTH), rel=1e-6)
+
+
+def test_the_fades():
+    lam = 15000.0
+    assert wv.train(-10.0, lam) == 0.0
+    assert wv.train(0.0, lam) == 0.0
+    assert 0.0 < wv.train(0.1 * lam, lam) < wv.train(0.25 * lam, lam)
+    assert wv.train(0.5 * lam + 4 * lam, lam) == pytest.approx(wv.train(0.5 * lam, lam) / math.e, rel=1e-9)
+    assert wv.ends(1000.0, 50e3) == 1.0
+    assert wv.ends(-0.5 * wv.END_FADE_M, 50e3) == pytest.approx(0.5)
+    assert wv.ends(50e3 + wv.END_FADE_M, 50e3) == 0.0
+    assert wv.xp_ridge_fade(0.0) == 1.0
+    assert wv.xp_ridge_fade(500.0) == pytest.approx(0.54, abs=0.02)  # test H: about 0.5 at 500 m
+    assert wv.xp_ridge_fade(wv.XP_RIDGE_TOP_M) == 0.0
+
+
+def bishop(wind_from_deg, kt):
+    wave = wv.Wave(wv.SIERRA_BISHOP)
+    a = math.radians(wind_from_deg)
+    wave.set_wind(-kt * wv.KT_TO_MS * math.sin(a), -kt * wv.KT_TO_MS * math.cos(a))
+    return wave
+
+
+def test_bishops_ridge_and_layers():
+    wave = bishop(250.0, 30.0)
+    assert wave.trapped and wave.active
+    assert 40e3 < wave.length_m < 60e3
+    assert wave.wavelength_m == pytest.approx(15000.0, rel=0.03)
+    assert wave.angle_deg < 3.0
+    # Bishop's airfield lies in the lee, about 33 km downwind of the crest, within the ridge's length.
+    x, s = wave.position(37.373, -118.364)
+    assert 28e3 < x < 38e3 and 0.0 < s < wave.length_m
+
+
+def test_a_wind_from_the_other_side_puts_the_wave_on_the_other_side():
+    west, east = bishop(250.0, 30.0), bishop(70.0, 30.0)
+    x_w, s = west.position(37.373, -118.364)
+    x_e, s_e = east.position(37.373, -118.364)
+    assert x_e == pytest.approx(-x_w) and s_e == pytest.approx(s)
+    lam = west.wavelength_m
+    # Half a wavelength east of the crest with a west wind, and west of it with an east wind.
+    frame = LocalFrame(wv.SIERRA_BISHOP.lat1, wv.SIERRA_BISHOP.lon1)
+    mid = 0.5 * west.length_m
+    for wave, side in ((west, 1.0), (east, -1.0)):
+        e = mid * wave.axis_e + side * 0.5 * lam * west.down_e
+        n = mid * wave.axis_n + side * 0.5 * lam * west.down_n
+        lat, lon = frame.to_latlon(e, n)
+        x, s = wave.position(lat, lon)
+        assert x == pytest.approx(0.5 * lam, rel=1e-6)
+        assert wave.w_at(x, s, 4000.0, 2700.0, 3.0) == pytest.approx(3.0 * wv.profile(
+            4000.0 - 1250.0, wave.m, wave.mu, 3000.0) * wv.train(x, lam), rel=1e-9)
+
+
+def test_no_wave_in_a_weak_wind_or_along_the_ridge():
+    assert not bishop(250.0, 12.0).active
+    assert bishop(250.0, 16.0).active
+    assert not bishop(250.0 + 45.0, 40.0).active  # 45 degrees off square
+    assert bishop(250.0 + 25.0, 40.0).active
+    wave = bishop(250.0, 12.0)
+    assert wave.w_at(7500.0, 20e3, 4000.0, 2700.0, 3.0) == 0.0
+
+
+def test_the_wave_fades_into_x_planes_ridge_near_the_ground():
+    wave = bishop(250.0, 30.0)
+    x = 0.5 * wave.wavelength_m
+    aloft = wave.w_at(x, 20e3, 3000.0, 1500.0, 3.0)
+    low = wave.w_at(x, 20e3, 3000.0, 300.0, 3.0)
+    assert aloft > 0.0
+    assert low == pytest.approx(aloft * (1 - wv.xp_ridge_fade(300.0)) / (1 - wv.xp_ridge_fade(1500.0)))
+    assert wave.w_at(x, 20e3, 3000.0, 0.0, 3.0) == 0.0
+
+
+def test_the_wave_is_strong_enough_aloft_to_climb():
+    """With 3 m/s the first band still lifts well above the crest: 1000 m of climb is there."""
+    wave = bishop(250.0, 30.0)
+    x = 0.5 * wave.wavelength_m
+    for msl, least in ((4000.0, 2.5), (5000.0, 2.2), (6000.0, 1.6)):
+        assert wave.w_at(x, 20e3, msl, 3000.0, 3.0) > least
+    assert wave.w_at(x, 20e3, 8000.0, 6000.0, 3.0) > 1.0
+
+
+# --- the adapter ---------------------------------------------------------------------
+
+from xp_gliding.adapter import aircraft, config  # noqa: E402
+from xp_gliding.adapter.core import AircraftState, Injection, Injector  # noqa: E402
+
+BISHOP_NOON = 20 * 3600.0
+# X-Plane's layers as the plugin reads them: altitudes m MSL, speeds kt, directions from.
+WEST_WIND = ((1500.0, 3400.0, 5000.0, 7600.0), (10.0, 26.0, 38.0, 50.0), (250.0, 250.0, 250.0, 250.0))
+
+
+def glider_at(wave, x, msl_m, agl_m, wind_e=0.0):
+    """A glider x downwind of the crest, halfway along the ridge, flying along it."""
+    mid = 0.5 * wave.length_m
+    lat, lon = wave.frame.to_latlon(mid * wave.axis_e + x * wave.down_e, mid * wave.axis_n + x * wave.down_n)
+    s = AircraftState()
+    s.lat, s.lon, s.msl_m, s.agl_m, s.tas_ms = lat, lon, msl_m, agl_m, 28.0
+    s.psi_deg, s.mass_kg, s.rho, s.sky_t_s, s.day = 340.0, 541.0, 0.8, BISHOP_NOON, 340
+    s.wind_x_ms = wind_e
+    return s
+
+
+def flown(wave_ms, x_in_wavelengths, wind_e=0.0, thermals=False):
+    inj_ = Injector(config.Settings({"wave_ms": wave_ms, "thermals_enabled": thermals}), aircraft.DEFAULT_GEOMETRY)
+    inj_.wave_update(*WEST_WIND)
+    s = glider_at(inj_.wave, x_in_wavelengths * inj_.wave.wavelength_m, 5000.0, 3000.0, wind_e)
+    inj_.carry(s)
+    inj_.slow_update(s)
+    return inj_, inj_.step(s, Injection())
+
+
+def test_the_injector_lifts_the_glider_in_the_band():
+    inj_, out = flown(3.0, 0.5)
+    wave = inj_.wave
+    assert wave.active
+    # 3800 m MSL, between 26 kt at 3400 m and 38 kt at 5000 m, from 250: nearly square.
+    assert wave.across_ms / wv.KT_TO_MS == pytest.approx(26.0 + 12.0 * 400.0 / 1600.0, rel=0.01)
+    expected = wave.w_at(0.5 * wave.wavelength_m, 0.5 * wave.length_m, 5000.0, 3000.0, 3.0)
+    assert expected > 2.0
+    assert out.w_centre == pytest.approx(expected, rel=1e-3)
+    assert inj_.wave_w_ms == pytest.approx(expected, rel=1e-3)
+    assert inj_.wave_x_m == pytest.approx(0.5 * wave.wavelength_m, abs=1.0)
+    assert out.force_n > 0.0
+    _, sink = flown(3.0, 1.0)
+    assert sink.w_centre < -1.8  # the next band down, a little weaker downwind
+
+
+def test_no_wave_when_it_is_off():
+    inj_, out = flown(0.0, 0.5)
+    assert not inj_.wave.active and out.w_centre == 0.0 and out.force_n == 0.0
+
+
+def test_the_wave_stays_on_the_ground_while_the_air_drifts():
+    """Thermals drift with the wind; the wave does not."""
+    _, calm = flown(3.0, 0.5)
+    inj_, windy = flown(3.0, 0.5, wind_e=15.0)
+    s = glider_at(inj_.wave, 0.5 * inj_.wave.wavelength_m, 5000.0, 3000.0, 15.0)
+    for k in range(1, 300):  # five minutes of wind carrying the sky
+        s.sky_t_s = BISHOP_NOON + k
+        inj_.carry(s)
+    assert inj_.step(s, Injection()).w_centre == pytest.approx(calm.w_centre, rel=1e-9)

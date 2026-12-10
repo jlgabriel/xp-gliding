@@ -75,6 +75,16 @@ Thermals and clouds keep the places they were generated with, in a frame that mo
 
 In wind shear, the wind at the glider carries the sky. It keeps a glider with its thermal at any height. Two switches in the menu, off by default, change that: thermals that lean upwind lower down, as real ones do under a cloud, and the sky carried by the wind at the clouds' base.
 
+## Mountain wave
+
+With the wind across a ridge in stable air, the air rises and sinks in bands in the ridge's lee, fixed to the ground, and a glider climbs in them flying straight. In flights by script in X-Plane 12.4.3 over the Owens Valley, east of the Sierra Nevada, with a west wind of 26 kt at 11000 ft growing to 50 kt at 25000 ft, the air was still to within 0.02 m/s from 5 to 28 km downwind of the crest. The plugin adds the wave, off by default.
+
+- **The model** is Scorer's trapped lee wave: steady, linear flow over a ridge in two layers of air, a stable lower one under a less stable or windier upper one. When the difference is large enough a wave is trapped in the lower layer, and its wavelength is the root of the layers' dispersion relation. Its vertical shape is the trapped mode's, largest in the lower layer and fading above it. Along the wind it is a cosine: the first updraft half a wavelength downwind of the crest, the next downdraft at one wavelength, fading over a few wavelengths downwind and past the ridge's ends. That phase, the wavelength and the vertical shape were checked offline against the full linear solution over a bell-shaped ridge.
+- **Its strength** is the pilot's: *Mountain wave* in *Thermals* sets the peak updraft, from 1 to 6 m/s. Linear theory's own amplitude is not reliable over real mountains, whose height is close to the scale of the flow's own waves.
+- **One ridge so far,** the Sierra Nevada west of Bishop, California, as a straight crest line, with its two layers set by hand: they give bands about 15 km apart. The wave stands when X-Plane's wind at the crest blows at least 15 kt across it, within 30° of square, from either side. Finding ridges in any terrain, and the layers from X-Plane's weather, come later.
+- **Near the ground** X-Plane's own lift and sink over the slopes stay, and the wave fades into them: it is reduced by the share X-Plane's slope lift keeps at that height above the ground (about half at 500 m, none above about 1000 m, measured by script in X-Plane 12.4.3), so the two do not add up.
+- **It is fixed to the ground.** Thermals drift with the wind; the wave is sampled where the glider is over the ground. Its lift goes through the same force as the thermals', at the same wing samples.
+
 ## X-Plane's sky
 
 A third kind of flight, beside the normal one and the hotspot flight: X-Plane draws the clouds and owns the weather, and the plugin reads that weather and lays its thermals out in it. The question it answers is not which thermals the weather would really hold, which no plugin can know, but which thermals can be put in it so that it flies and looks reasonable: the weather's numbers set the bounds and the day's character, and the sky is laid out for flying inside them. The plugin draws no clouds, writes nothing to the weather but X-Plane's thermal rate, and uses the same engine, lift, wind drift and instruments as the other kinds of flight.

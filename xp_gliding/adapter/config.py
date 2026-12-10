@@ -42,6 +42,9 @@ DEFAULTS = {
     # flown, 3 was clear but turned the glider away from the thermal a little strongly.
     "roll_gain": 2.0,
     "helix_enabled": True,  # cancel the climbing-turn overbanking of the energy force
+    # Mountain wave (engine/wave.py): its peak updraft, m/s, in the lee of the one ridge it has yet
+    # (the Sierra Nevada at Bishop) when X-Plane's wind blows across it; 0, the default, is no wave.
+    "wave_ms": 0.0,
     "markers_enabled": False,  # training mode: draw a ring and a column over nearby thermals
     # How tall the markers' rings are: a name in engine.markers.RING_HEIGHTS_M. Large (6 m) is what
     # there was; medium (4 m) and small (2 m) hide less of the landscape from close by.
@@ -123,6 +126,7 @@ LIMITS = {
     "tow_release_m": (100.0, 3000.0),
     "tow_wake_share": (0.0, 1.0),
     "roll_gain": (0.0, 10.0),
+    "wave_ms": (0.0, 6.0),
     "winch_cable_m": (0.0, 3000.0),
     "xpsky_level": (0, 3),
     "xplane_udp_port": (1, 65535),
@@ -170,6 +174,10 @@ MENU_CHOICES = (
         ("Strong (x5)", 5.0),
     )),
     ("Day", "day", tuple((label, k) for k, (label, _) in enumerate(DAYS))),
+    ("Mountain wave", "wave_ms", (
+        ("None", 0.0), ("Weak: 1 m/s", 1.0), ("2 m/s", 2.0), ("3 m/s", 3.0), ("4 m/s", 4.0),
+        ("Strong: 6 m/s", 6.0),
+    )),
     ("Sky", "sky", (
         ("Wide thermals under the clouds (x2)", "wide_carriers"),
         ("Medium thermals under the clouds (x1.5)", "medium_carriers"),

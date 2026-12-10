@@ -1936,7 +1936,7 @@ MENU_TREE = {
                  "Marker ring size", "-",
                  "Sharper thermal edges", "Thermals lean with the wind",
                  "Sky moves with the wind at the clouds",
-                 "Cloud base from X-Plane's weather"],
+                 "Cloud base from X-Plane's weather", "Mountain wave"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
     "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
     "Aerotow": ["Tow route", "Tow release height", "Tug's wake on the glider", "Our tow rope"],

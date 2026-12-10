@@ -341,6 +341,18 @@ DATAREFS = (
     ("kick_n", "out", "kick_n", "f", 0),  # the kick's lift (sharper edges), before its split
     ("turbulence_ms", "injector", "turb_ms", "f", 0),  # the edge's bumps, their amplitude
     ("roll_nm", "out", "roll_nm", "f", 0),
+    # Mountain wave (engine/wave.py): the peak (0: none), whether it stands, the wind across its
+    # ridge at the crest, its wavelength, and at the glider its lift and where it is (downwind of
+    # the crest, along the ridge).
+    ("wave_ms", "settings", "wave_ms", "f", 1),
+    ("wave/active", "injector", "wave.active", "i", 0),
+    ("wave/trapped", "injector", "wave.trapped", "i", 0),
+    ("wave/across_ms", "injector", "wave.across_ms", "f", 0),
+    ("wave/angle_deg", "injector", "wave.angle_deg", "f", 0),
+    ("wave/wavelength_m", "injector", "wave.wavelength_m", "f", 0),
+    ("wave/w_ms", "injector", "wave_w_ms", "f", 0),
+    ("wave/x_m", "injector", "wave_x_m", "f", 0),
+    ("wave/s_m", "injector", "wave_s_m", "f", 0),
     ("water/checked", "injector", "water_checked", "i", 0),
     ("water/rejected", "injector", "water_rejected", "i", 0),
     ("nearest/distance_m", "injector", "nearest.distance_m", "f", 0),
@@ -925,6 +937,7 @@ class PythonInterface:
         xp.appendMenuSeparator(menu)  # what changes the air or the base, off by default
         for attr in ("edge_enabled", "lean_enabled", "wind_at_clouds", "weather_base_enabled"):
             switch(menu, attr)
+        chooser(menu, "wave_ms")  # the mountain wave, over its one ridge yet
 
         _, menu = submenu(top, CLOUDS_TITLE)
         switch(menu, "clouds_enabled")
@@ -2288,7 +2301,12 @@ class PythonInterface:
         if now >= self.next_lean:
             self.next_lean = now + LEAN_PERIOD_S
             in_xpsky = self.injector.plan is not None
-            layers = self.io.wind_layers() if st.lean_enabled or st.wind_at_clouds or in_xpsky else None
+            layers = (self.io.wind_layers() if st.lean_enabled or st.wind_at_clouds or in_xpsky or st.wave_ms > 0.0
+                      else None)
+            if layers is None:
+                self.injector.wave.clear()
+            else:
+                self.injector.wave_update(*layers)
             if in_xpsky:
                 self.cloud_wind = cloud_drift(*wind_layers(*layers, s.msl_m - s.agl_m))
             else:

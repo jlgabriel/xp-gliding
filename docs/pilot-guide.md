@@ -212,7 +212,7 @@ Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top;
 
 **Thermals ›**
 
-The thermals, and the day one item at a time. After a line come four switches that are off by default: sharper edges, two about the wind, and the cloud base from X-Plane's weather.
+The thermals, and the day one item at a time. After a line come four switches that are off by default: sharper edges, two about the wind, and the cloud base from X-Plane's weather; and last the mountain wave, none by default.
 
 | Item | What it does | Command |
 | --- | --- | --- |
@@ -230,6 +230,7 @@ The thermals, and the day one item at a time. After a line come four switches th
 | Thermals lean with the wind | Lift upwind of the cloud when low. Off by default, best left off | `xp_gliding/lean/toggle` |
 | Sky moves with the wind at the clouds | Makes a climb much harder in changing wind. Off by default, best left off | `xp_gliding/wind/clouds/toggle` |
 | Cloud base from X-Plane's weather | The clouds' height from the temperature and dew point of the weather you fly, kept between 1000 m and 3500 m above the ground, in place of *Depth of the thermal layer*, which is greyed out, and of a named day's height (said when you choose one). A cumulus layer set in X-Plane's weather moves it too, though our clouds can sit a few hundred metres off that layer. Off by default | `xp_gliding/day/weather/toggle` |
+| Mountain wave | Smooth lift in bands in the lee of a ridge, as strong at its best as chosen here (1 to 6 m/s), and sink between them: none (the default), weak, 2, 3, 4 m/s or strong. One ridge has it so far, the Sierra Nevada west of Bishop, California, with a wind of 15 kt or more blowing across its crest from the west (within 30 degrees of 250) or the east; set the wind in X-Plane's weather. The bands stand still over the ground, about 15 km apart, the first about 7 km east of the crest with a west wind. Close to the ground X-Plane's own lift and sink over the slopes take over | `xp_gliding/wave_ms` |
 
 **Clouds ›**
 

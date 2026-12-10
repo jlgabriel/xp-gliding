@@ -97,6 +97,7 @@ from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, SKY_NAMES, FieldConfig, T
                             sky_named)
 from ..engine.geo import LocalFrame
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
+from ..engine.wave import SIERRA_BISHOP, Wave
 from ..engine.wind import AirDrift, Lean, layer_wind
 from .clouds import JUMP_S
 
@@ -443,6 +444,7 @@ class Injector:
         self.uniform_ms = 0.0
         self.debug_dwdy = 0.0
         self.samples = None
+        self.wave_samples = None  # the same points over the ground, for the wave
         self.clp = self.cla = 0.0
         self.geometry = None
         self.kick = inj.HighPass()  # what changes in the lift, for the kick (sharper edges)
@@ -498,10 +500,15 @@ class Injector:
         # so it is taken once a slow update, not every frame.
         self._tail_due = True
         self.w_tail = 0.0
+        # The mountain wave (engine/wave.py) over its one ridge yet, and at the glider, last frame:
+        # its lift at the centre and where the glider is, downwind of the crest and along it.
+        self.wave = Wave(SIERRA_BISHOP)
+        self.wave_w_ms = self.wave_x_m = self.wave_s_m = 0.0
 
     def set_geometry(self, geometry):
         self.geometry = geometry
         self.samples = inj.SampleGeometry(geometry.span_m, geometry.tail_arm_m)
+        self.wave_samples = inj.SampleGeometry(geometry.span_m, geometry.tail_arm_m)
         self.clp = inj.roll_damping(geometry.aspect_ratio, geometry.taper)
         self.cla = inj.lift_slope(geometry.aspect_ratio)
 
@@ -618,6 +625,28 @@ class Injector:
         if heights:
             self.lean.set_wind(heights, east, north, sky_named(self.sky_name).cloud_base_zzi * self.zi_now_m,
                                self.wstar_ms, s.sky_t_s)
+
+    def wave_update(self, altitudes_msl_m, speeds_kt, from_deg):
+        """Every few seconds, with the wave on: X-Plane's wind at the ridge's crest sets it."""
+        heights, east, north = wind_layers(altitudes_msl_m, speeds_kt, from_deg, 0.0)
+        if self.settings.wave_ms <= 0.0 or not heights:
+            self.wave.clear()
+            return
+        self.wave.set_wind(*layer_wind(self.wave.ridge.crest_msl_m, heights, east, north))
+
+    def _add_wave(self, s, wl, wc, wr):
+        """The wave's lift added at the wing's samples, taken over the ground: the wave stands still
+        on it while the thermals drift with the air."""
+        wave, g, peak = self.wave, self.wave_samples, self.settings.wave_ms
+        e, n = wave.frame.to_enu(s.lat, s.lon)
+        g.update(e, n, s.msl_m, s.psi_deg, s.phi_deg)
+        agl = s.agl_m - g.cz
+        self.wave_x_m = e * wave.down_e + n * wave.down_n
+        self.wave_s_m = e * wave.axis_e + n * wave.axis_n
+        centre = wave.w_at(self.wave_x_m, self.wave_s_m, s.msl_m, s.agl_m, peak)
+        self.wave_w_ms = centre
+        return (wl + wave.w_en(g.le, g.ln, g.lz, agl + g.lz, peak), wc + centre,
+                wr + wave.w_en(g.re, g.rn, g.rz, agl + g.rz, peak))
 
     def sky_position(self, s):
         """Where the aircraft is in the field's sky (m in the local frame), whatever it feels."""
@@ -879,6 +908,10 @@ class Injector:
             wt = self.w_tail
         else:
             wl = wc = wr = wt = 0.0
+        if st.wave_ms > 0.0 and self.wave.active and self.uniform_ms == 0.0:
+            wl, wc, wr = self._add_wave(s, wl, wc, wr)
+        else:
+            self.wave_w_ms = 0.0
         w = inj.span_average(wl, wc, wr)
         force = inj.energy_force(s.mass_kg, w, s.tas_ms)
         # The engine's beta is positive with the velocity right of the nose; X-Plane's
