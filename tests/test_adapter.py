@@ -263,6 +263,38 @@ def test_more_lift_under_the_right_wing_rolls_left():
     assert run(inj_, state()).roll_nm == 0.0
 
 
+class SlopedLift:
+    """A field whose lift rises northward, 0.02 m/s a metre: across the span of a glider flying east."""
+
+    def lift_at(self, e, n, z, t, wstar, zi, ground_m=None):
+        return 1.0 + 0.02 * n
+
+
+def test_the_wing_feel_multiplies_the_thermals_roll_and_not_the_turns_correction():
+    def roll(gain, helix, r_rad):
+        inj_ = injector(roll_gain=gain, helix_enabled=helix)
+        s = state()  # heading east: the left wing is north, in more lift
+        s.r_rad = r_rad
+        settled(inj_, s)
+        inj_.field = SlopedLift()
+        return inj_.step(s, Injection()).roll_nm
+
+    real = roll(1.0, False, 0.0)
+    assert real > 0.0  # more lift under the left wing rolls right
+    assert roll(3.0, False, 0.0) == pytest.approx(3.0 * real)
+    assert injector().settings.roll_gain == 2.0  # noticeable by default
+    # In a turn the correction is added once whatever the gain: it undoes the force's artifact.
+    turn = roll(1.0, True, -0.25) - real
+    assert turn != 0.0
+    assert roll(3.0, True, -0.25) == pytest.approx(3.0 * real + turn)
+    assert roll(0.0, True, -0.25) == pytest.approx(turn)
+
+
+def test_a_wing_feel_out_of_bounds_is_brought_within_them():
+    assert config.Settings({"roll_gain": 50.0}).roll_gain == 10.0
+    assert config.Settings({"roll_gain": -1.0}).roll_gain == 0.0
+
+
 def find_thermal_state(inj_, s):
     """Put the aircraft over the core of the nearest thermal."""
     inj_.slow_update(s)

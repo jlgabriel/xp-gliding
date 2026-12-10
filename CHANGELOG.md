@@ -2,6 +2,11 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **Wing feel: the wing in a thermal rises so you can see it.** Flying past a thermal's core, the wing on its side was lifted as much as physics says, about 3° across the edge: felt in a real glider, hardly seen in a simulator (a pilot on the forum noticed). *Plugins → XP-Gliding → Thermals → Wing feel* multiplies that roll: *As physics gives it* (x1, as before), *Noticeable* (x2, the new default), *Marked* (x3) or *Strong* (x5). The wing that rises banks the glider away from the thermal, as in a real glider: turn towards the rising wing. The climb is unchanged, and so is the roll that keeps a climbing turn from overbanking.
+- ***Marker ring size* moved to the *Thermals* submenu,** after *Wing feel*: it is set once, and the top of the menu keeps what you use in flight. Its setting is the same.
+
 ## 2.8.1 — 2026-12-09
 
 - **The tow rope no longer goes wild in the air.** X-Plane's tow line is elastic, and its length breathes a little through the tow. When it shortened during a frame, our rope snapped straight and was thrown metres out the next frame, worst at low frame rates: in VR, at about 36 frames a second, 30 cm of breathing was enough. On the runway it looked right. It now stays nearly straight through the tow, hanging under a metre.

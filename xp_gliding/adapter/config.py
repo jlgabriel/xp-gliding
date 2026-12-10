@@ -36,6 +36,11 @@ DEFAULTS = {
     "sun_enabled": True,  # the daily cycle: none born with the sun low, w* follows the day (engine/daycycle.py)
     "areas_enabled": False,  # off by default (2026-11-15: the easy sky first); good and bad areas: the thermals' number and strength vary over tens of km
     "roll_enabled": True,  # gust roll moment from the spanwise lift gradient
+    # The wing feel: the roll moment from the thermal's spanwise gradient times this. 1 is the
+    # physics, about 3 degrees of bank across a thermal's edge, which a pilot feels in a real glider
+    # and does not see in a simulator (forum, 2026-12-09); 2 by default since 2.9:
+    # flown, 3 was clear but turned the glider away from the thermal a little strongly.
+    "roll_gain": 2.0,
     "helix_enabled": True,  # cancel the climbing-turn overbanking of the energy force
     "markers_enabled": False,  # training mode: draw a ring and a column over nearby thermals
     # How tall the markers' rings are: a name in engine.markers.RING_HEIGHTS_M. Large (6 m) is what
@@ -117,6 +122,7 @@ LIMITS = {
     "seed": (-2**31, 2**31 - 1),  # an int dataref
     "tow_release_m": (100.0, 3000.0),
     "tow_wake_share": (0.0, 1.0),
+    "roll_gain": (0.0, 10.0),
     "winch_cable_m": (0.0, 3000.0),
     "xpsky_level": (0, 3),
     "xplane_udp_port": (1, 65535),
@@ -158,6 +164,10 @@ def day_index(settings):
 MENU_CHOICES = (
     ("Marker ring size", "marker_ring", (
         ("Large: 6 m high", "large"), ("Medium: 4 m", "medium"), ("Small: 2 m", "small"),
+    )),
+    ("Wing feel", "roll_gain", (
+        ("As physics gives it (x1)", 1.0), ("Noticeable (x2)", 2.0), ("Marked (x3)", 3.0),
+        ("Strong (x5)", 5.0),
     )),
     ("Day", "day", tuple((label, k) for k, (label, _) in enumerate(DAYS))),
     ("Sky", "sky", (

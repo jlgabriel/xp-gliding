@@ -10,8 +10,10 @@ each (the tail only once a slow update: nothing but the flight logger reads
 it), and turn it into
 - the energy force F = m g w / V_TAS along the air-relative velocity, with w
   the span average of the wing samples, split into X-Plane's body axes;
-- the gust roll moment from the spanwise gradient of w, plus the gradient
-  that cancels the energy force's climbing-turn artifact (`helix_gradient`:
+- the gust roll moment from the spanwise gradient of w, times the pilot's wing
+  feel (`roll_gain`: the real moment is too small to see without the body's
+  sense of it), plus the gradient that cancels the energy force's
+  climbing-turn artifact, never multiplied (`helix_gradient`:
   the glider climbs relative to the air instead of the air rising, which
   would make it overbank in a thermal).
 
@@ -883,10 +885,14 @@ class Injector:
         # is positive with the nose right of the velocity.
         fwd, right, up = inj.path_force_body(force, s.alpha_deg, -s.beta_deg)
         span = self.geometry.span_m
-        dw_dy = self.debug_dwdy if self.debug_dwdy != 0.0 else inj.span_gradient(wl, wr, span)
         # The sharper edges: the kick, and the edge's bumps, which also roll the wing.
         kick, bumps_dwdy = self._kick(s, w, wl, wc, wr) if self.edges_on else self._no_kick()
-        dw_dy += bumps_dwdy
+        # The wing feel: the thermal's gradient, bumps and all, times the pilot's gain. Without the
+        # body's sense of it, the real roll (about 3 degrees across a thermal's edge) goes unseen.
+        if self.debug_dwdy != 0.0:
+            dw_dy = self.debug_dwdy
+        else:
+            dw_dy = st.roll_gain * (inj.span_gradient(wl, wr, span) + bumps_dwdy)
         helix = inj.helix_gradient(w, s.r_rad, s.tas_ms) if st.helix_enabled else 0.0
         dw_dy += helix
         roll = 0.0

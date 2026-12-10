@@ -242,6 +242,7 @@ DATAREFS = (
     ("lean/e_m", "injector", "lean_e_m", "f", 0),  # the lift's centre at the glider, from its cloud
     ("lean/n_m", "injector", "lean_n_m", "f", 0),
     ("roll_enabled", "settings", "roll_enabled", "i", 1),
+    ("roll_gain", "settings", "roll_gain", "f", 1),  # the wing feel
     ("helix_enabled", "settings", "helix_enabled", "i", 1),
     ("markers_enabled", "settings", "markers_enabled", "i", 1),
     ("markers/ring_choice", "ring_choice", "index", "i", 1),  # 0 large, 1 medium, 2 small
@@ -900,7 +901,6 @@ class PythonInterface:
         self.menus.append(top)
         switch(top, "enabled")  # item 0, whose name says when the plugin stopped on an error
         switch(top, "markers_enabled")
-        chooser(top, "marker_ring")
         self.sky_view_item = xp.appendMenuItemWithCommand(top, SKY_VIEW_LABEL, self.sky_view_cmd)
         xp.appendMenuItemWithCommand(top, "Put me near a cloud", self.near_cloud_cmd)
         xp.appendMenuSeparator(top)
@@ -920,6 +920,8 @@ class PythonInterface:
         chooser(menu, "seed")
         for attr in ("sun_enabled", "areas_enabled", "wind_enabled"):
             switch(menu, attr)
+        chooser(menu, "roll_gain")
+        chooser(menu, "marker_ring")  # set once: out of the top since 2.9
         xp.appendMenuSeparator(menu)  # what changes the air or the base, off by default
         for attr in ("edge_enabled", "lean_enabled", "wind_at_clouds", "weather_base_enabled"):
             switch(menu, attr)

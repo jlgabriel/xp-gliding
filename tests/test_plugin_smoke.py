@@ -1919,19 +1919,21 @@ def test_the_menu_shows_the_current_choices(plugin):
     assert checked(xp, "Strength of the day (w*)") == ["3 m/s"]
     assert checked(xp, "Depth of the thermal layer (zi)") == ["2000 m"]
     assert checked(xp, "Seed of the sky") == ["1"]
+    assert checked(xp, "Wing feel") == ["Noticeable (x2)"]
 
 
 # The menu as the pilot guide lists it (docs/pilot-guide.md, "The menu"): each menu's items in
 # order ("-" a separator), each switch's label, menu, command and setting, and each set of
 # choices' labels and values.
 MENU_TREE = {
-    "XP-Gliding": ["Enabled", "Training markers", "Marker ring size", "Look at the clouds from above",
+    "XP-Gliding": ["Enabled", "Training markers", "Look at the clouds from above",
                    "Put me near a cloud", "-",
                    "Kind of flight", "Day", "Thermals", "Clouds", "Instruments", "Aerotow", "Winch", "-",
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
     "Thermals": ["Thermals", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)", "Seed of the sky",
-                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "-",
+                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "Wing feel",
+                 "Marker ring size", "-",
                  "Sharper thermal edges", "Thermals lean with the wind",
                  "Sky moves with the wind at the clouds",
                  "Cloud base from X-Plane's weather"],
@@ -1961,6 +1963,8 @@ MENU_SWITCHES = (
 MENU_SUBMENUS = (
     ("Marker ring size", "marker_ring", (("Large: 6 m high", "large"), ("Medium: 4 m", "medium"),
                                          ("Small: 2 m", "small"))),
+    ("Wing feel", "roll_gain", (("As physics gives it (x1)", 1.0), ("Noticeable (x2)", 2.0),
+                                     ("Marked (x3)", 3.0), ("Strong (x5)", 5.0))),
     ("Sky", "sky", (("Wide thermals under the clouds (x2)", "wide_carriers"),
                     ("Medium thermals under the clouds (x1.5)", "medium_carriers"),
                     ("Narrow thermals, as the paper", "default"))),
