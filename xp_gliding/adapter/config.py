@@ -38,7 +38,7 @@ DEFAULTS = {
     "roll_enabled": True,  # gust roll moment from the spanwise lift gradient
     # The wing feel: the roll moment from the thermal's spanwise gradient times this. 1 is the
     # physics, about 3 degrees of bank across a thermal's edge, which a pilot feels in a real glider
-    # and does not see in a simulator (forum, 2026-12-09); 2 by default since 2.9:
+    # and does not see in a simulator (forum, 2026-12-09); 2 by default since 2.8.2:
     # flown, 3 was clear but turned the glider away from the thermal a little strongly.
     "roll_gain": 2.0,
     "helix_enabled": True,  # cancel the climbing-turn overbanking of the energy force

@@ -1,18 +1,18 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.8.1. Its known limits are listed at the end.
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.8.2. Its known limits are listed at the end.
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
 ## What you need
 
-- **X-Plane 12.** The plugin has been flown in versions 12.4.3 and 12.4.4 under Vulkan, on Windows 11. Other versions and systems have not been tried.
+- **X-Plane 12.** The plugin has been flown in versions 12.4.3 and 12.4.4 under Vulkan, on Windows 11, and a pilot reports it working on Linux. Other versions and macOS have not been tried.
 - **[XPPython3](https://xppython3.readthedocs.io/),** the plugin that runs Python plugins in X-Plane. Install it as its page explains, and start X-Plane once, so that it creates the folder `Resources/plugins/PythonPlugins/`. Versions 4.7.1 and 4.8.0 have been tried. With 4.8.0 or later on X-Plane 12.4.4, the HUD draws with X-Plane's newer Panel Graphics and costs much less, and the Flight Computer is there. With an earlier version the HUD draws as before and the Flight Computer is greyed out in the menu. Nothing else is needed.
 - **A glider.** The reference is the Laminar ASK 21 that comes with X-Plane. The ASG29 B21 in its X-Plane 12 conversion (on x-plane.org, plain or NG) has a measured polar too, so its HUD shows netto. The HpH 304S Shark has been tried by script: it gets the lift and its HUD shows no netto. A motor glider gets in through the menu (see [The menu](#the-menu)).
 
 ## Installing
 
-1. Download `xp-gliding-2.8.1.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.8.2.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -379,7 +379,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 
 Open an [issue on GitHub](https://github.com/jlgabriel/xp-gliding/issues) saying what you did and what you saw, with your X-Plane and XPPython3 versions and the aircraft. Attach `XPPython3Log.txt` from your X-Plane folder: the plugin's lines start with `[xp-gliding]`, and the first one gives its version. If something goes wrong in flight, the plugin stops its effect, writes the error there, and its menu's first item reads *Enabled: stopped by an error*. A new flight or aircraft starts it again, and so does unticking and ticking *Enabled*.
 
-A note on how the thermals feel is welcome too. The plugin has been tried on Windows only; a report from macOS or Linux, working or not, helps.
+A note on how the thermals feel is welcome too. The plugin has been tried on Windows, and by a pilot on Linux; a report from macOS, working or not, helps.
 
 ## More
 

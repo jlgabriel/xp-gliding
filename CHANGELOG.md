@@ -2,10 +2,13 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.8.2 — 2026-12-10
+
+A suggestion from a pilot on the forum.
 
 - **Wing feel: the wing in a thermal rises so you can see it.** Flying past a thermal's core, the wing on its side was lifted as much as physics says, about 3° across the edge: felt in a real glider, hardly seen in a simulator (a pilot on the forum noticed). *Plugins → XP-Gliding → Thermals → Wing feel* multiplies that roll: *As physics gives it* (x1, as before), *Noticeable* (x2, the new default), *Marked* (x3) or *Strong* (x5). The wing that rises banks the glider away from the thermal, as in a real glider: turn towards the rising wing. The climb is unchanged, and so is the roll that keeps a climbing turn from overbanking.
 - ***Marker ring size* moved to the *Thermals* submenu,** after *Wing feel*: it is set once, and the top of the menu keeps what you use in flight. Its setting is the same.
+- **Linux.** A pilot reports XP-Gliding working on Linux; the pilot guide says so.
 
 ## 2.8.1 — 2026-12-09
 

@@ -13,7 +13,7 @@ https://github.com/jlgabriel/xp-gliding/blob/main/docs/pilot-guide.md
 WHAT YOU NEED
 -------------
 
-- X-Plane 12 (tried on 12.4.3 and 12.4.4, Windows 11).
+- X-Plane 12 (tried on 12.4.3 and 12.4.4, Windows 11; a pilot reports it working on Linux).
 - XPPython3, the plugin that runs Python plugins in X-Plane:
   https://xppython3.readthedocs.io/
   Install it and start X-Plane once, so that it creates the folder

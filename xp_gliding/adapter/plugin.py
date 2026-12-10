@@ -921,7 +921,7 @@ class PythonInterface:
         for attr in ("sun_enabled", "areas_enabled", "wind_enabled"):
             switch(menu, attr)
         chooser(menu, "roll_gain")
-        chooser(menu, "marker_ring")  # set once: out of the top since 2.9
+        chooser(menu, "marker_ring")  # set once: out of the top since 2.8.2
         xp.appendMenuSeparator(menu)  # what changes the air or the base, off by default
         for attr in ("edge_enabled", "lean_enabled", "wind_at_clouds", "weather_base_enabled"):
             switch(menu, attr)
