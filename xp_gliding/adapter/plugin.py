@@ -102,6 +102,7 @@ from ..engine.day import BASE_MAX_M, BASE_MIN_M
 from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather, cloud_layers, cumulus_layer
 from ..engine.cloudmap import LEVEL_SPOTS, MapBuild, cloud_drift
 from ..engine.wind import AirDrift
+from ..engine.wave_terrain import Survey as WaveSurvey
 from ..engine.field import INHERIT_KEY, SPOT_KEY, hotspot_keys
 from ..engine.geo import LocalFrame, wrap_lon_deg
 from ..engine import overview as sky_overview
@@ -141,6 +142,9 @@ SWEEP_WIND_MIN_MS = 1.0
 BUILD_BUDGET_S = 0.003
 # And a sweep's cloud map, about 12 000 points at 1-2 us each, a few frames.
 MAP_BUILD_BUDGET_S = 0.003
+# The ground under the wave over the terrain is probed this many points a frame (`WaveSurvey`): a
+# plan's 2211 in about a second at 60 fps, its cost published in wave/survey_us_max.
+WAVE_PROBES_PER_FRAME = 40
 PROBES_PER_FRAME = 12  # X-Plane's cloud asked at most this often a frame ahead (about 1.2 ms)
 PROBE_AHEAD_M = 5000.0  # ahead: the thermals this far beyond the field's range, half a slot early
 MAX_RESTARTS = 3  # errors in the flight loop after which it is not started again
@@ -349,6 +353,7 @@ DATAREFS = (
     ("wave_ms", "settings", "wave_ms", "f", 1),
     ("oxygen_enabled", "settings", "oxygen_enabled", "i", 1),
     ("wave_weather", "settings", "wave_weather", "i", 1),
+    ("wave_terrain", "settings", "wave_terrain", "i", 1),
     ("wave/kind", "injector", "wave_kind", "i", 0),  # 0 none, 1 trapped in bands, 2 going up over the ridge
     ("wave/share", "injector", "wave.share", "f", 0),  # of the pilot's strength, from the wind (weather's air)
     ("wave/active", "injector", "wave.active", "i", 0),
@@ -360,6 +365,15 @@ DATAREFS = (
     ("wave/x_m", "injector", "wave_x_m", "f", 0),
     ("wave/s_m", "injector", "wave_s_m", "f", 0),
     ("wave/marks", "markers", "status.bands", "i", 0),  # band marks shown (training markers)
+    # The wave over the terrain: its ground's strips, reference level and crest, and its survey: the
+    # probes left, the plans probed, the last and slowest frame's survey (microseconds).
+    ("wave/strips", "injector", "terrain_wave.strip_count", "i", 0),
+    ("wave/ref_msl_m", "injector", "terrain_wave.ref_msl_m", "f", 0),
+    ("wave/crest_msl_m", "injector", "terrain_wave.crest_msl_m", "f", 0),
+    ("wave/survey_left", "wave_survey_status", "left", "i", 0),
+    ("wave/surveys", "wave_survey_status", "done", "i", 0),
+    ("wave/survey_us", "wave_survey_status", "us", "f", 0),
+    ("wave/survey_us_max", "wave_survey_status", "us_max", "f", 1),
     ("water/checked", "injector", "water_checked", "i", 0),
     ("water/rejected", "injector", "water_rejected", "i", 0),
     ("nearest/distance_m", "injector", "nearest.distance_m", "f", 0),
@@ -630,6 +644,16 @@ def base_limits_note():
     return f"{BASE_MIN_M:.0f}-{BASE_MAX_M:.0f} m above the ground only"
 
 
+class WaveSurveyStatus:
+    """The wave's ground survey, for datarefs: probes left, plans done, a frame's cost (us)."""
+
+    __slots__ = ("left", "done", "us", "us_max")
+
+    def __init__(self):
+        self.left = self.done = 0
+        self.us = self.us_max = 0.0
+
+
 def _resolve(refcon):
     obj, path = refcon
     *parents, attr = path.split(".")
@@ -692,6 +716,9 @@ class PythonInterface:
 
         self.io = XPlaneIO()
         self.oxygen = Oxygen()  # the pilot's, held while the plugin is active and it is on
+        self.wave_survey = None  # the ground being probed for the wave over the terrain (`WaveSurvey`)
+        self.wave_survey_status = WaveSurveyStatus()
+        self.last_run = 0.0  # when the flight loop last ran the sim's frame (time.monotonic)
         self.sky_view = SkyView(self.io, time.monotonic, log=lambda text: print(f"{TAG} {text}"))
         self.injector = Injector(self.settings, DEFAULT_GEOMETRY)
         self.guard = NativeThermalGuard(self.io.read_native_thermals, self.io.write_native_thermals,
@@ -833,6 +860,9 @@ class PythonInterface:
             (xp.createCommand("xp_gliding/wave/weather/toggle",
                               "XP-Gliding: the wave's air from X-Plane's weather, or set by hand"),
              self.on_toggle, "wave_weather", "Wave from X-Plane's weather (trial)"),
+            (xp.createCommand("xp_gliding/wave/terrain/toggle",
+                              "XP-Gliding: the wave over any terrain, or over the one ridge at Bishop"),
+             self.on_toggle, "wave_terrain", "Wave over any terrain (trial)"),
             (xp.createCommand("xp_gliding/oxygen/toggle",
                               "XP-Gliding: oxygen for the pilot on/off (no hypoxia at wave heights)"),
              self.on_toggle, "oxygen_enabled", "Oxygen for the pilot"),
@@ -961,6 +991,7 @@ class PythonInterface:
         options(menu, "wave_ms", titled["wave_ms"][1])
         xp.appendMenuSeparator(menu)
         switch(menu, "wave_weather")
+        switch(menu, "wave_terrain")
         switch(menu, "oxygen_enabled")
         xp.appendMenuSeparator(menu)
         self.wave_item = (menu, xp.appendMenuItem(menu, WAVE_NONE_LINE, None))  # what the wave is, greyed
@@ -1073,6 +1104,7 @@ class PythonInterface:
         own_move = inMessage == xp.MSG_AIRPORT_LOADED and self.placing and self.just_placed(time.monotonic())
         if new_flight and not own_move:  # the glider put near a cloud is the same flight
             self.oxygen_off()
+            self.forget_wave_terrain()
         if new_flight and not self.tow_failed:
             # A new flight, or the same one restarted near where a tow ended: no rope carried over.
             try:
@@ -1109,6 +1141,12 @@ class PythonInterface:
             self.guard.renew()  # maybe a new weather and its own thermal rate
             self.hud.reset_instruments()
             self.next_slow = 0.0
+
+    def forget_wave_terrain(self):
+        """A new flight may be elsewhere: the ground probed for the wave is forgotten and probed again."""
+        self.wave_survey = None
+        self.injector.terrain_wave.forget_terrain()
+        self.wave_survey_status.left = 0
 
     def oxygen_off(self):
         """Oxygen off at the start of every flight, new or restarted, and X-Plane's own system back:
@@ -1604,9 +1642,11 @@ class PythonInterface:
         """A wave or oxygen setting changed: worked out in the next frame, not after up to
         LEAN_PERIOD_S, and what is off said or given back at once, paused too (Gemini's audit,
         2026-12-11)."""
-        if attr not in ("wave_ms", "wave_weather", "oxygen_enabled"):
+        if attr not in ("wave_ms", "wave_weather", "wave_terrain", "oxygen_enabled"):
             return
         self.next_lean = 0.0
+        if attr == "wave_terrain":
+            self.markers.clear_wave()  # the other wave's marks
         if attr == "oxygen_enabled" and not self.settings.oxygen_enabled:
             self.oxygen.release()
         if attr == "wave_ms" and self.settings.wave_ms <= 0.0:
@@ -1655,6 +1695,30 @@ class PythonInterface:
         if round(zi_now) < round(zi):
             return f"{what}: {alive} thermals within reach, zi {zi_now:.0f} m, {zi:.0f} m by mid-afternoon"
         return f"{what}: {alive} thermals within reach, zi {zi:.0f} m"
+
+    def survey_wave_ground(self, st):
+        """A few of the wave's ground probes this frame (`WaveSurvey`); when the plan is all probed, the
+        wave over the terrain takes it. Dropped when the wave over the terrain is turned off."""
+        if st.wave_ms <= 0.0 or not st.wave_terrain:
+            self.wave_survey = None
+            self.wave_survey_status.left = 0
+            return
+        status, survey = self.wave_survey_status, self.wave_survey
+        t0 = time.perf_counter()
+        done = survey.step(self.clouds.sky.ground_m, WAVE_PROBES_PER_FRAME)
+        if done:
+            self.injector.terrain_wave.set_terrain(survey.plan, survey.strips)
+            self.wave_survey = None
+            status.done += 1
+        status.us = (time.perf_counter() - t0) * 1e6
+        status.us_max = max(status.us_max, status.us)
+        status.left = 0 if done else survey.plan.probes() - len(survey.strips) * survey.plan.count
+        if done:
+            wave = self.injector.terrain_wave
+            print(f"{TAG} wave over the terrain: plan {survey.plan.plan_id} probed toward "
+                  f"{survey.plan.bearing_deg:.0f} deg, crest {wave.crest_msl_m:.0f} m, reference "
+                  f"{wave.ref_msl_m:.0f} m, {wave.strip_count} strips")
+            self.tell_wave()
 
     def tell_wave(self):
         """What the wave is, in the Mountain wave submenu's last line and the log, when it changes."""
@@ -2388,6 +2452,9 @@ class PythonInterface:
             return -1
         self.injector.carry(s)
         self.carry_clouds(s)
+        # A new plan's wave eased in over the frames the sim runs (a long gap, a pause, counts as 0.1 s).
+        self.injector.terrain_wave.advance(min(0.1, max(0.0, now - self.last_run)))
+        self.last_run = now
         if now >= self.next_lean:
             self.next_lean = now + LEAN_PERIOD_S
             if st.oxygen_enabled:
@@ -2401,7 +2468,10 @@ class PythonInterface:
                 self.injector.clear_wave()
             else:
                 air = self.io.air_layers() if st.wave_ms > 0.0 and st.wave_weather else None
-                self.injector.wave_update(*layers, air)
+                plan = self.injector.wave_update(*layers, air, (s.lat, s.lon, s.msl_m - s.agl_m))
+                if plan is not None and self.wave_survey is None:
+                    self.wave_survey = WaveSurvey(plan)
+                    self.wave_survey_status.left = plan.probes()
             self.tell_wave()
             if in_xpsky:
                 self.cloud_wind = cloud_drift(*wind_layers(*layers, s.msl_m - s.agl_m))
@@ -2464,6 +2534,8 @@ class PythonInterface:
             self.markers.update(self.injector.field, self.injector.frame, s, s.msl_m,
                                 self.io.local_position(), self.injector.wstar_ms, self.sky_zi_m, now,
                                 self.injector.drift, self.injector.lean_e_m, self.injector.lean_n_m)
+        elif self.wave_survey is not None:
+            self.survey_wave_ground(st)
         elif wave_marks and now >= self.next_wave_marks:
             self.next_wave_marks = now + SLOW_PERIOD_S
             self.markers.set_ring_height(st.marker_ring)

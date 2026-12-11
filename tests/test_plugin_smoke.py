@@ -800,6 +800,38 @@ def test_the_waves_air_from_x_planes_weather(plugin, capsys):
     assert wave_line(xp) == "Wave: 0 kt across the crest, not over 15 kt: no wave"
 
 
+
+def test_the_wave_over_the_terrain(plugin, capsys):
+    """Stage 3 on trial: the ground probed on strips along the wind, a few points a frame, then the
+    wave from it; a new flight forgets it, and unticked the wave is the ridge's at Bishop again."""
+    pi, xp, data = plugin
+    dataref(xp, "thermals_enabled", 0)
+    xp.ground = lambda lat, lon: 1116.0 + 2500.0 * 5000.0 ** 2 / (((lon + 103.4) * 93700.0) ** 2 + 5000.0 ** 2)
+    data["sim/weather/aircraft/wind_altitude_msl_m"] = [ft * 0.3048 for ft in (5000, 13000, 18000)] + [-1.0] * 10
+    data["sim/weather/aircraft/wind_speed_kts"] = [10.0, 30.0, 60.0] + [-1.0] * 10
+    data["sim/weather/aircraft/wind_direction_degt"] = [270.0] * 13
+    dataref(xp, "wave_ms", 3.0)
+    dataref(xp, "wave_terrain", 1)
+    frame(pi, data)
+    assert wave_line(xp) == "Wave: probing the ground" and dataref(xp, "wave/survey_left") > 0
+    for _ in range(200):
+        frame(pi, data)
+        if dataref(xp, "wave/strips"):
+            break
+    assert dataref(xp, "wave/strips") == 11 and dataref(xp, "wave/survey_left") == 0
+    assert dataref(xp, "wave/surveys") == 1 and dataref(xp, "wave/survey_us_max") > 0.0
+    assert dataref(xp, "wave/crest_msl_m") == pytest.approx(3616.0, abs=60.0)
+    assert dataref(xp, "wave/ref_msl_m") == pytest.approx(1116.0, abs=60.0)
+    pi.next_lean = 0.0
+    frame(pi, data)
+    assert dataref(xp, "wave/kind") == 1 and "trapped wave" in wave_line(xp)
+    assert "Wave over the terrain: Wave:" in capsys.readouterr().out
+    pi.XPluginReceiveMessage(None, xp.MSG_AIRPORT_LOADED, 0)
+    assert dataref(xp, "wave/strips") == 0
+    dataref(xp, "wave_terrain", 0)
+    frame(pi, data)
+    assert "across the crest" in wave_line(xp) and dataref(xp, "wave/strips") == 0
+
 def test_markers_are_off_by_default(plugin):
     pi, xp, data = plugin
     assert dataref(xp, "markers_enabled") == 0
@@ -2085,7 +2117,8 @@ MENU_TREE = {
                  "Sky moves with the wind at the clouds",
                  "Cloud base from X-Plane's weather"],
     "Mountain wave": ["None", "Weak: 1 m/s", "2 m/s", "3 m/s", "4 m/s", "Strong: 6 m/s", "-",
-                      "Wave from X-Plane's weather (trial)", "Oxygen for the pilot", "-",
+                      "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)",
+                      "Oxygen for the pilot", "-",
                       "Wave: none chosen"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
     "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
@@ -2097,6 +2130,7 @@ MENU_SWITCHES = (
     ("Training markers", "XP-Gliding", "xp_gliding/markers/toggle", "markers_enabled"),
     ("Thermals", "Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
     ("Wave from X-Plane's weather (trial)", "Mountain wave", "xp_gliding/wave/weather/toggle", "wave_weather"),
+    ("Wave over any terrain (trial)", "Mountain wave", "xp_gliding/wave/terrain/toggle", "wave_terrain"),
     ("Oxygen for the pilot", "Mountain wave", "xp_gliding/oxygen/toggle", "oxygen_enabled"),
     ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),
     ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),

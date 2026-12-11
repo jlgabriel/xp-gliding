@@ -54,6 +54,10 @@ DEFAULTS = {
     # and winds by layer decide whether a wave is trapped in bands, goes up over the ridge, or is none,
     # and its strength follows the wind across the crest. Off, the ridge's two layers set by hand.
     "wave_weather": False,
+    # The wave over the real terrain (engine/wave_terrain.py, stage 3, on trial): the ground probed on
+    # strips along the wind around the glider makes the wave, anywhere X-Plane has scenery, instead of
+    # the one ridge at Bishop. Its air is the weather's with wave_weather, else set by hand.
+    "wave_terrain": False,
     "markers_enabled": False,  # training mode: draw a ring and a column over nearby thermals
     # How tall the markers' rings are: a name in engine.markers.RING_HEIGHTS_M. Large (6 m) is what
     # there was; medium (4 m) and small (2 m) hide less of the landscape from close by.

@@ -99,6 +99,7 @@ from ..engine.geo import LocalFrame
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
 from ..engine.wave import SIERRA_BISHOP, Wave
 from ..engine.wave_air import temperature_table
+from ..engine.wave_terrain import TerrainWave
 from ..engine.wind import AirDrift, Lean, layer_wind
 from .clouds import JUMP_S
 
@@ -501,9 +502,12 @@ class Injector:
         # so it is taken once a slow update, not every frame.
         self._tail_due = True
         self.w_tail = 0.0
-        # The mountain wave (engine/wave.py) over its one ridge yet, and at the glider, last frame:
-        # its lift at the centre and where the glider is, downwind of the crest and along it.
-        self.wave = Wave(SIERRA_BISHOP)
+        # The mountain wave (engine/wave.py) over its one ridge, or over the probed terrain
+        # (engine/wave_terrain.py, `wave_terrain`), and at the glider, last frame: its lift at the
+        # centre and where the glider is, downwind of the crest (the plan's centre) and along it.
+        self.ridge_wave = Wave(SIERRA_BISHOP)
+        self.terrain_wave = TerrainWave()
+        self.wave = self.ridge_wave
         self._wave_key = None  # what the weather's wave was last worked out from
         self.wave_w_ms = self.wave_x_m = self.wave_s_m = 0.0
 
@@ -635,14 +639,26 @@ class Injector:
             return 0
         return 1 if self.wave.kind == "trapped" else 2
 
-    def wave_update(self, altitudes_msl_m, speeds_kt, from_deg, air_layers=None):
+    def wave_update(self, altitudes_msl_m, speeds_kt, from_deg, air_layers=None, here=None):
         """Every few seconds, with the wave on: X-Plane's wind at the ridge's crest sets it, and with
         the air from the weather (`wave_weather`) its temperatures and winds aloft (air_layers:
-        `XPlaneIO.air_layers`). The weather's wave is worked out again only when they change."""
+        `XPlaneIO.air_layers`). The weather's wave is worked out again only when they change.
+
+        Over the terrain (`wave_terrain`), the same over the ground probed last, and here (lat, lon,
+        the ground's height MSL under the glider) may ask for a new plan to probe: returned, else None."""
         heights, east, north = wind_layers(altitudes_msl_m, speeds_kt, from_deg, 0.0)
+        wanted = self.terrain_wave if self.settings.wave_terrain else self.ridge_wave
+        if wanted is not self.wave:
+            self.clear_wave()
+            self.wave = wanted
         if self.settings.wave_ms <= 0.0 or not heights:
             self.clear_wave()
-            return
+            return None
+        if wanted is self.terrain_wave:
+            weather = self.settings.wave_weather and air_layers is not None
+            temps = temperature_table(air_layers[0], air_layers[1]) if weather else None
+            wanted.set_air(temps, heights, east, north, weather)
+            return wanted.wants_plan(*here, heights, east, north) if here is not None else None
         if self.settings.wave_weather and air_layers is not None:
             temps = temperature_table(air_layers[0], air_layers[1])
             key = (tuple(round(h) for h in heights), tuple(round(v, 1) for v in east + north),
@@ -651,9 +667,10 @@ class Injector:
             if key != self._wave_key:
                 self._wave_key = key
                 self.wave.set_weather(temps, heights, east, north)
-            return
+            return None
         self._wave_key = None
         self.wave.set_air_by_hand(*layer_wind(self.wave.ridge.crest_msl_m, heights, east, north))
+        return None
 
     def clear_wave(self):
         """No wave until the next `wave_update`, which works the weather's wave out again: a wave
