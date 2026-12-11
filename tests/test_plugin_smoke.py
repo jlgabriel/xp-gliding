@@ -383,6 +383,32 @@ def test_native_thermals_held_at_zero_while_active_and_restored(plugin):
     assert data["sim/weather/region/thermal_rate_ms"] == pytest.approx(0.62)
 
 
+OVERRIDE_O2 = "sim/operation/override/override_oxygen_system"
+FELT_FT = "sim/cockpit2/oxygen/indicators/pilot_felt_altitude_ft"
+
+
+def test_oxygen_holds_the_felt_altitude_down_and_gives_the_system_back(plugin):
+    """Oxygen for the pilot (on by default): X-Plane's hypoxia blacked the screen out at 16000 ft in
+    the ASK 21, which has no bottle (2026-12-10)."""
+    pi, xp, data = plugin
+    data["sim/flightmodel/position/elevation"] = 5000.0
+    frame(pi, data)
+    assert data[OVERRIDE_O2] == 1 and data[FELT_FT] == pytest.approx(8000.0)
+    data["sim/flightmodel/position/elevation"] = 1500.0  # below it the felt altitude is the real one
+    pi.next_lean = 0.0
+    frame(pi, data)
+    assert data[FELT_FT] == pytest.approx(1500.0 / 0.3048)
+    handler, attr = xp.handlers["xp_gliding/oxygen/toggle"]
+    handler("xp_gliding/oxygen/toggle", xp.CommandBegin, attr)  # given back at once, not in 5 s
+    assert data[OVERRIDE_O2] == 0 and dataref(xp, "oxygen_enabled") == 0
+    dataref(xp, "oxygen_enabled", 1)
+    frame(pi, data)  # held again in the next frame
+    assert data[OVERRIDE_O2] == 1
+    dataref(xp, "enabled", 0)  # the plugin off: X-Plane's own system back at once
+    frame(pi, data)
+    assert data[OVERRIDE_O2] == 0
+
+
 def test_powered_aircraft_is_left_alone(plugin):
     pi, xp, data = plugin
     data["sim/aircraft/engine/acf_num_engines"] = 1
@@ -651,6 +677,96 @@ def markers_tick(pi, data):
     frame(pi, data)
     pi.next_clouds = next_clouds
     pi.next_slow = 0.0
+
+
+def test_the_wave_lifts_in_its_band_and_its_markers_line_the_bands(plugin):
+    """Mountain wave at Bishop with a west wind (engine/wave.py): its lift at the glider in the first
+    band, and with the training markers on a ring and a column on each band's best line nearby,
+    with our thermals off."""
+    from xp_gliding.engine import wave as wv
+    pi, xp, data = plugin
+    dataref(xp, "thermals_enabled", 0)
+    data["sim/weather/aircraft/wind_speed_kts"] = [30.0] * 13
+    data["sim/weather/aircraft/wind_direction_degt"] = [250.0] * 13
+    model = wv.Wave(wv.SIERRA_BISHOP)
+    model.set_wind(30.0 * wv.KT_TO_MS * 0.94, 30.0 * wv.KT_TO_MS * 0.34)  # toward 070
+    mid, x = 0.5 * model.length_m, model.band_x(0)
+    lat, lon = model.frame.to_latlon(mid * model.axis_e + x * model.down_e, mid * model.axis_n + x * model.down_n)
+    data.update({"sim/flightmodel/position/latitude": lat, "sim/flightmodel/position/longitude": lon,
+                 "sim/flightmodel/position/elevation": 4500.0, "sim/flightmodel/position/y_agl": 3250.0})
+    dataref(xp, "wave_ms", 3.0)
+    pi.next_lean = 0.0
+    for _ in range(3):
+        frame(pi, data)
+    assert dataref(xp, "wave/active") == 1
+    w = model.w_at(x, mid, 4500.0, 3250.0, 3.0)
+    assert dataref(xp, "wave/w_ms") == pytest.approx(w, abs=0.01) and w > 2.0
+    assert dataref(xp, "lift_ms") == pytest.approx(w, abs=0.05)
+    assert dataref(xp, "wave/marks") == 0 and not xp.instances  # the markers are off
+    dataref(xp, "markers_enabled", 1)
+    for _ in range(3):
+        pi.next_wave_marks = 0.0
+        frame(pi, data)
+    marks = dataref(xp, "wave/marks")
+    assert marks == len(model.band_marks(mid, 4500.0, 3.0)) and marks >= 9
+    assert len(xp.instances) == 2 * marks
+    rings = [v for v in xp.instances.values() if "ring_" in xp.objects[v[0]]]
+    assert {v[1][1] for v in rings} == {4500.0 - 1000.0}  # at the glider's height (fake local y)
+    pi.new_wind()  # a new flight: the last one's marks go at once, paused too
+    assert dataref(xp, "wave/marks") == 0 and not xp.instances
+    for _ in range(3):
+        pi.next_wave_marks = 0.0
+        frame(pi, data)
+    assert dataref(xp, "wave/marks") == marks
+    dataref(xp, "wave_ms", 0.0)  # no wave, no marks, at once
+    assert dataref(xp, "wave/marks") == 0 and not xp.instances and dataref(xp, "wave/active") == 0
+
+
+def wave_line(xp):
+    menu = xp.menus["Mountain wave"]
+    return next(name for name, _ in menu["items"] if name.startswith("Wave:"))
+
+
+def test_the_waves_air_from_x_planes_weather(plugin, capsys):
+    """Stage 2 on trial: X-Plane's temperatures and winds aloft decide the wave, said in the menu."""
+    pi, xp, data = plugin
+    dataref(xp, "thermals_enabled", 0)
+    assert wave_line(xp) == "Wave: none chosen"
+    data["sim/weather/region/temperature_altitude_msl_m"] = [k * 1000.0 for k in range(13)]
+    data["sim/weather/aircraft/temperatures_aloft_deg_c"] = [max(15.0 - 6.5 * k, -56.5) for k in range(13)]
+    data["sim/weather/aircraft/dewpoint_deg_c"] = [-30.0] * 13
+
+    def wind(day):
+        data["sim/weather/aircraft/wind_altitude_msl_m"] = [ft * 0.3048 for ft, _ in day] + [-1.0] * (13 - len(day))
+        data["sim/weather/aircraft/wind_speed_kts"] = [kt for _, kt in day] + [-1.0] * (13 - len(day))
+        data["sim/weather/aircraft/wind_direction_degt"] = [250.0] * 13
+        pi.next_lean = 0.0
+        frame(pi, data)
+
+    dataref(xp, "wave_ms", 3.0)
+    wind(((5000, 10), (13000, 30), (18000, 60)))
+    assert dataref(xp, "wave/kind") == 1 and dataref(xp, "wave/trapped") == 1  # by hand: stage 1's
+    assert wave_line(xp) == "Wave: 29 kt across the crest: a trapped wave, bands 15 km apart"
+    dataref(xp, "wave_weather", 1)
+    wind(((5000, 10), (13000, 30), (18000, 60)))
+    assert dataref(xp, "wave/kind") == 1 and 12e3 < dataref(xp, "wave/wavelength_m") < 18e3
+    assert "strength" in wave_line(xp) and dataref(xp, "wave/share") > 0.8
+    wind(((5000, 10), (8000, 18), (11000, 26), (13000, 32), (16000, 38), (20000, 44), (25000, 50)))
+    assert dataref(xp, "wave/kind") == 1  # test J's wind traps one too
+    wind(((5000, 10), (13000, 30), (25000, 30)))  # the same wind above the crest: nothing traps
+    assert dataref(xp, "wave/kind") == 2 and "goes up over the ridge" in wave_line(xp)
+    wind(((5000, 5), (13000, 10), (25000, 20)))
+    assert dataref(xp, "wave/kind") == 0 and "no wave" in wave_line(xp)
+    assert "Sierra Nevada at Bishop: Wave:" in capsys.readouterr().out  # each change in the log
+    dataref(xp, "wave_ms", 0.0)
+    wind(((5000, 10), (13000, 30), (18000, 60)))
+    assert wave_line(xp) == "Wave: none chosen"
+    # Back on in the same weather: the wave is worked out again, in the next frame (Gemini's audit).
+    dataref(xp, "wave_ms", 3.0)
+    frame(pi, data)
+    assert dataref(xp, "wave/kind") == 1 and "trapped wave" in wave_line(xp)
+    wind(((5000, 0), (13000, 0), (25000, 0)))  # calm is a wind read, not none
+    assert wave_line(xp) == "Wave: 0 kt across the crest, not over 15 kt: no wave"
 
 
 def test_markers_are_off_by_default(plugin):
@@ -1928,7 +2044,7 @@ def test_the_menu_shows_the_current_choices(plugin):
 MENU_TREE = {
     "XP-Gliding": ["Enabled", "Training markers", "Look at the clouds from above",
                    "Put me near a cloud", "-",
-                   "Kind of flight", "Day", "Thermals", "Clouds", "Instruments", "Aerotow", "Winch", "-",
+                   "Kind of flight", "Day", "Thermals", "Mountain wave", "Clouds", "Instruments", "Aerotow", "Winch", "-",
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
     "Thermals": ["Thermals", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)", "Seed of the sky",
@@ -1936,7 +2052,10 @@ MENU_TREE = {
                  "Marker ring size", "-",
                  "Sharper thermal edges", "Thermals lean with the wind",
                  "Sky moves with the wind at the clouds",
-                 "Cloud base from X-Plane's weather", "Mountain wave"],
+                 "Cloud base from X-Plane's weather"],
+    "Mountain wave": ["None", "Weak: 1 m/s", "2 m/s", "3 m/s", "4 m/s", "Strong: 6 m/s", "-",
+                      "Wave from X-Plane's weather (trial)", "Oxygen for the pilot", "-",
+                      "Wave: none chosen"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
     "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
     "Aerotow": ["Tow route", "Tow release height", "Tug's wake on the glider", "Our tow rope"],
@@ -1946,6 +2065,8 @@ MENU_SWITCHES = (
     ("Enabled", "XP-Gliding", "xp_gliding/toggle", "enabled"),
     ("Training markers", "XP-Gliding", "xp_gliding/markers/toggle", "markers_enabled"),
     ("Thermals", "Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
+    ("Wave from X-Plane's weather (trial)", "Mountain wave", "xp_gliding/wave/weather/toggle", "wave_weather"),
+    ("Oxygen for the pilot", "Mountain wave", "xp_gliding/oxygen/toggle", "oxygen_enabled"),
     ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),
     ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),
     ("Thermals follow the wind", "Thermals", "xp_gliding/wind/toggle", "wind_enabled"),

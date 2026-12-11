@@ -27,6 +27,11 @@ in the air's frame, so each thermal is drawn at its position plus the wind's off
 A ring shows what the glider would meet flying to it at this height MSL, and a column's top is
 at that thermal's cloud (`engine.field.height_in_thermal`).
 
+The mountain wave's bands get markers too, with the same objects (`update_wave`): a line of the
+widest rings at the glider's height along each of the first bands' best lines, coloured by the
+wave's lift there, each under a column from the top of the wave's lower layer. They stand on the
+ground, as the wave does (`engine.wave.Wave.band_marks`).
+
 Nothing here imports `xp`: the SDK calls are in `xpio.SkyObjects`.
 """
 
@@ -49,12 +54,13 @@ class MarkerStatus:
 
     __slots__ = ("light", "count", "created", "destroyed", "swapped", "update_us", "update_us_max",
                  "select_us", "probe_distance_m", "probe_local_distance_m", "probe_dy_m",
-                 "probe_core_ms", "probe_r1_m", "probe_size_m", "probe_strength")
+                 "probe_core_ms", "probe_r1_m", "probe_size_m", "probe_strength", "bands")
 
     def __init__(self):
         self.light = 1.0  # ATTR_light_level of the objects
         self.count = self.created = self.destroyed = self.swapped = 0
         self.update_us = self.update_us_max = self.select_us = 0.0
+        self.bands = 0  # the wave's band marks shown
         self.clear_probe()
 
     def clear_probe(self):
@@ -89,12 +95,14 @@ class TrainingMarkers:
         self._next_select = 0.0
         self.ring_height = "large"  # a name in RING_HEIGHTS_M
         self._have = None  # the ring height whose objects are known to be all here
+        self.bands = {}  # the wave's marks: (band, step) -> [ring, column, strength class]
 
     def set_ring_height(self, height):
         """Rings of another height: the ones drawn go, and the next update draws the new ones
         (once their objects are loaded, the first time)."""
         if height != self.ring_height and height in RING_HEIGHTS_M:
             self.clear()
+            self.clear_wave()
             self.ring_height = height
 
     # --- objects -----------------------------------------------------------------
@@ -124,6 +132,7 @@ class TrainingMarkers:
                 self.log(f"could not load the marker object {name}; markers off")
             self.failed = True
             self.clear()
+            self.clear_wave()
             self._unload_objects()
         elif self.failed or self.closed:
             self.sky.unload(obj)
@@ -227,6 +236,43 @@ class TrainingMarkers:
             self.sky.destroy(item.column)
             self.status.destroyed += 1
 
+    def update_wave(self, wave, peak_ms, s, msl_m):
+        """The wave's band marks for the aircraft state s at msl_m m MSL, about once a second (the
+        rings follow the glider's height). Nothing while the objects load."""
+        self.closed = False
+        if self.failed or not self._ready():
+            return
+        e, n = wave.frame.to_enu(s.lat, s.lon)
+        marks = wave.band_marks(e * wave.axis_e + n * wave.axis_n, msl_m, peak_ms,
+                                e * wave.down_e + n * wave.down_n)
+        wanted = {key for key, *_ in marks}
+        for key in [key for key in self.bands if key not in wanted]:
+            ring, column, _ = self.bands.pop(key)
+            self.sky.destroy(ring)
+            self.sky.destroy(column)
+        top = max(wave.layer_top_msl_m(), msl_m + MIN_LEAN_HEIGHT_M)
+        widest = len(SIZES_M) - 1
+        for key, me, mn, w in marks:
+            item = self.bands.get(key)
+            strength = strength_class(w, item[2] if item else None)
+            if item is None or strength != item[2]:
+                if item is not None:
+                    self.sky.destroy(item[0])
+                    self.sky.destroy(item[1])
+                item = self.bands[key] = [self.sky.create(self.objects[ring_object(widest, strength, self.ring_height)]),
+                                          self.sky.create(self.objects[column_object(strength)]), strength]
+            x, y, z = self.sky.world_to_local(*wave.frame.to_latlon(me, mn), msl_m)
+            self.sky.set_position(item[0], x, y, z)
+            self.sky.set_position(item[1], x, y + top - msl_m, z)
+        self.status.bands = len(self.bands)
+
+    def clear_wave(self):
+        for ring, column, _ in self.bands.values():
+            self.sky.destroy(ring)
+            self.sky.destroy(column)
+        self.bands.clear()
+        self.status.bands = 0
+
     # --- off --------------------------------------------------------------------
 
     def clear(self):
@@ -242,4 +288,5 @@ class TrainingMarkers:
         """The plugin is being disabled: nothing of ours stays in X-Plane."""
         self.closed = True
         self.clear()
+        self.clear_wave()
         self._unload_objects()

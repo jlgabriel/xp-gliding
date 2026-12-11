@@ -16,8 +16,9 @@ against the engine's model at that place and height; the lift the plugin applies
 the HUD's netto, X-Plane's total energy less the polar, which should read the wave. At the end,
 the frame cost (`frame_us_max` is reset at the start).
 
---control flies the first minute of the same crossing with no wave: what the HUD's netto reads
-there is its own offset at that height and speed, not the wave's.
+--control flies the same crossing with no wave and prints X-Plane's own vertical air along it,
+from the energy's rate over 10 s windows plus the polar's sink (the polar holds at this height and
+speed in calm air: check_polar_height.py, 2026-12-11).
 
 Measurement tool, not part of the plugin. License: GPL-3.0-or-later.
 """
@@ -34,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from airstart import air_start, weather  # noqa: E402
 from control import LineHold  # noqa: E402
 from pilot import Pilot  # noqa: E402
+from xp_gliding.adapter.vario import ASK21_LAMINAR  # noqa: E402
 from xp_gliding.engine import wave as wv  # noqa: E402
 from xpweb import XPlaneWebAPI  # noqa: E402
 
@@ -62,7 +64,11 @@ def unpause(api):
 
 
 def main():
-    control = "--control" in sys.argv[1:]
+    args = sys.argv[1:]
+    control = "--control" in args
+    # --from X --to Y (km downwind of the crest; negative upwind) moves the crossing, for --control.
+    start_x = float(args[args.index("--from") + 1]) * 1000.0 if "--from" in args else START_X_M
+    end_x = float(args[args.index("--to") + 1]) * 1000.0 if "--to" in args else END_X_M
     api = XPlaneWebAPI()
     ridge = wv.SIERRA_BISHOP
     model = wv.Wave(ridge)
@@ -74,11 +80,13 @@ def main():
     def point(x):
         return (mid * model.axis_e + x * model.down_e, mid * model.axis_n + x * model.down_n)
 
-    start, end = point(START_X_M), point(END_X_M)
+    start, end = point(start_x), point(end_x)
     line = LineHold(start, end)
     lead = 600.0
     lat, lon = frame.to_latlon(start[0] - line.ue * lead, start[1] - line.un * lead)
-    wx = weather(ridge.lat1, ridge.lon1, ridge.ref_msl_m, wind=wind())
+    # The weather defined where the glider starts ("--far": at the ridge's first point, as before).
+    wx = (weather(ridge.lat1, ridge.lon1, ridge.ref_msl_m, wind=wind()) if "--far" in args
+          else weather(lat, lon, ridge.ref_msl_m, wind=wind()))
     air_start(api, MSL_M + 30.0, KMH, line.course, lat, lon, wx)
     unpause(api)
     api.set(G + "thermals_enabled", 0)
@@ -97,22 +105,42 @@ def main():
         row["lon"] = api.get("sim/flightmodel/position/longitude")
         row["msl"] = api.get("sim/flightmodel/position/elevation")
         row["agl"] = api.get("sim/flightmodel/position/y_agl")
+        row["t"] = api.get("sim/time/total_running_time_sec")
+        row["tas"] = api.get("sim/flightmodel/position/true_airspeed")
+        row["ias"] = api.get("sim/flightmodel/position/indicated_airspeed") * 1.852
+        row["phi"] = api.get("sim/flightmodel/position/phi")
+        row["beta"] = api.get("sim/flightmodel/position/beta")
         rows.append(row)
 
     def past_end(v, p):
         return line.along_cross(p.east, p.north)[0] > line.length
 
     pilot = Pilot(api, frame)
-    reason, _ = pilot.run(KMH, 60.0 if control else SECONDS, line, settle_s=10.0, min_agl=150.0, until=past_end,
+    # --level flies wings level instead of holding the line (the heading drifts a little).
+    reason, _ = pilot.run(KMH, SECONDS, None if "--level" in args else line, settle_s=10.0, min_agl=150.0, until=past_end,
                           on_step=on_step, quiet=True)
     print(f"flight ended: {reason}; {len(rows)} samples", flush=True)
 
     if control:
-        steady = [r["hud/netto_ms"] for r in rows[len(rows) // 3:]]
         lift = max(abs(r["lift_ms"]) for r in rows)
-        print(f"no wave: lift applied at most {lift:.3f} m/s; HUD netto over the last two thirds: "
-              f"mean {sum(steady) / len(steady):+.2f}, from {min(steady):+.2f} to {max(steady):+.2f} m/s; "
-              f"TE {rows[-1]['hud/te_ms']:+.2f} m/s", flush=True)
+        print(f"no wave: lift applied at most {lift:.3f} m/s", flush=True)
+        # X-Plane's own vertical air along the crossing: the energy's rate over 10 s windows plus
+        # the polar's sink, against the distance from the crest and the height above the ground.
+        print(" x km  AGL m   air m/s  (energy rate + polar)", flush=True)
+        step = 20  # samples, 10 s
+        for i in range(0, len(rows) - step, step // 2):
+            win = rows[i:i + step]
+            ts = [r["t"] for r in win]
+            es = [r["msl"] + r["tas"] ** 2 / (2.0 * 9.80665) for r in win]
+            mt, me = sum(ts) / len(ts), sum(es) / len(es)
+            rate = sum((t - mt) * (e - me) for t, e in zip(ts, es)) / sum((t - mt) ** 2 for t in ts)
+            mid = win[len(win) // 2]
+            x, _ = model.position(mid["lat"], mid["lon"])
+            sink = ASK21_LAMINAR.sink(mid["ias"], mid["tas"], 0.0, 541.0)
+            phi = max(abs(r["phi"]) for r in win)
+            beta = sum(r["beta"] for r in win) / len(win)
+            print(f"{x / 1000:5.2f}  {mid['agl']:5.0f}  {rate + sink:+6.2f}   bank up to {phi:4.1f}, "
+                  f"slip {beta:+5.1f} deg, IAS {mid['ias']:5.1f}", flush=True)
         return 0
     ok = True
     first = next((r for r in rows if r["wave/active"]), None)

@@ -116,7 +116,7 @@ from .winch import CABLE_MIN_M, WinchControl
 from ..engine.hotspots import find_files as hotspot_files_in, load as load_hotspots
 from ..nav.cup import add_examples as add_task_examples
 from .styles import FALLBACK_STYLE, OBJECT_FILE, OWN_FOLDER, find_styles, style_named
-from .xpio import LaunchIO, SkyObjects, SkyView, TowIO, XPlaneIO
+from .xpio import LaunchIO, Oxygen, SkyObjects, SkyView, TowIO, XPlaneIO
 
 SLOW_PERIOD_S = 1.0
 LEAN_PERIOD_S = 5.0  # X-Plane's layers of wind are read this often
@@ -164,6 +164,8 @@ CLOUD_STYLE_TITLE = "Cloud style"
 HOTSPOTS_TITLE = "Kind of flight"
 INSTRUMENT_TITLE = "Instruments"
 THERMALS_TITLE = "Thermals"
+WAVE_TITLE = "Mountain wave"
+WAVE_NONE_LINE = "Wave: none chosen"
 CLOUDS_TITLE = "Clouds"
 AEROTOW_TITLE = "Aerotow"
 WINCH_TITLE = "Winch"
@@ -345,6 +347,10 @@ DATAREFS = (
     # ridge at the crest, its wavelength, and at the glider its lift and where it is (downwind of
     # the crest, along the ridge).
     ("wave_ms", "settings", "wave_ms", "f", 1),
+    ("oxygen_enabled", "settings", "oxygen_enabled", "i", 1),
+    ("wave_weather", "settings", "wave_weather", "i", 1),
+    ("wave/kind", "injector", "wave_kind", "i", 0),  # 0 none, 1 trapped in bands, 2 going up over the ridge
+    ("wave/share", "injector", "wave.share", "f", 0),  # of the pilot's strength, from the wind (weather's air)
     ("wave/active", "injector", "wave.active", "i", 0),
     ("wave/trapped", "injector", "wave.trapped", "i", 0),
     ("wave/across_ms", "injector", "wave.across_ms", "f", 0),
@@ -353,6 +359,7 @@ DATAREFS = (
     ("wave/w_ms", "injector", "wave_w_ms", "f", 0),
     ("wave/x_m", "injector", "wave_x_m", "f", 0),
     ("wave/s_m", "injector", "wave_s_m", "f", 0),
+    ("wave/marks", "markers", "status.bands", "i", 0),  # band marks shown (training markers)
     ("water/checked", "injector", "water_checked", "i", 0),
     ("water/rejected", "injector", "water_rejected", "i", 0),
     ("nearest/distance_m", "injector", "nearest.distance_m", "f", 0),
@@ -683,6 +690,7 @@ class PythonInterface:
         print(f"{TAG} {__version__} starting; settings {how}")
 
         self.io = XPlaneIO()
+        self.oxygen = Oxygen()  # the pilot's, held while the plugin is active and it is on
         self.sky_view = SkyView(self.io, time.monotonic, log=lambda text: print(f"{TAG} {text}"))
         self.injector = Injector(self.settings, DEFAULT_GEOMETRY)
         self.guard = NativeThermalGuard(self.io.read_native_thermals, self.io.write_native_thermals,
@@ -756,6 +764,7 @@ class PythonInterface:
         self.placing = False  # and X-Plane's new-flight message for that move is still to come
         self.next_slow = 0.0
         self.next_markers = 0.0
+        self.next_wave_marks = 0.0
         self.next_overview = 0.0
         self.next_core = 0.0  # the next measure of the core a pilot meets (`measure_core`)
         self.next_clouds = 0.0
@@ -763,6 +772,8 @@ class PythonInterface:
         self.sky_zi_m = None  # the zi the clouds were made for: a new one starts them over
         self.status_item = None  # the menu's last line, greyed out: what the plugin is doing
         self.status_text = None
+        self.wave_item = None  # (menu, item) of the Mountain wave submenu's last line (`tell_wave`)
+        self.wave_text = WAVE_NONE_LINE
         self._menu_state = None  # what the menu's ticks show, so they are set only when it changes
 
         self.datarefs = []
@@ -818,6 +829,12 @@ class PythonInterface:
             (xp.createCommand("xp_gliding/winch/driver/toggle",
                               "XP-Gliding: our winch driver for X-Plane's winch launch on/off"),
              self.on_toggle, "winch_driver_enabled", "Our winch driver"),
+            (xp.createCommand("xp_gliding/wave/weather/toggle",
+                              "XP-Gliding: the wave's air from X-Plane's weather, or set by hand"),
+             self.on_toggle, "wave_weather", "Wave from X-Plane's weather (trial)"),
+            (xp.createCommand("xp_gliding/oxygen/toggle",
+                              "XP-Gliding: oxygen for the pilot on/off (no hypoxia at wave heights)"),
+             self.on_toggle, "oxygen_enabled", "Oxygen for the pilot"),
             (xp.createCommand("xp_gliding/winch/break_practice/toggle",
                               "XP-Gliding: a cable break, once, in each winch launch (practice)"),
              self.on_toggle, "winch_break_practice", "Cable break practice"),
@@ -937,7 +954,16 @@ class PythonInterface:
         xp.appendMenuSeparator(menu)  # what changes the air or the base, off by default
         for attr in ("edge_enabled", "lean_enabled", "wind_at_clouds", "weather_base_enabled"):
             switch(menu, attr)
-        chooser(menu, "wave_ms")  # the mountain wave, over its one ridge yet
+
+        # The mountain wave: its strength (None: no wave), and the pilot's oxygen, which its heights need.
+        _, menu = submenu(top, WAVE_TITLE, self.on_choice)
+        options(menu, "wave_ms", titled["wave_ms"][1])
+        xp.appendMenuSeparator(menu)
+        switch(menu, "wave_weather")
+        switch(menu, "oxygen_enabled")
+        xp.appendMenuSeparator(menu)
+        self.wave_item = (menu, xp.appendMenuItem(menu, WAVE_NONE_LINE, None))  # what the wave is, greyed
+        xp.enableMenuItem(menu, self.wave_item[1], 0)
 
         _, menu = submenu(top, CLOUDS_TITLE)
         switch(menu, "clouds_enabled")
@@ -1036,6 +1062,7 @@ class PythonInterface:
         self.clouds.shutdown()
         self.computer.disable()
         self.hud.disable()
+        self.oxygen.release()
         self.status.active = 0
         self.out.clear()
 
@@ -1224,6 +1251,7 @@ class PythonInterface:
         self.injector.sky_wind = None
         self.next_lean = 0.0
         self.markers.clear()
+        self.markers.clear_wave()
 
     def restart(self, why):
         """Start the flight loop again after an error, from a clean state, while restarts are left."""
@@ -1275,6 +1303,7 @@ class PythonInterface:
             self.use_hotspots()
         if attr in ("enabled", "winch_cable_m"):
             self.use_cable_length()
+        self.wave_setting(attr)
         self.next_slow = 0.0  # a new sky, seed, strength or depth: in the slow path at once
         self.refresh_menu()
 
@@ -1544,6 +1573,7 @@ class PythonInterface:
                 self.use_cloud_style()
             if attr == "winch_cable_m":
                 self.use_cable_length()
+            self.wave_setting(attr)
             if self.settings.zi_m != zi and not self.settings.weather_base_enabled:
                 self.clouds.clear()
             self.next_slow = 0.0
@@ -1551,6 +1581,20 @@ class PythonInterface:
             self.save()
         except Exception:
             print(f"{TAG} error in a menu choice, ignored:\n" + traceback.format_exc())
+
+    def wave_setting(self, attr):
+        """A wave or oxygen setting changed: worked out in the next frame, not after up to
+        LEAN_PERIOD_S, and what is off said or given back at once, paused too (Gemini's audit,
+        2026-12-11)."""
+        if attr not in ("wave_ms", "wave_weather", "oxygen_enabled"):
+            return
+        self.next_lean = 0.0
+        if attr == "oxygen_enabled" and not self.settings.oxygen_enabled:
+            self.oxygen.release()
+        if attr == "wave_ms" and self.settings.wave_ms <= 0.0:
+            self.injector.clear_wave()
+            self.markers.clear_wave()
+            self.tell_wave()
 
     def save(self):
         failed = save_settings(self.settings, self.config_path)
@@ -1570,6 +1614,8 @@ class PythonInterface:
         if not self.eligible:
             return "Inactive: this aircraft has engines and is not treated as a glider"
         if not st.thermals_enabled:
+            if st.wave_ms > 0.0:
+                return "No thermals: Thermals is unticked; the wave is on"
             return "No thermals: Thermals is unticked"
         injector = self.injector
         if injector.field is None:
@@ -1591,6 +1637,24 @@ class PythonInterface:
         if round(zi_now) < round(zi):
             return f"{what}: {alive} thermals within reach, zi {zi_now:.0f} m, {zi:.0f} m by mid-afternoon"
         return f"{what}: {alive} thermals within reach, zi {zi:.0f} m"
+
+    def tell_wave(self):
+        """What the wave is, in the Mountain wave submenu's last line and the log, when it changes."""
+        st, wave = self.settings, self.injector.wave
+        if st.wave_ms <= 0.0:
+            text = WAVE_NONE_LINE
+        elif not wave.wind_read:
+            text = "Wave: no wind read yet"
+        else:
+            text = f"Wave: {wave.describe()}"
+        if text == self.wave_text:
+            return
+        self.wave_text = text
+        if st.wave_ms > 0.0:
+            print(f"{TAG} {wave.ridge.name}: {text}")
+        if self.wave_item is not None:
+            menu, item = self.wave_item
+            xp.setMenuItemName(menu, item, text[:MENU_TEXT_MAX])
 
     def update_status(self):
         if self.status_item is None:
@@ -2124,7 +2188,9 @@ class PythonInterface:
             self.status.active = 0
             self.out.clear()
             self.guard.release()
+            self.oxygen.release()
             self.markers.clear()
+            self.markers.clear_wave()
             self.clouds.clear()
             return 0
 
@@ -2278,6 +2344,10 @@ class PythonInterface:
         markers = active and st.thermals_enabled and st.markers_enabled
         if not markers and self.markers.shown:
             self.markers.clear()
+        # The wave's bands are marked with the markers on, whether or not our thermals are.
+        wave_marks = active and st.markers_enabled and st.wave_ms > 0.0 and self.injector.wave.active
+        if not wave_marks and self.markers.bands:
+            self.markers.clear_wave()
         overview = markers and self.sky_view.on  # the thermals on the view from above
         if not overview and self.sky_view.overview.marks is not None:
             self.sky_view.overview.hide()
@@ -2286,6 +2356,8 @@ class PythonInterface:
         clouds = active and st.thermals_enabled and st.clouds_enabled and not st.blue_day and not st.xpsky_level
         if not clouds and self.clouds.holding:
             self.clouds.clear()
+        if not active:
+            self.oxygen.release()  # X-Plane's own oxygen system back: off, or not a glider
         if not active or self.io.frozen():
             self.status.active = 0
             self.out.clear()
@@ -2300,13 +2372,19 @@ class PythonInterface:
         self.carry_clouds(s)
         if now >= self.next_lean:
             self.next_lean = now + LEAN_PERIOD_S
+            if st.oxygen_enabled:
+                self.oxygen.hold(s.msl_m)
+            else:
+                self.oxygen.release()
             in_xpsky = self.injector.plan is not None
             layers = (self.io.wind_layers() if st.lean_enabled or st.wind_at_clouds or in_xpsky or st.wave_ms > 0.0
                       else None)
             if layers is None:
-                self.injector.wave.clear()
+                self.injector.clear_wave()
             else:
-                self.injector.wave_update(*layers)
+                air = self.io.air_layers() if st.wave_ms > 0.0 and st.wave_weather else None
+                self.injector.wave_update(*layers, air)
+            self.tell_wave()
             if in_xpsky:
                 self.cloud_wind = cloud_drift(*wind_layers(*layers, s.msl_m - s.agl_m))
             else:
@@ -2368,6 +2446,10 @@ class PythonInterface:
             self.markers.update(self.injector.field, self.injector.frame, s, s.msl_m,
                                 self.io.local_position(), self.injector.wstar_ms, self.sky_zi_m, now,
                                 self.injector.drift, self.injector.lean_e_m, self.injector.lean_n_m)
+        elif wave_marks and now >= self.next_wave_marks:
+            self.next_wave_marks = now + SLOW_PERIOD_S
+            self.markers.set_ring_height(st.marker_ring)
+            self.markers.update_wave(self.injector.wave, st.wave_ms, s, s.msl_m)
         elif overview and now >= self.next_overview and self.injector.field is not None:
             self.next_overview = now + sky_overview.PERIOD_S
             self.update_overview(s)

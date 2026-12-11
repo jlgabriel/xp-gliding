@@ -53,6 +53,14 @@ END_FADE_M = 5000.0  # past the ridge's ends the wave fades over this (first gue
 # about 1000-1100 m (measured, test H, 2026-11-03). A raised cosine that ends at XP_RIDGE_TOP_M
 # gives 0.54 at 500 m.
 XP_RIDGE_TOP_M = 1050.0
+# The training markers along the bands (`Wave.band_marks`): the first bands' best lines, a mark every
+# BAND_MARK_STEP_M along the ridge near the glider, where the wave lifts at least BAND_MARK_MIN_MS at
+# its height. Hand flight 2026-12-10: the first band was crossed at speed unseen.
+BAND_MARKS = 3  # bands
+BAND_MARK_STEP_M = 1500.0
+BAND_MARK_SIDE = 3  # marks each side of the glider along the ridge
+BAND_MARK_MIN_MS = 0.5
+BAND_MARK_REACH_M = 100e3  # no marks for a glider further than this across the ridge
 
 
 def trapped(l_lower, l_upper, depth_m):
@@ -131,13 +139,15 @@ class Ridge:
     """A ridge as a straight crest line between two points, with the lee's reference level.
 
     The air's two layers are set by hand with it (stage 1): the lower layer's depth above the
-    reference level and the Scorer parameter of each.
+    reference level and the Scorer parameter of each. half_width_m is the bell that stands for the
+    ridge in the wave that goes up above it (`wave_air.Rising`), from the air of X-Plane's weather.
     """
 
     __slots__ = ("name", "lat1", "lon1", "lat2", "lon2", "crest_msl_m", "ref_msl_m",
-                 "depth_m", "l_lower", "l_upper")
+                 "depth_m", "l_lower", "l_upper", "half_width_m")
 
-    def __init__(self, name, lat1, lon1, lat2, lon2, crest_msl_m, ref_msl_m, depth_m, l_lower, l_upper):
+    def __init__(self, name, lat1, lon1, lat2, lon2, crest_msl_m, ref_msl_m, depth_m, l_lower, l_upper,
+                 half_width_m=5000.0):
         self.name = name
         self.lat1, self.lon1, self.lat2, self.lon2 = lat1, lon1, lat2, lon2
         self.crest_msl_m = crest_msl_m
@@ -145,6 +155,7 @@ class Ridge:
         self.depth_m = depth_m
         self.l_lower = l_lower
         self.l_upper = l_upper
+        self.half_width_m = half_width_m
 
 
 # Stage 1's ridge: the Sierra Nevada's crest west of Bishop, California, from the Palisades to
@@ -153,18 +164,35 @@ class Ridge:
 # floor near Bishop is about 1250 m. The layers: a lower layer to 3000 m above the valley (about
 # the crest's height plus 450 m) with l = 7.5e-4 /m, over l = 3.8e-4 /m: X-Plane's standard
 # stability (N about 0.011 /s) with 29 kt at the crest and 56 kt aloft, a classic wave day. They
-# give about 15 km between bands, and a wave that fades aloft over about 6 km (first guesses).
+# give about 15 km between bands, and a wave that fades aloft over about 6 km (first guesses). Its
+# east face falls from the crest to half its height over the valley in about 5 km (half_width_m).
 SIERRA_BISHOP = Ridge("Sierra Nevada at Bishop", 37.10, -118.62, 37.55, -118.83,
                       crest_msl_m=3800.0, ref_msl_m=1250.0, depth_m=3000.0,
-                      l_lower=7.5e-4, l_upper=3.8e-4)
+                      l_lower=7.5e-4, l_upper=3.8e-4, half_width_m=5000.0)
+
+# The air from X-Plane's weather (stage 2, `set_weather`): the wave's strength scales with the wind
+# across the crest, from none at MIN_ACROSS_MS to the pilot's setting at FULL_ACROSS_MS and a quarter
+# more at most beyond (first guesses: linear theory's amplitude grows with U, but is not trusted).
+FULL_ACROSS_MS = 30.0 * KT_TO_MS
+MAX_SHARE = 1.25
+RISING_GRID = 61  # the rising wave's best line at a height: its lift on this many points across,
+RISING_REFINE = 20  # then refined around the best by golden section (to under 1 m)
+GOLDEN = 0.6180339887498949
 
 
 class Wave:
-    """The wave over one ridge. `set_wind` every few seconds; `w_at` for each sample, each frame."""
+    """The wave over one ridge. `set_wind` every few seconds; `w_at` for each sample, each frame.
+
+    Its air is the ridge's two layers set by hand (stage 1), or, after `set_weather`, X-Plane's
+    temperatures and winds (stage 2, `engine/wave_air.py`): a trapped wave if they trap one, else the
+    wave that goes up above the ridge. `kind` says which: "trapped" or "rising"; `trapped` is True for
+    the first.
+    """
 
     __slots__ = ("ridge", "frame", "length_m", "axis_e", "axis_n", "normal_e", "normal_n",
-                 "k", "m", "mu", "wavelength_m", "trapped",
-                 "across_ms", "angle_deg", "down_e", "down_n", "active")
+                 "k", "m", "mu", "wavelength_m", "trapped", "kind", "shape", "rising", "share",
+                 "from_weather", "across_ms", "angle_deg", "down_e", "down_n", "active", "wind_read",
+                 "_hand")
 
     def __init__(self, ridge):
         self.ridge = ridge
@@ -174,28 +202,97 @@ class Wave:
         self.axis_e, self.axis_n = e2 / self.length_m, n2 / self.length_m
         self.normal_e, self.normal_n = self.axis_n, -self.axis_e  # the axis turned 90 degrees right
         mode = trapped_mode(ridge.l_lower, ridge.l_upper, ridge.depth_m)
-        self.trapped = mode is not None
-        self.k, self.m, self.mu = mode if mode else (0.0, 0.0, 0.0)
-        self.wavelength_m = 2.0 * math.pi / self.k if self.k > 0.0 else 0.0
+        self._hand = mode
+        self.rising = None
+        self.from_weather = False
+        self._use_hand()
         self.across_ms = 0.0  # the wind across the ridge at its crest, toward the lee
         self.angle_deg = 0.0  # how far the wind is from square onto the ridge
         self.down_e = self.down_n = 0.0  # unit vector toward the lee
         self.active = False
+        self.wind_read = False  # a wind has been read since the last `clear` (calm reads 0 kt)
+
+    def _use_hand(self):
+        """Stage 1: the ridge's two layers set by hand, at the pilot's strength."""
+        mode = self._hand
+        self.trapped = mode is not None
+        self.kind = "trapped" if self.trapped else "none"
+        self.k, self.m, self.mu = mode if mode else (0.0, 0.0, 0.0)
+        self.wavelength_m = 2.0 * math.pi / self.k if self.k > 0.0 else 0.0
+        self.shape = None
+        self.rising = None
+        self.share = 1.0
+        self.from_weather = False
 
     def set_wind(self, east_ms, north_ms):
-        """The wind at the crest (where it goes, m/s): which side the lee is, and whether a wave stands."""
+        """The wind at the crest (where it goes, m/s): which side the lee is, and whether a wave stands.
+        Leaves the air as it was: the ridge's by hand, or the weather's last `set_weather`."""
         across = east_ms * self.normal_e + north_ms * self.normal_n
         speed = math.hypot(east_ms, north_ms)
         self.across_ms = abs(across)
         self.angle_deg = math.degrees(math.acos(min(1.0, self.across_ms / speed))) if speed > 0.0 else 90.0
         side = 1.0 if across >= 0.0 else -1.0
         self.down_e, self.down_n = side * self.normal_e, side * self.normal_n
-        self.active = (self.trapped and self.across_ms >= MIN_ACROSS_MS
+        self.wind_read = True
+        self.active = (self.kind != "none" and self.across_ms >= MIN_ACROSS_MS
                        and self.angle_deg <= MAX_ANGLE_DEG)
+
+    def set_air_by_hand(self, east_ms, north_ms):
+        """Stage 1's air, with the wind at the crest."""
+        self._use_hand()
+        self.set_wind(east_ms, north_ms)
+
+    def set_weather(self, temps, heights_msl_m, east_ms, north_ms):
+        """Stage 2: the air from X-Plane's weather. temps: `wave_air.temperature_table` (None: the
+        standard atmosphere's); the wind's layers at heights MSL, ascending, where they go (m/s). The
+        wind at the crest sets the lee's side as `set_wind` does."""
+        from . import wave_air as wa  # here: stage 1 alone needs none of it
+        r = self.ridge
+        self.set_wind(*(wa.interpolate(r.crest_msl_m, heights_msl_m, v) for v in (east_ms, north_ms)))
+        across = [e * self.down_e + n * self.down_n for e, n in zip(east_ms, north_ms)]
+        air = wa.air_from_weather(r.ref_msl_m, temps or wa.isa_table(), heights_msl_m, across,
+                                  crest_msl_m=r.crest_msl_m)
+        cut = wa.trapping(air)
+        k = wa.layered_mode(cut)
+        self.from_weather = True
+        self.m = self.mu = 0.0
+        if k is not None:
+            self.kind, self.trapped, self.k = "trapped", True, k
+            self.wavelength_m = 2.0 * math.pi / k
+            self.shape = wa.LayeredShape(cut, k)
+            self.rising = None
+        else:
+            self.kind, self.trapped, self.k, self.wavelength_m = "rising", False, 0.0, 0.0
+            self.shape = None
+            self.rising = wa.Rising(air, r.half_width_m)
+        self.share = min(MAX_SHARE, max(0.0, (self.across_ms - MIN_ACROSS_MS) / (FULL_ACROSS_MS - MIN_ACROSS_MS)))
+        self.active = self.share > 0.0 and self.angle_deg <= MAX_ANGLE_DEG  # at 15 kt itself, none
+
+    def describe(self):
+        """What the wave is, in words, for the menu and the log."""
+        across = f"{self.across_ms / KT_TO_MS:.0f} kt across the crest"
+        if self.across_ms < MIN_ACROSS_MS or (self.from_weather and self.share <= 0.0):
+            return f"{across}, not over {MIN_ACROSS_MS / KT_TO_MS:.0f} kt: no wave"  # calm too
+        if self.angle_deg > MAX_ANGLE_DEG:
+            return f"the wind blows {self.angle_deg:.0f} deg off square: no wave"
+        strength = f", {self.share:.0%} strength" if self.from_weather else ""
+        if self.kind == "trapped":
+            return f"{across}: a trapped wave, bands {self.wavelength_m / 1000:.0f} km apart{strength}"
+        if self.kind == "rising":
+            return f"{across}, nothing traps it: the wave goes up over the ridge{strength}"
+        return "no wave"
 
     def clear(self):
         self.active = False
+        self.wind_read = False
         self.across_ms = self.angle_deg = 0.0
+
+    def layer_top_msl_m(self):
+        """The top of the air the wave is trapped in (MSL), where the band marks' columns reach: the
+        weather's cut layers, or stage 1's lower layer; the rising wave's, stage 1's too."""
+        r = self.ridge
+        top = self.shape.top_m if self.shape is not None else r.depth_m
+        return r.ref_msl_m + top
 
     def position(self, lat, lon):
         """(x, s): metres downwind of the crest, and along the ridge from its first point."""
@@ -207,9 +304,62 @@ class Wave:
         return self.w_at(e * self.down_e + n * self.down_n, e * self.axis_e + n * self.axis_n,
                          msl_m, agl_m, peak_ms)
 
+    def band_x(self, band, msl_m=0.0):
+        """Metres downwind of the crest of a band's best line (0: the first). Trapped: half a
+        wavelength past each crest of the cosine's sink, where -cos(k x) peaks. Rising: the one best
+        line, where its lift is largest at msl_m (it tilts upwind with height)."""
+        if self.kind == "rising":
+            a = self.ridge.half_width_m
+            z = msl_m - self.ridge.ref_msl_m
+            f = self.rising.at
+            step = 6.0 * a / (RISING_GRID - 1)
+            best = max((a * -3.0 + step * i for i in range(RISING_GRID)), key=lambda x: f(x, z))
+            lo, hi = best - step, best + step  # refined by golden section: no steps of the grid's size
+            for _ in range(RISING_REFINE):
+                m1, m2 = hi - GOLDEN * (hi - lo), lo + GOLDEN * (hi - lo)
+                if f(m1, z) < f(m2, z):
+                    lo = m1
+                else:
+                    hi = m2
+            return 0.5 * (lo + hi)
+        return (band + 0.5) * self.wavelength_m
+
+    def band_marks(self, s, msl_m, peak_ms, x=0.0):
+        """((band, step), e, n, w) for the training markers: the first BAND_MARKS bands' best lines
+        (the rising wave's one), a mark every BAND_MARK_STEP_M along the ridge within BAND_MARK_SIDE
+        steps of s (the glider's place along it), on the ridge, where the wave at msl_m lifts at least
+        BAND_MARK_MIN_MS. e, n in the ridge's own frame; w the lift there aloft, X-Plane's slope fade
+        left out. A mark keeps its key while the glider moves along the band, so it is not made again.
+        x: the glider's place across the ridge; none for a glider beyond BAND_MARK_REACH_M."""
+        if not self.active or peak_ms <= 0.0 or abs(x) > BAND_MARK_REACH_M:
+            return []
+        marks = []
+        first = int(round(s / BAND_MARK_STEP_M))
+        for band in range(1 if self.kind == "rising" else BAND_MARKS):
+            x = self.band_x(band, msl_m)
+            for step in range(first - BAND_MARK_SIDE, first + BAND_MARK_SIDE + 1):
+                along = step * BAND_MARK_STEP_M
+                w = self.w_at(x, along, msl_m, XP_RIDGE_TOP_M, peak_ms)
+                if w >= BAND_MARK_MIN_MS:
+                    marks.append(((band, step), x * self.down_e + along * self.axis_e,
+                                  x * self.down_n + along * self.axis_n, w))
+        return marks
+
     def w_at(self, x, s, msl_m, agl_m, peak_ms):
         """Vertical air velocity (m/s) at x downwind and s along the ridge, at a height."""
-        if not self.active or peak_ms == 0.0 or x <= 0.0:
+        if not self.active or peak_ms == 0.0:
+            return 0.0
+        r = self.ridge
+        if self.kind == "rising":
+            a = r.half_width_m
+            if abs(x) > 20.0 * a:
+                return 0.0
+            e = ends(s, self.length_m)
+            if e == 0.0:
+                return 0.0
+            return (peak_ms * self.share * self.rising.at(x, msl_m - r.ref_msl_m) * e
+                    * (1.0 - xp_ridge_fade(agl_m)))
+        if x <= 0.0:
             return 0.0
         lam = self.wavelength_m
         if x > 10.0 * DECAY_WAVELENGTHS * lam:
@@ -217,9 +367,9 @@ class Wave:
         e = ends(s, self.length_m)
         if e == 0.0:
             return 0.0
-        r = self.ridge
-        phi = profile(msl_m - r.ref_msl_m, self.m, self.mu, r.depth_m)
+        z = msl_m - r.ref_msl_m
+        phi = self.shape.at(z) if self.shape is not None else profile(z, self.m, self.mu, r.depth_m)
         if phi == 0.0:
             return 0.0
-        return (-peak_ms * phi * math.cos(self.k * x) * train(x, lam) * e
+        return (-peak_ms * self.share * phi * math.cos(self.k * x) * train(x, lam) * e
                 * (1.0 - xp_ridge_fade(agl_m)))

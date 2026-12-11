@@ -237,6 +237,37 @@ class XPlaneIO:
         xp.placeUserAtLocation(lat, lon, msl_m, heading_deg, speed_ms)
 
 
+# With oxygen on, the pilot's felt altitude is held here at most: 8000 ft kept the screen clear for a
+# whole wave flight at 16000 ft in the ASK 21 (2026-12-10), as a mask or cannula would.
+OXYGEN_FELT_MAX_FT = 8000.0
+FT_PER_M = 1.0 / 0.3048
+
+
+class Oxygen:
+    """Oxygen for the pilot: X-Plane's own oxygen system overridden and the felt altitude held at
+    OXYGEN_FELT_MAX_FT at most, so its hypoxia does not black the screen out at wave heights in a
+    glider with no bottle. X-Plane keeps a written felt altitude while the override is on (seen
+    2026-12-10), so `hold` is called every few seconds, never per frame; it writes the override
+    again each time, in case a new aircraft cleared it. `release` gives X-Plane its system back."""
+
+    def __init__(self):
+        self._override = xp.findDataRef("sim/operation/override/override_oxygen_system")
+        self._felt = xp.findDataRef("sim/cockpit2/oxygen/indicators/pilot_felt_altitude_ft")
+        self.held = False
+
+    def hold(self, msl_m):
+        if self._override is None or self._felt is None:
+            return
+        xp.setDatai(self._override, 1)
+        xp.setDataf(self._felt, min(msl_m * FT_PER_M, OXYGEN_FELT_MAX_FT))
+        self.held = True
+
+    def release(self):
+        if self.held:
+            xp.setDatai(self._override, 0)
+            self.held = False
+
+
 class SkyView:
     """The view from high above the glider, looking straight down at X-Plane's clouds, the nose up.
 

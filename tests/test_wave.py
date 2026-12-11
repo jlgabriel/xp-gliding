@@ -267,3 +267,97 @@ def test_the_wave_stays_on_the_ground_while_the_air_drifts():
         s.sky_t_s = BISHOP_NOON + k
         inj_.carry(s)
     assert inj_.step(s, Injection()).w_centre == pytest.approx(calm.w_centre, rel=1e-9)
+
+
+def test_the_band_marks_stand_on_the_bands_best_lines():
+    wave = bishop(250.0, 30.0)
+    lam = wave.wavelength_m
+    s = 13 * wv.BAND_MARK_STEP_M
+    marks = wave.band_marks(s, 4500.0, 3.0)
+    keys = {key for key, *_ in marks}
+    assert {band for band, _ in keys} == {0, 1, 2}
+    assert len(marks) == 3 * (2 * wv.BAND_MARK_SIDE + 1)  # mid-ridge: every step is on it
+    for (band, step), e, n, w in marks:
+        x, along = e * wave.down_e + n * wave.down_n, e * wave.axis_e + n * wave.axis_n
+        assert x == pytest.approx((band + 0.5) * lam)
+        assert along == pytest.approx(step * wv.BAND_MARK_STEP_M)
+        assert abs(along - s) <= wv.BAND_MARK_SIDE * wv.BAND_MARK_STEP_M + 0.5 * wv.BAND_MARK_STEP_M
+        assert w == pytest.approx(wave.w_at(x, along, 4500.0, 5000.0, 3.0))
+        # The best line: the lift a little up or down the wind is less.
+        assert w > wave.w_at(x + 0.05 * lam, along, 4500.0, 5000.0, 3.0)
+        assert w > wave.w_at(x - 0.05 * lam, along, 4500.0, 5000.0, 3.0)
+    # The keys stay as the glider moves along by less than half a step.
+    assert {k for k, *_ in wave.band_marks(s + 0.4 * wv.BAND_MARK_STEP_M, 4500.0, 3.0)} == keys
+
+
+def test_no_band_marks_past_the_ridge_without_a_wave_or_where_it_is_weak():
+    wave = bishop(250.0, 30.0)
+    assert len(wave.band_marks(-6000.0, 4500.0, 3.0)) < len(wave.band_marks(20e3, 4500.0, 3.0))
+    assert wave.band_marks(-20e3, 4500.0, 3.0) == []  # well past the ridge's end
+    assert wave.band_marks(20e3, 4500.0, 0.0) == []
+    assert wave.band_marks(20e3, 1200.0, 3.0) == []  # under the valley's reference level
+    weak = wave.band_marks(20e3, 4500.0, 0.8)  # the third band, decayed, is under the least lift
+    assert weak and all(band < 2 for (band, _), *_ in weak)
+    assert bishop(250.0, 10.0).band_marks(20e3, 4500.0, 3.0) == []
+
+
+def weather_wave(day_ft_kt, from_deg=250.0):
+    """Bishop's wave with the air from X-Plane's standard temperatures and these winds."""
+    from xp_gliding.engine import wave_air as wa
+    heights = [ft * 0.3048 for ft, _ in day_ft_kt]
+    b = math.radians(from_deg)
+    east = [-kt * wv.KT_TO_MS * math.sin(b) for _, kt in day_ft_kt]
+    north = [-kt * wv.KT_TO_MS * math.cos(b) for _, kt in day_ft_kt]
+    wave = wv.Wave(wv.SIERRA_BISHOP)
+    # X-Plane 12.4.4's own temperatures aloft over Bishop, ISA (read 2026-12-11): they bend toward
+    # the tropopause from about 10 km, which a plain -6.5 K/km to 11 km does not.
+    temps = wa.temperature_table(
+        (0.0, 540.1, 988.5, 1948.3, 3010.8, 4206.5, 5572.0, 7182.3, 9160.2, 10362.9, 11887.2, 13594.1),
+        (15.0, 11.49, 8.58, 2.34, -4.56, -12.32, -21.19, -31.63, -44.46, -52.25, -56.5, -56.5))
+    wave.set_weather(temps, heights, east, north)
+    return wave
+
+
+STEEP = ((5000, 10), (13000, 30), (18000, 60))
+TEST_J = ((5000, 10), (8000, 18), (11000, 26), (13000, 32), (16000, 38), (20000, 44), (25000, 50))
+EVEN = ((5000, 10), (13000, 30), (25000, 30))  # the same wind above the crest: nothing traps a wave
+
+
+def test_the_weather_makes_a_trapped_wave_or_one_that_goes_up_or_none():
+    trapped = weather_wave(STEEP)
+    assert trapped.active and trapped.kind == "trapped" and trapped.from_weather
+    assert 12e3 < trapped.wavelength_m < 18e3
+    assert trapped.share == pytest.approx(1.0, abs=0.1)  # about 30 kt at the crest
+    x = trapped.band_x(0)
+    assert trapped.w_at(x, 20e3, 4500.0, 3000.0, 3.0) > 1.5
+    assert trapped.w_at(-2000.0, 20e3, 4500.0, 3000.0, 3.0) == 0.0  # nothing upwind
+    assert "trapped wave, bands 1" in trapped.describe()
+
+    test_j = weather_wave(TEST_J)  # trapped too, once X-Plane's cold top was read (Gemini's audit)
+    assert test_j.kind == "trapped" and 12e3 < test_j.wavelength_m < 14.5e3
+
+    rising = weather_wave(EVEN)
+    assert rising.active and rising.kind == "rising" and not rising.trapped
+    assert "goes up over the ridge" in rising.describe()
+    # Its lift is aloft and tilts upwind with height; a pilot finds it near the crest.
+    best = max(((x, z) for x in range(-15000, 15001, 500) for z in range(2000, 11000, 250)),
+               key=lambda p: rising.w_at(p[0], 20e3, p[1], 5000.0, 3.0))
+    assert abs(best[0]) < 15000.0 and best[1] > 4000.0
+    assert rising.w_at(*best[:1], 20e3, best[1], 5000.0, 3.0) == pytest.approx(3.0 * rising.share, rel=0.05)
+    marks = rising.band_marks(20e3, 6500.0, 3.0)
+    assert marks and {band for (band, _), *_ in marks} == {0}
+
+    calm = weather_wave(((5000, 5), (13000, 12), (25000, 20)))
+    assert not calm.active and "no wave" in calm.describe()
+    assert calm.w_at(7000.0, 20e3, 4500.0, 3000.0, 3.0) == 0.0
+
+
+def test_back_to_the_air_by_hand():
+    wave = weather_wave(EVEN)
+    assert wave.kind == "rising"
+    b = math.radians(250.0)
+    wave.set_air_by_hand(-30.0 * wv.KT_TO_MS * math.sin(b), -30.0 * wv.KT_TO_MS * math.cos(b))
+    hand = bishop(250.0, 30.0)
+    assert wave.kind == "trapped" and not wave.from_weather and wave.share == 1.0
+    assert wave.wavelength_m == hand.wavelength_m
+    assert wave.w_at(7400.0, 20e3, 4500.0, 3000.0, 3.0) == hand.w_at(7400.0, 20e3, 4500.0, 3000.0, 3.0)

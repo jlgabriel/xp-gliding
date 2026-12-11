@@ -98,6 +98,7 @@ from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, SKY_NAMES, FieldConfig, T
 from ..engine.geo import LocalFrame
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
 from ..engine.wave import SIERRA_BISHOP, Wave
+from ..engine.wave_air import temperature_table
 from ..engine.wind import AirDrift, Lean, layer_wind
 from .clouds import JUMP_S
 
@@ -503,6 +504,7 @@ class Injector:
         # The mountain wave (engine/wave.py) over its one ridge yet, and at the glider, last frame:
         # its lift at the centre and where the glider is, downwind of the crest and along it.
         self.wave = Wave(SIERRA_BISHOP)
+        self._wave_key = None  # what the weather's wave was last worked out from
         self.wave_w_ms = self.wave_x_m = self.wave_s_m = 0.0
 
     def set_geometry(self, geometry):
@@ -626,13 +628,39 @@ class Injector:
             self.lean.set_wind(heights, east, north, sky_named(self.sky_name).cloud_base_zzi * self.zi_now_m,
                                self.wstar_ms, s.sky_t_s)
 
-    def wave_update(self, altitudes_msl_m, speeds_kt, from_deg):
-        """Every few seconds, with the wave on: X-Plane's wind at the ridge's crest sets it."""
+    @property
+    def wave_kind(self):
+        """0 no wave, 1 trapped in bands, 2 going up over the ridge (a dataref's number)."""
+        if not self.wave.active:
+            return 0
+        return 1 if self.wave.kind == "trapped" else 2
+
+    def wave_update(self, altitudes_msl_m, speeds_kt, from_deg, air_layers=None):
+        """Every few seconds, with the wave on: X-Plane's wind at the ridge's crest sets it, and with
+        the air from the weather (`wave_weather`) its temperatures and winds aloft (air_layers:
+        `XPlaneIO.air_layers`). The weather's wave is worked out again only when they change."""
         heights, east, north = wind_layers(altitudes_msl_m, speeds_kt, from_deg, 0.0)
         if self.settings.wave_ms <= 0.0 or not heights:
-            self.wave.clear()
+            self.clear_wave()
             return
-        self.wave.set_wind(*layer_wind(self.wave.ridge.crest_msl_m, heights, east, north))
+        if self.settings.wave_weather and air_layers is not None:
+            temps = temperature_table(air_layers[0], air_layers[1])
+            key = (tuple(round(h) for h in heights), tuple(round(v, 1) for v in east + north),
+                   None if temps is None else (tuple(round(h) for h in temps[0]),
+                                               tuple(round(t, 1) for t in temps[1])))
+            if key != self._wave_key:
+                self._wave_key = key
+                self.wave.set_weather(temps, heights, east, north)
+            return
+        self._wave_key = None
+        self.wave.set_air_by_hand(*layer_wind(self.wave.ridge.crest_msl_m, heights, east, north))
+
+    def clear_wave(self):
+        """No wave until the next `wave_update`, which works the weather's wave out again: a wave
+        cleared with its key kept would stay off when it came back in the same weather (Gemini's
+        audit, 2026-12-11)."""
+        self.wave.clear()
+        self._wave_key = None
 
     def _add_wave(self, s, wl, wc, wr):
         """The wave's lift added at the wing's samples, taken over the ground: the wave stands still

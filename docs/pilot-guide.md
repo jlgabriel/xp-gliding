@@ -190,7 +190,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 ## The menu
 
-Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top; the rest is in a submenu for each subject: *Kind of flight*, *Day*, *Thermals*, *Clouds*, *Instruments*, *Aerotow* and *Winch*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
+Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top; the rest is in a submenu for each subject: *Kind of flight*, *Day*, *Thermals*, *Mountain wave*, *Clouds*, *Instruments*, *Aerotow* and *Winch*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
 ![The XP-Gliding menu with its default settings in a normal flight: Enabled, Training markers, Look at the clouds from above and Put me near a cloud at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, Wing feel, Marker ring size, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
 
@@ -199,7 +199,7 @@ Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top;
 | Item | What it does | Command |
 | --- | --- | --- |
 | Enabled | The plugin's whole effect, the HUD included | `xp_gliding/toggle` |
-| Training markers | A ring at your height over each nearby thermal, and a column up to its cloud | `xp_gliding/markers/toggle` |
+| Training markers | A ring at your height over each nearby thermal, and a column up to its cloud. With a mountain wave, a line of the widest rings along each of the first bands, where its lift is best at your height | `xp_gliding/markers/toggle` |
 | Look at the clouds from above | The camera 20 km above the highest cloud top at the glider, looking straight down, with the glider's nose up the screen, following it, and a glider shape in the middle where it is. With *Training markers* on it also shows the thermals around (see [X-Plane's sky](#x-planes-sky)). Choose it again, or another view, to come back. Not in VR or in a replay | `xp_gliding/view/from_above` |
 | Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts. Not in X-Plane's sky | `xp_gliding/airstart/near_cloud` |
 
@@ -212,7 +212,7 @@ Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top;
 
 **Thermals ›**
 
-The thermals, and the day one item at a time. After a line come four switches that are off by default: sharper edges, two about the wind, and the cloud base from X-Plane's weather; and last the mountain wave, none by default.
+The thermals, and the day one item at a time. After a line come four switches that are off by default: sharper edges, two about the wind, and the cloud base from X-Plane's weather.
 
 | Item | What it does | Command |
 | --- | --- | --- |
@@ -230,7 +230,17 @@ The thermals, and the day one item at a time. After a line come four switches th
 | Thermals lean with the wind | Lift upwind of the cloud when low. Off by default, best left off | `xp_gliding/lean/toggle` |
 | Sky moves with the wind at the clouds | Makes a climb much harder in changing wind. Off by default, best left off | `xp_gliding/wind/clouds/toggle` |
 | Cloud base from X-Plane's weather | The clouds' height from the temperature and dew point of the weather you fly, kept between 1000 m and 3500 m above the ground, in place of *Depth of the thermal layer*, which is greyed out, and of a named day's height (said when you choose one). A cumulus layer set in X-Plane's weather moves it too, though our clouds can sit a few hundred metres off that layer. Off by default | `xp_gliding/day/weather/toggle` |
-| Mountain wave | Smooth lift in bands in the lee of a ridge, as strong at its best as chosen here (1 to 6 m/s), and sink between them: none (the default), weak, 2, 3, 4 m/s or strong. One ridge has it so far, the Sierra Nevada west of Bishop, California, with a wind of 15 kt or more blowing across its crest from the west (within 30 degrees of 250) or the east; set the wind in X-Plane's weather. The bands stand still over the ground, about 15 km apart, the first about 7 km east of the crest with a west wind. Close to the ground X-Plane's own lift and sink over the slopes take over | `xp_gliding/wave_ms` |
+
+**Mountain wave ›**
+
+Smooth lift in bands in the lee of a ridge, with the wind across it, flown straight rather than circled. One ridge has it so far: the Sierra Nevada west of Bishop, California. Set the wind in X-Plane's weather, 15 kt or more across the crest (from within 30 degrees of 250, or of 070 for the other side), and choose a strength here. The bands stand still over the ground; the first is about half a band's spacing downwind of the crest. Close to the ground X-Plane's own lift and sink over the slopes take over. Wave flying goes high: keep *Oxygen for the pilot* on.
+
+| Item | What it does | Command |
+| --- | --- | --- |
+| None, Weak: 1 m/s, 2, 3, 4 m/s, Strong: 6 m/s | How strong the wave's lift is at its best, with sink between the bands. None, the default, is no wave | Dataref `xp_gliding/wave_ms` |
+| Wave from X-Plane's weather (trial) | Off, the air over the ridge is set by hand: bands about 15 km apart, the first about 7 km downwind, whenever the wind blows across the crest. On, the temperatures and winds of the weather you fly decide: a wind that grows fast enough with height holds the wave down in bands, and their spacing follows the wind; one that does not lets it go up over the ridge, with its lift high above and close downwind of the crest, leaning upwind as you climb. Its strength follows the wind across the crest: none at 15 kt, the one chosen above at 30 kt, a quarter more at most beyond. X-Plane's own weather has a standard atmosphere, so bands need the wind to grow fast: for instance 30 kt at 13000 ft and 60 kt at 18000 ft gives bands about 15 km apart, while 26 kt at 11000 ft growing to 50 kt at 25000 ft gives the wave that goes up. On trial, off by default | `xp_gliding/wave/weather/toggle` |
+| Oxygen for the pilot | Holds the height your pilot feels at 8000 ft at most, as a mask would: without it X-Plane's hypoxia blacks the screen out within a minute or so at wave heights in a glider with no oxygen, as the ASK 21. On by default | `xp_gliding/oxygen/toggle` |
+| The last line, greyed | What the wave is now: the wind across the crest and whether it makes bands, how far apart, goes up over the ridge, or is no wave | |
 
 **Clouds ›**
 

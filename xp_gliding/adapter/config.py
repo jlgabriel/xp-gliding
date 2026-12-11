@@ -45,6 +45,14 @@ DEFAULTS = {
     # Mountain wave (engine/wave.py): its peak updraft, m/s, in the lee of the one ridge it has yet
     # (the Sierra Nevada at Bishop) when X-Plane's wind blows across it; 0, the default, is no wave.
     "wave_ms": 0.0,
+    # Oxygen for the pilot: X-Plane's hypoxia blacks the screen out within a minute at wave heights
+    # in a glider with no oxygen bottle, as the ASK 21 (flown 2026-12-10, 16000 ft). On, the plugin
+    # holds the pilot's felt altitude at OXYGEN_FELT_MAX_FT at most, as a mask would.
+    "oxygen_enabled": True,
+    # The wave's air from X-Plane's weather (engine/wave_air.py, stage 2, on trial): its temperatures
+    # and winds by layer decide whether a wave is trapped in bands, goes up over the ridge, or is none,
+    # and its strength follows the wind across the crest. Off, the ridge's two layers set by hand.
+    "wave_weather": False,
     "markers_enabled": False,  # training mode: draw a ring and a column over nearby thermals
     # How tall the markers' rings are: a name in engine.markers.RING_HEIGHTS_M. Large (6 m) is what
     # there was; medium (4 m) and small (2 m) hide less of the landscape from close by.
