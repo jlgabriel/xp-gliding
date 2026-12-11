@@ -39,7 +39,21 @@ MIN_N2 = 1e-6  # neutral or unstable air counts as barely stable: it traps nothi
 NO_DATA_C = -99.0  # X-Plane writes -100 for a layer with no data (the tropopause's -56.5 is data)
 MODE_BISECTIONS = 50  # the first mode's k, bisected between l_top and the largest l
 NORM_STEP_M = 100.0  # the step the mode's peak is found at, to make it 1
-CEILING_FADE_M = 500.0  # the rising wave fades out over this under a critical level
+CEILING_FADE_M = 500.0  # a wave, trapped or rising, fades out over this under a critical level
+
+
+def ceiling_fade(ceiling_m, z):
+    """How much of the wave is left at z under a critical level at ceiling_m (both above the
+    reference level; None: no critical level): 1 up to CEILING_FADE_M under it, a raised cosine to 0
+    at it, 0 above."""
+    if ceiling_m is None:
+        return 1.0
+    under = ceiling_m - z
+    if under <= 0.0:
+        return 0.0
+    if under < CEILING_FADE_M:
+        return 0.5 * (1.0 - math.cos(math.pi * under / CEILING_FADE_M))
+    return 1.0
 
 
 def interpolate(z, xs, ys):
@@ -117,7 +131,7 @@ def air_from_weather(ref_msl_m, temps, wind_heights_msl_m, across_ms, crest_msl_
     Above the crest, a layer where the wind across falls to CRITICAL_U_MS or turns back is a critical
     level: it takes the wave in rather than passing or holding it (Booker and Bretherton 1967). The
     column stops under it, its last layer going on above as any top does, and `ceiling_m` keeps its
-    height for the rising wave, which ends there. Counted at MIN_U_MS instead, its l would be huge
+    height: the wave, trapped or rising, fades out under it and ends there. Counted at MIN_U_MS instead, its l would be huge
     and trap short spurious waves under it (Gemini's audit, 2026-12-11)."""
     floor_ms = interpolate(crest_msl_m, wind_heights_msl_m, across_ms) if crest_msl_m is not None else 0.0
     bottoms, l2, ns, us = [], [], [], []
@@ -234,9 +248,12 @@ def layered_mode(air):
 
 class LayeredShape:
     """A trapped mode's vertical shape, its peak 1: in each layer w and w' at its bottom, and above
-    the last the decay. `air` as `trapping` cuts it, the same as for `layered_mode`. `at(z)` costs one layer's cosine and sine (or exponentials)."""
+    the last the decay. `air` as `trapping` cuts it, the same as for `layered_mode`; its critical
+    level, if any, fades the shape out under it as the rising wave's (the exponential tail would
+    otherwise lift through it: ChatGPT's review, 2026-12-11). `at(z)` costs one layer's cosine and
+    sine (or exponentials)."""
 
-    __slots__ = ("k", "bottoms", "q", "w0", "dw0", "mu", "scale", "top_m", "even_m")
+    __slots__ = ("k", "bottoms", "q", "w0", "dw0", "mu", "scale", "top_m", "even_m", "ceiling_m")
 
     def __init__(self, air, k):
         self.k = k
@@ -256,15 +273,22 @@ class LayeredShape:
         self.top_m = b[-1]
         steps = [b[i + 1] - b[i] for i in range(len(b) - 1)]
         self.even_m = steps[0] if steps and all(abs(s - steps[0]) < 1e-6 for s in steps) else 0.0
+        # The peak, before any critical level's fade: searched up to the top of the layers and at
+        # it, since above it |w| only decays. Past it to 3 / mu, near the trapped/rising threshold
+        # (mu -> 0) the search ran for kilometres and took 118 ms (ChatGPT's review, 2026-12-11).
         self.scale = 1.0
-        peak, z = 0.0, NORM_STEP_M
-        reach = self.top_m + (3.0 / self.mu if self.mu > 0.0 else 0.0)
-        while z <= reach:
-            v = self.at(z)
+        self.ceiling_m = None
+        peak, n = 0.0, 1
+        while n * NORM_STEP_M < self.top_m:
+            v = self.at(n * NORM_STEP_M)
             if abs(v) > abs(peak):
                 peak = v
-            z += NORM_STEP_M
+            n += 1
+        v = self.at(self.top_m)
+        if abs(v) > abs(peak):
+            peak = v
         self.scale = 1.0 / peak if peak != 0.0 else 0.0
+        self.ceiling_m = air.ceiling_m
 
     def _layer(self, z):
         b = self.bottoms
@@ -285,11 +309,16 @@ class LayeredShape:
         """The shape at z above the reference level; 0 at and below it."""
         if z <= 0.0:
             return 0.0
+        fade = 1.0
+        if self.ceiling_m is not None:
+            fade = ceiling_fade(self.ceiling_m, z)
+            if fade == 0.0:
+                return 0.0
         i = self._layer(z)
         d = z - self.bottoms[i]
         if i == len(self.bottoms) - 1:
-            return self.scale * self.w0[i] * math.exp(-self.mu * d)
-        return self.scale * _step(self.w0[i], self.dw0[i], self.q[i], d, scaled=False)[0]
+            return fade * self.scale * self.w0[i] * math.exp(-self.mu * d)
+        return fade * self.scale * _step(self.w0[i], self.dw0[i], self.q[i], d, scaled=False)[0]
 
 
 class Rising:
@@ -334,13 +363,9 @@ class Rising:
     def at(self, x, z):
         """The normalized lift at x downwind of the crest (any sign) and z above the reference level."""
         a = self.half_width_m
-        fade = 1.0
-        if self.ceiling_m is not None:
-            under = self.ceiling_m - z
-            if under <= 0.0:
-                return 0.0
-            if under < CEILING_FADE_M:
-                fade = 0.5 * (1.0 - math.cos(math.pi * under / CEILING_FADE_M))
+        fade = ceiling_fade(self.ceiling_m, z)
+        if fade == 0.0:
+            return 0.0
         p = self.phase(z)
         # i a^2 e^(ip) / (a - ix)^2 = i a^2 e^(ip) (a + ix)^2 / (a^2 + x^2)^2
         re2, im2 = a * a - x * x, 2.0 * a * x  # (a + ix)^2

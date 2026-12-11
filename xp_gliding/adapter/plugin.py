@@ -687,6 +687,7 @@ class PythonInterface:
         os.makedirs(folder, exist_ok=True)
         self.config_path = os.path.join(folder, "config.json")
         self.settings, how = load_settings(self.config_path)
+        self.settings.oxygen_enabled = False  # off at the start of every flight (see `oxygen_off`)
         print(f"{TAG} {__version__} starting; settings {how}")
 
         self.io = XPlaneIO()
@@ -1069,6 +1070,9 @@ class PythonInterface:
     def XPluginReceiveMessage(self, inFromWho, inMessage, inParam):
         new_flight = inMessage == xp.MSG_AIRPORT_LOADED or (inMessage == xp.MSG_PLANE_LOADED and inParam == 0)
         self.view_message(inMessage, inParam)
+        own_move = inMessage == xp.MSG_AIRPORT_LOADED and self.placing and self.just_placed(time.monotonic())
+        if new_flight and not own_move:  # the glider put near a cloud is the same flight
+            self.oxygen_off()
         if new_flight and not self.tow_failed:
             # A new flight, or the same one restarted near where a tow ended: no rope carried over.
             try:
@@ -1105,6 +1109,20 @@ class PythonInterface:
             self.guard.renew()  # maybe a new weather and its own thermal rate
             self.hud.reset_instruments()
             self.next_slow = 0.0
+
+    def oxygen_off(self):
+        """Oxygen off at the start of every flight, new or restarted, and X-Plane's own system back:
+        the pilot turns it on when needed, from the menu or a button, wave or no wave. Forgetting it
+        is part of the training, and X-Plane's hypoxia goes on while it is off (Juan Luis,
+        2026-12-11). A pause keeps the pilot's choice: it sends no new flight."""
+        try:
+            self.oxygen.release()
+            if self.settings.oxygen_enabled:
+                self.apply_setting("oxygen_enabled", False)
+                print(f"{TAG} oxygen_enabled = False (a new flight)")
+                self.save()
+        except Exception:
+            print(f"{TAG} error turning the oxygen off for a new flight, ignored:\n" + traceback.format_exc())
 
     def view_message(self, message, param):
         """The view from above is given back when what it shows is gone: a new flight (not the

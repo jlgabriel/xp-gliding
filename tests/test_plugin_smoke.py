@@ -388,17 +388,21 @@ FELT_FT = "sim/cockpit2/oxygen/indicators/pilot_felt_altitude_ft"
 
 
 def test_oxygen_holds_the_felt_altitude_down_and_gives_the_system_back(plugin):
-    """Oxygen for the pilot (on by default): X-Plane's hypoxia blacked the screen out at 16000 ft in
-    the ASK 21, which has no bottle (2026-12-10)."""
+    """Oxygen for the pilot (off by default, turned on by the pilot): X-Plane's hypoxia blacked the
+    screen out at 16000 ft in the ASK 21, which has no bottle (2026-12-10)."""
     pi, xp, data = plugin
     data["sim/flightmodel/position/elevation"] = 5000.0
     frame(pi, data)
+    assert dataref(xp, "oxygen_enabled") == 0 and data.get(OVERRIDE_O2, 0) == 0  # off: X-Plane's hypoxia
+    handler, attr = xp.handlers["xp_gliding/oxygen/toggle"]
+    handler("xp_gliding/oxygen/toggle", xp.CommandBegin, attr)  # the pilot's button
+    assert dataref(xp, "oxygen_enabled") == 1
+    frame(pi, data)  # held in the next frame
     assert data[OVERRIDE_O2] == 1 and data[FELT_FT] == pytest.approx(8000.0)
     data["sim/flightmodel/position/elevation"] = 1500.0  # below it the felt altitude is the real one
     pi.next_lean = 0.0
     frame(pi, data)
     assert data[FELT_FT] == pytest.approx(1500.0 / 0.3048)
-    handler, attr = xp.handlers["xp_gliding/oxygen/toggle"]
     handler("xp_gliding/oxygen/toggle", xp.CommandBegin, attr)  # given back at once, not in 5 s
     assert data[OVERRIDE_O2] == 0 and dataref(xp, "oxygen_enabled") == 0
     dataref(xp, "oxygen_enabled", 1)
@@ -408,6 +412,33 @@ def test_oxygen_holds_the_felt_altitude_down_and_gives_the_system_back(plugin):
     frame(pi, data)
     assert data[OVERRIDE_O2] == 0
 
+
+
+def test_a_new_flight_turns_the_oxygen_off_and_a_pause_keeps_it(plugin):
+    """Off at the start of every flight, new or restarted, X-Plane's system given back at once; the
+    pilot turns it on again (Juan Luis, 2026-12-11). A pause keeps it, and so does the plugin's own
+    move near a cloud, which X-Plane takes as a new flight."""
+    pi, xp, data = plugin
+    data["sim/flightmodel/position/elevation"] = 5000.0
+    dataref(xp, "oxygen_enabled", 1)
+    frame(pi, data)
+    assert data[OVERRIDE_O2] == 1
+    data["sim/time/paused"] = 1
+    frame(pi, data)
+    assert dataref(xp, "oxygen_enabled") == 1 and data[OVERRIDE_O2] == 1  # paused: kept
+    data["sim/time/paused"] = 0
+    pi.placing, pi.placed_at = True, time.monotonic()  # the plugin's own move: the same flight
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert dataref(xp, "oxygen_enabled") == 1 and data[OVERRIDE_O2] == 1
+    for message in (xp.MSG_AIRPORT_LOADED, xp.MSG_PLANE_LOADED):  # a restarted flight, a new one
+        dataref(xp, "oxygen_enabled", 1)
+        frame(pi, data)
+        assert data[OVERRIDE_O2] == 1
+        pi.XPluginReceiveMessage(0, message, 0)
+        assert dataref(xp, "oxygen_enabled") == 0 and pi.settings.oxygen_enabled is False
+        assert data[OVERRIDE_O2] == 0
+        frame(pi, data)
+        assert data[OVERRIDE_O2] == 0  # stays X-Plane's
 
 def test_powered_aircraft_is_left_alone(plugin):
     pi, xp, data = plugin

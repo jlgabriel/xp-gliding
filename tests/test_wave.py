@@ -352,6 +352,19 @@ def test_the_weather_makes_a_trapped_wave_or_one_that_goes_up_or_none():
     assert calm.w_at(7000.0, 20e3, 4500.0, 3000.0, 3.0) == 0.0
 
 
+def test_a_trapped_wave_ends_at_a_critical_level():
+    """The wind dies out at 24000 ft: a critical level at 7000 m MSL, and the trapped wave ends
+    there; it lifted +2.30 m/s at 8000 m before (ChatGPT's review, 2026-12-11)."""
+    wave = weather_wave(((5000, 10), (13000, 30), (18000, 60), (21000, 30), (24000, 0)))
+    assert wave.kind == "trapped" and wave.shape.ceiling_m is not None
+    ceiling_msl = wave.ridge.ref_msl_m + wave.shape.ceiling_m
+    x = wave.band_x(0)
+    assert wave.w_at(x, 20e3, ceiling_msl - 1000.0, 3000.0, 6.0) > 1.0
+    assert 0.0 < wave.w_at(x, 20e3, ceiling_msl - 100.0, 3000.0, 6.0) < 1.0
+    for msl in (ceiling_msl, ceiling_msl + 500.0, 8000.0, 10000.0):
+        assert wave.w_at(x, 20e3, msl, 3000.0, 6.0) == 0.0
+
+
 def test_back_to_the_air_by_hand():
     wave = weather_wave(EVEN)
     assert wave.kind == "rising"

@@ -47,8 +47,9 @@ DEFAULTS = {
     "wave_ms": 0.0,
     # Oxygen for the pilot: X-Plane's hypoxia blacks the screen out within a minute at wave heights
     # in a glider with no oxygen bottle, as the ASK 21 (flown 2026-12-10, 16000 ft). On, the plugin
-    # holds the pilot's felt altitude at OXYGEN_FELT_MAX_FT at most, as a mask would.
-    "oxygen_enabled": True,
+    # holds the pilot's felt altitude at OXYGEN_FELT_MAX_FT at most, as a mask would. Off by default
+    # and at the start of every flight: the pilot turns it on when needed (Juan Luis, 2026-12-11).
+    "oxygen_enabled": False,
     # The wave's air from X-Plane's weather (engine/wave_air.py, stage 2, on trial): its temperatures
     # and winds by layer decide whether a wave is trapped in bands, goes up over the ridge, or is none,
     # and its strength follows the wind across the crest. Off, the ridge's two layers set by hand.

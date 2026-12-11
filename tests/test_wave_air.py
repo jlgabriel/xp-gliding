@@ -195,6 +195,49 @@ def test_a_critical_level_ends_the_column():
     assert air.ceiling_m is None
 
 
+def test_a_trapped_wave_fades_out_under_a_critical_level_as_the_rising_one():
+    """The trapped mode's exponential tail went on through a critical level: +2.30 m/s at 8000 m
+    with a 7000 m ceiling (ChatGPT's review, 2026-12-11). It fades out over CEILING_FADE_M under
+    it, smoothly, to 0 at it, and its peak below stays 1."""
+    ft = 0.3048
+    day = ((5000, 10), (13000, 30), (18000, 60), (21000, 30), (24000, 0))
+    air = wa.air_from_weather(1250.0, wa.isa_table(), [h * ft for h, _ in day], [kt * KT for _, kt in day],
+                              crest_msl_m=3800.0)
+    assert air.ceiling_m is not None
+    cut = wa.trapping(air)
+    assert cut.ceiling_m == air.ceiling_m
+    shape = wa.LayeredShape(cut, wa.layered_mode(cut))
+    c = air.ceiling_m
+    zs = [c - wa.CEILING_FADE_M + 10.0 * i for i in range(51)]
+    vals = [abs(shape.at(z)) for z in zs]
+    assert vals[-1] == 0.0 and shape.at(c + 1000.0) == 0.0
+    assert all(a >= b for a, b in zip(vals, vals[1:]))  # down to 0 with no step up
+    assert max(abs(b - a) for a, b in zip(vals, vals[1:])) < 0.05  # smooth: no jump
+    assert max(abs(shape.at(z)) for z in range(10, int(c), 10)) == pytest.approx(1.0, abs=1e-3)
+    rising = wa.Rising(air, 5000.0)
+    assert rising.at(0.0, c) == 0.0
+    assert abs(rising.at(0.0, c - 50.0)) < 0.05
+
+
+def test_the_shape_is_normalized_quickly_at_the_trapped_rising_threshold():
+    """Near the threshold mu -> 0 and the peak search ran up to 3 / mu above the top: 118 ms in one
+    weather change (ChatGPT's review, 2026-12-11). Above the top |w| only decays: the search stops
+    there, and the peak stays 1."""
+    import time
+    ft = 0.3048
+    day = ((5000, 10), (13000, 30), (25000, 35.7194))
+    air = wa.air_from_weather(1250.0, wa.isa_table(), [h * ft for h, _ in day], [kt * KT for _, kt in day],
+                              crest_msl_m=3800.0)
+    cut = wa.trapping(air)
+    k = wa.layered_mode(cut)
+    assert k is not None
+    t0 = time.perf_counter()
+    shape = wa.LayeredShape(cut, k)
+    assert time.perf_counter() - t0 < 0.01
+    assert shape.mu < 1e-6
+    assert max(abs(shape.at(float(z))) for z in range(10, 30000, 10)) == pytest.approx(1.0, abs=1e-3)
+
+
 def test_a_steeper_wind_traps_a_wave_near_stage_ones():
     temps = wa.temperature_table(XP_HEIGHTS, XP_TEMPS)
     heights, speeds = profile_of(STEEP_DAY)
