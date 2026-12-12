@@ -24,7 +24,10 @@ wave w = U Re((h' + i H[h']) e^(i phase(z))), with H the Hilbert transform and p
 Scorer's parameter, which over a bell is Queney's wave of stage 2. Divided by SLOPE_FULL, held at 1.
 
 Each strip is a line of probes along the wind, STRIP_DX_M apart; the strips are STRIP_SPACING_M
-apart across it, and the lift between two is interpolated. The plan is made around the glider and
+apart across it, and the lift between two is interpolated. The trains are summed down all the strips at
+once, each spreading a little into its neighbours' at every step (`set_trains`): behind a real
+range they fan out, and without it a band's peaks zigzagged across the strips with each one's ground
+(hand flight at Bishop, 2026-12-11). The plan is made around the glider and
 made again when it has flown REPLAN_M from its centre or the wind has turned REPLAN_DEG: the old one
 serves until the new one's ground is probed.
 
@@ -60,7 +63,7 @@ PLAN_WIND_TOP_M = 5000.0  # the plan's direction: the wind averaged from the gro
 TRAPPED_SMOOTH_M = 500.0  # the profile smoothed (Gaussian sigma) for the trapped train: noise only
 RISING_SMOOTH_M = 1500.0  # and for the rising wave: features under about U / N make no hydrostatic wave
 HILBERT_REACH_M = 30e3  # the Hilbert transform summed this far each side
-DROP_FULL_M = 1500.0  # a drop "seen at the wavelength" this large makes the pilot's full wave: Bishop's (first guess)
+DROP_FULL_M = 900.0  # a drop "seen at the wavelength" this large makes the pilot's full wave: Bishop's lee, spread (first guess)
 SLOPE_FULL = 0.35  # the rising wave's: a slope this steep, about Bishop's east face seen so (first guess)
 REF_SHARE = 0.10  # the reference level: the height under which this share of the ground near the glider lies,
 REF_REACH_M = 20e3  # within this along the wind of the plan's centre (not the windward valleys 80 km off)
@@ -68,6 +71,9 @@ HANDOVER_S = 10.0  # a new plan's wave eased in over this, the old one's out: no
 HAND_ABOVE_CREST_M = 450.0  # the air by hand: its lower layer to this above the crest, as Bishop's
 HAND_L_LOWER, HAND_L_UPPER = 7.5e-4, 3.8e-4  # and stage 1's Scorer parameters
 MIN_HAND_DEPTH_M = 3000.0  # at least stage 1's at Bishop: the air by hand is a classic wave day, over low ground too
+SPREAD_M = 7000.0  # a trapped train's sideways spread (one sigma) by SPREAD_AT_M downwind (first guess)
+SPREAD_AT_M = 30e3
+SPREAD_SHARE = (SPREAD_M / STRIP_SPACING_M) ** 2 * STRIP_DX_M / (2.0 * SPREAD_AT_M)  # to each side, a probe
 BAND_SIDE_STRIPS = 3  # band marks on this many strips each side of the glider's
 BAND_REACH_M = 30e3  # within this along the wind of the glider
 
@@ -167,23 +173,8 @@ class Strip:
         self.trap_re = self.trap_im = None
 
     def set_mode(self, k, decay_m):
-        """The trapped train for wavenumber k: at each probe F e^(-i k x), divided by DROP_FULL_M and
-        held at 1, so between probes it varies slowly and is interpolated (`trapped_at`)."""
-        if k == self.k and decay_m == self.decay_m:
-            return
-        self.k, self.decay_m = k, decay_m
-        step = complex(-self.dx / decay_m, k * self.dx) if decay_m > 0.0 else complex(0.0, k * self.dx)
-        e_full, e_half = _cexp(step), _cexp(0.5 * step)
-        h = self.h_trap
-        f = 0j
-        re, im = [0.0], [0.0]
-        for i in range(1, self.n):
-            f = f * e_full + (h[i] - h[i - 1]) * e_half
-            g = f * _cexp(complex(0.0, -k * (self.x0 + i * self.dx)))
-            size = max(DROP_FULL_M, abs(g))
-            re.append(g.real / size)
-            im.append(g.imag / size)
-        self.trap_re, self.trap_im = re, im
+        """This strip's trapped train alone (`set_trains` of one strip)."""
+        set_trains([self], k, decay_m)
 
     def _index(self, x):
         u = (x - self.x0) / self.dx
@@ -215,6 +206,44 @@ class Strip:
 
     def x_at(self, i):
         return self.x0 + i * self.dx
+
+
+def set_trains(strips, k, decay_m, spread=None):
+    """The trapped trains for wavenumber k on strips of one plan (the same x0, dx and n, STRIP_SPACING_M
+    apart): at each probe F e^(-i k x), divided by DROP_FULL_M and held at 1, so between probes it
+    varies slowly and is interpolated (`Strip.trapped_at`).
+
+    Each step downwind a train also spreads into its neighbours' (`spread`, SPREAD_SHARE: a share to
+    each side, the rest kept; at the plan's edges, kept), so it widens sideways as it goes, about
+    SPREAD_M (one sigma) after SPREAD_AT_M. Without it every strip is a two-dimensional slice of its
+    own, and a band's peaks zigzag across the strips with each strip's ground: in a real wave the
+    train from a three-dimensional mountain fans out behind it, and the bands farther downwind come
+    from a wider stretch of the range. Strips already set for this k and decay are left alone."""
+    if all(s.k == k and s.decay_m == decay_m for s in strips):
+        return
+    a = SPREAD_SHARE if spread is None else spread
+    first = strips[0]
+    dx, n, x0 = first.dx, first.n, first.x0
+    step = complex(-dx / decay_m, k * dx) if decay_m > 0.0 else complex(0.0, k * dx)
+    e_full, e_half = _cexp(step), _cexp(0.5 * step)
+    count = len(strips)
+    f = [0j] * count
+    out = [([0.0], [0.0]) for _ in strips]
+    keep = 1.0 - 2.0 * a
+    for i in range(1, n):
+        if a > 0.0 and count > 1:
+            f = [keep * f[j] + a * (f[j - 1] if j > 0 else f[j]) + a * (f[j + 1] if j < count - 1 else f[j])
+                 for j in range(count)]
+        turn = _cexp(complex(0.0, -k * (x0 + i * dx)))
+        for j, s in enumerate(strips):
+            f[j] = f[j] * e_full + (s.h_trap[i] - s.h_trap[i - 1]) * e_half
+            g = f[j] * turn
+            size = max(DROP_FULL_M, abs(g))
+            out[j][0].append(g.real / size)
+            out[j][1].append(g.imag / size)
+    for s, (re, im) in zip(strips, out):
+        s.k, s.decay_m = k, decay_m
+        s.trap_re, s.trap_im = re, im
 
 
 def _cexp(z):
@@ -456,8 +485,7 @@ class TerrainWave:
         if k is not None:
             self.kind, self.trapped, self.k = "trapped", True, k
             self.wavelength_m = 2.0 * math.pi / k
-            for s in self.strips:
-                s.set_mode(k, DECAY_WAVELENGTHS * self.wavelength_m)
+            set_trains(self.strips, k, DECAY_WAVELENGTHS * self.wavelength_m)
         else:
             self.kind = "rising"
             self.rising = wa.Rising(air, 0.0)

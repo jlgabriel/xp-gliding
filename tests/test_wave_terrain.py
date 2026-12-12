@@ -5,6 +5,8 @@ layers, solved in Fourier space, with a little Rayleigh friction to put the trap
 The two profiles in tests/data are SRTM 90 m heights (public domain) every 500 m along a parallel,
 fetched from opentopodata.org on 2026-12-11: across the Sierra Nevada at Bishop (37.35 N) and across
 the Andes from the Chilean coast range to the Mendoza plain (33.00 S).
+grid_bishop.json is the same data on a 1 km grid around Bishop (37.0-37.75 N, 119.4-117.7 W),
+fetched the same night.
 """
 
 import json
@@ -161,9 +163,12 @@ def test_bishops_profile_puts_the_first_band_where_stage_1_has_it():
     assert second - first == pytest.approx(lam, rel=0.15)
 
 
-def test_the_andes_make_bands_over_the_mendoza_side():
+def test_the_andes_make_bands_over_the_mendoza_side(monkeypatch):
     """Across the Andes at 33 S with a west wind, bands stand all the way to the Mendoza plain, a
     wavelength apart; upwind over the Chilean central valley the train is weak."""
+    # One profile on every strip: no spread sideways, so its trains keep their two-dimensional size,
+    # about 1.7 times the spread trains over the real ground the size is set for.
+    monkeypatch.setattr(wt, "DROP_FULL_M", 1500.0)
     d = profile("andes_33_00s")
     h = d["heights_m"]
     k, _, _ = wv.trapped_mode(7.5e-4, 3.8e-4, 5000.0)
@@ -247,10 +252,13 @@ def test_gaps_in_the_ground_are_filled():
     assert wave.plan is None  # nothing probed: no terrain
 
 
-def test_the_wave_over_bishops_ground():
+def test_the_wave_over_bishops_ground(monkeypatch):
     """The whole chain over Bishop's profile, west wind, stage 1's air with this crest: a trapped wave,
     its first band 7-10 km past the crest at the pilot's strength aloft, none upwind, X-Plane's slope
     left alone near the ground, and the band marks on it."""
+    # One profile on every strip: no spread sideways, so its trains keep their two-dimensional size,
+    # about 1.7 times the spread trains over the real ground the size is set for.
+    monkeypatch.setattr(wt, "DROP_FULL_M", 1500.0)
     prof = profile("bishop_37_35n")
     ground = ground_from(prof, 37.35, -118.5)
     wave = wt.TerrainWave()
@@ -400,3 +408,81 @@ def test_the_reference_level_is_the_ground_near_the_glider():
     surveyed(wave, 37.35, -118.5, ground)
     assert 1250.0 <= wave.ref_msl_m < 1450.0  # the valley's, a little of the ridge's foot in it
     assert wave.crest_msl_m == pytest.approx(3750.0, abs=60.0)
+
+
+def test_trains_spread_sideways_so_bands_run_straighter():
+    """A ridge whose crest zigzags 3 km from strip to strip (strips 2.5 km apart): each strip on its
+    own puts the second band's peak where its own ridge says, zigzagging with it; spread sideways, the
+    peaks fall nearer a straight line, more so farther downwind. A ground the same on every strip is
+    left as it was, edges included."""
+    x = np.arange(-80e3, 20e3 + 1.0, 500.0)
+    k, _, _ = wv.trapped_mode(L_LOWER, L_UPPER, DEPTH)
+    lam = 2 * math.pi / k
+    decay = wv.DECAY_WAVELENGTHS * lam
+
+    def strips(shift):
+        return [wt.Strip((j - 5) * wt.STRIP_SPACING_M, x[0], list(1000.0 + bell(x, -50e3 + shift(j), 1500.0)))
+                for j in range(11)]
+
+    def peaks(ss, band):
+        out = []
+        for s in ss:
+            xs = np.arange(-50e3 + (band - 0.5) * lam, -50e3 + (band + 1.5) * lam + 6e3, 50.0)
+            out.append(xs[int(np.argmax([s.trapped_at(v) for v in xs]))])
+        return np.array(out)
+
+    zig = lambda j: 3000.0 if j % 2 else 0.0  # noqa: E731
+    alone, spread = strips(zig), strips(zig)
+    wt.set_trains(alone, k, decay, spread=0.0)
+    wt.set_trains(spread, k, decay)
+    for band, gain in ((1, 0.8), (2, 0.6)):
+        a, b = peaks(alone, band), peaks(spread, band)
+        assert np.abs(np.diff(a)).max() == pytest.approx(3000.0, abs=300.0)
+        assert np.abs(np.diff(b[2:-2])).max() < gain * 3000.0
+    assert np.abs(np.diff(peaks(spread, 2)[2:-2])).max() < np.abs(np.diff(peaks(spread, 1)[2:-2])).max()
+    same, one = strips(lambda j: 0.0), wt.Strip(0.0, x[0], list(1000.0 + bell(x, -50e3, 1500.0)))
+    wt.set_trains(same, k, decay)
+    one.set_mode(k, decay)
+    for s in same:
+        assert s.trap_re == pytest.approx(one.trap_re, abs=1e-12)
+        assert s.trap_im == pytest.approx(one.trap_im, abs=1e-12)
+
+
+def grid_ground(name):
+    """A ground function from a grid in tests/data: bilinear, None off it."""
+    with open(os.path.join(DATA, f"grid_{name}.json")) as f:
+        g = json.load(f)
+    h = np.array(g["heights_m"], float).reshape(g["rows"], g["cols"])
+
+    def ground(lat, lon):
+        u, v = (lat - g["lat0"]) / g["lat_step"], (lon - g["lon0"]) / g["lon_step"]
+        if u < 0 or v < 0 or u > g["rows"] - 1 or v > g["cols"] - 1:
+            return None
+        i, j = min(int(u), g["rows"] - 2), min(int(v), g["cols"] - 2)
+        a, b = u - i, v - j
+        return float((1 - a) * ((1 - b) * h[i, j] + b * h[i, j + 1]) + a * ((1 - b) * h[i + 1, j] + b * h[i + 1, j + 1]))
+    return ground
+
+
+def test_bishops_main_band_runs_straight_over_the_real_ground():
+    """Hand flight 2026-12-11: the band marks over the terrain zigzagged across the strips. Over the
+    SRTM grid around Bishop (tests/data/grid_bishop.json, 1 km), test J's wind from 250 at 4500 m,
+    the main band past the Sierra's east face: its marks within 0.5 km of a straight line, no two
+    neighbours more than 1.5 km apart along the wind, and the pilot's strength in it."""
+    ground = grid_ground("bishop")
+    to = math.radians(70.0)
+    kt = [10, 18, 26, 32, 38, 44, 50]
+    winds = ([ft * 0.3048 for ft in (5000, 8000, 11000, 13000, 16000, 20000, 25000)],
+             [v * 0.514444 * math.sin(to) for v in kt], [v * 0.514444 * math.cos(to) for v in kt])
+    for lat, lon in ((37.35, -118.45), (37.42, -118.40)):
+        wave = wt.TerrainWave()
+        plan = surveyed(wave, lat, lon, ground, winds=winds)
+        assert wave.kind == "trapped"
+        marks = [(me * plan.down_e + mn * plan.down_n, me * plan.axis_e + mn * plan.axis_n, w)
+                 for _, me, mn, w in wave.band_marks(0.0, 4500.0, 3.0, 0.0)]
+        band = sorted((s, x, w) for x, s, w in marks if -8e3 < x < 4e3)
+        assert len(band) == 2 * wt.BAND_SIDE_STRIPS + 1  # one on every strip near the glider
+        s, x, w = (np.array(c) for c in zip(*band))
+        assert np.abs(x - np.polyval(np.polyfit(s, x, 1), s)).max() < 500.0
+        assert np.abs(np.diff(x)).max() < 1500.0
+        assert w.max() > 2.0
