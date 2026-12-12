@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.8.2. Its known limits are listed at the end.
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.9. Its known limits are listed at the end.
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky, or fly under X-
 
 ## Installing
 
-1. Download `xp-gliding-2.8.2.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.9.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -385,6 +385,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **The rope's pull is X-Plane's.** The plugin flies the tug and draws the rope, but the rope and its pull on the glider are X-Plane's, and the rope is drawn from where X-Plane pulls. A tug whose aircraft file sets no tow hook pulls from its middle, and the rope comes out of its belly: Laminar's PA-18 and Cessna 172 set one at the tail, the Cirrus SR22 does not. In a replay X-Plane's own straight line shows instead, and X-Plane flies the tug.
 - **A winch cable released before the glider moves is not seen.** On a winch X-Plane gives no sign of a release while the cable's end stays at the hook, so released with the wheel brake still on, you hear "take up slack" and "all out!" when you let the brake off, until the glider has rolled a few decimetres. Put the brake on and start a new flight instead.
 - **The tow and winch speeds come from X-Plane's stall speed for the glider,** the number its author gave it. For the ASK 21 it is 43 kt (80 km/h), above the real glider's 65 km/h, and the factors are set for it. A glider whose stall speed is given lower or higher gets slower or faster tows and launches, within the limits above.
+- **The mountain wave is new.** Its strength is the pilot's choice, not the theory's: linear theory's own amplitude is not reliable over real mountains. Out of the box it stands only at Bishop, over one ridge set by hand. From X-Plane's weather and over any terrain it is on trial, flown by hand at Bishop and across the Andes at 33° S: other ranges and weathers have not been tried, and there are no rotors and no lenticular clouds over the bands.
 - **Two pilots at the same place and time do not see the same sky.**
 
 ## Reporting a problem

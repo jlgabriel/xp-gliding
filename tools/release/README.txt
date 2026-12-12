@@ -2,7 +2,7 @@ XP-Gliding {version}
 ===================
 
 Thermals for gliders in X-Plane 12: find them by reading the clouds, and climb
-in them by hand.
+in them by hand. And mountain wave in the lee of ridges.
 
 Its known limits are listed in the pilot guide.
 

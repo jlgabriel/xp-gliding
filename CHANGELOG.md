@@ -2,6 +2,14 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.9 — 2026-12-12
+
+- **Mountain wave.** A new submenu, *Plugins → XP-Gliding → Mountain wave*: smooth lift in bands in the lee of a ridge with the wind across it, flown straight rather than circled, at the strength you choose, from 1 to 6 m/s at its best, with sink between the bands. *None*, the default, is no wave. Out of the box it stands over the Sierra Nevada west of Bishop, California, with the air over the ridge set by hand: whenever X-Plane's wind blows 15 kt or more across the crest, bands about 15 km apart, the first about 7 km downwind of the crest. The bands stand still over the ground, and near the ground X-Plane's own lift and sink over the slopes take over. See *Mountain wave* under *The menu* in the pilot guide.
+- **Wave from X-Plane's weather** (on trial, off by default). The winds and temperatures of the weather you fly decide the wave: a wind that grows fast enough with height holds it down in bands, spaced by the wind; one that does not lets it go up over the ridge, its lift high above and close downwind of the crest. Its strength follows the wind across the crest, and it needs stable air over the crest; the menu's last line says what the wave is, or why there is none. When the weather changes the wave, the old one fades into the new over 5 s.
+- **Wave over any terrain** (on trial, off by default). The bands come from the ground itself wherever you fly: the plugin reads X-Plane's terrain along the wind, 80 km upwind of you and 20 km downwind, and each rise and drop makes its own bands, adding where they fall in step. It reads the ground again as you fly on or the wind turns. With the wave from X-Plane's weather it was flown by hand across the Andes at 33° S, from the main band over the foot of the range to the next one, about 18 km further east.
+- **The training markers show the bands:** a line of rings at your height along each of the first bands, where its lift is best, coloured by that lift. On *Look at the clouds from above* they are diamonds.
+- **Oxygen for the pilot,** second in the top menu: it holds the height your pilot feels at 8000 ft at most, as a mask would, since X-Plane's hypoxia blacks the screen out within a minute or so at wave heights in a glider with no oxygen. It is off at the start of every flight: turn it on before you climb.
+
 ## 2.8.2 — 2026-12-10
 
 A suggestion from a pilot on the forum.
