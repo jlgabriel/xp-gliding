@@ -49,8 +49,8 @@ import math
 
 from . import wave_air as wa
 from .geo import LocalFrame
-from .wave import (BAND_MARK_MIN_MS, DECAY_WAVELENGTHS, FULL_ACROSS_MS, KT_TO_MS, MAX_ANGLE_DEG,
-                   MAX_SHARE, MIN_ACROSS_MS, profile, trapped_mode, xp_ridge_fade)
+from .wave import (BAND_MARK_MIN_MS, DECAY_WAVELENGTHS, KT_TO_MS, MAX_ANGLE_DEG, MIN_ACROSS_MS, profile,
+                   trapped_mode, weather_share, xp_ridge_fade)
 
 STRIP_DX_M = 500.0  # probes along a strip
 STRIP_SPACING_M = 2500.0  # strips across the wind
@@ -98,8 +98,10 @@ def smooth(values, dx, sigma):
 
 
 def fill_gaps(heights):
-    """None (no ground loaded there) replaced by the nearest probed height along the line; all None:
-    None. A flat continuation makes no wave."""
+    """None (no ground loaded there) filled in: past the probed ends, the nearest probed height (a flat
+    continuation makes no wave); between two probed heights, a straight line. A step in the middle of
+    a long gap made a drop where none was measured, and a band at full strength behind it (Astra's
+    audit, 2026-12-12). All None: None."""
     known = [i for i, h in enumerate(heights) if h is not None]
     if not known:
         return None
@@ -109,13 +111,9 @@ def fill_gaps(heights):
         out[i] = heights[first]
     for i in range(last + 1, len(out)):
         out[i] = heights[last]
-    prev = first
-    for i in range(first + 1, last):
-        if heights[i] is None:
-            nxt = next(j for j in known if j > i)
-            out[i] = heights[prev] if i - prev <= nxt - i else heights[nxt]
-        else:
-            prev = i
+    for a, b in zip(known, known[1:]):
+        for i in range(a + 1, b):
+            out[i] = heights[a] + (heights[b] - heights[a]) * (i - a) / (b - a)
     return out
 
 
@@ -306,6 +304,11 @@ class Survey:
     def done(self):
         return self._j >= len(self.plan.offsets)
 
+    @property
+    def left(self):
+        """Probes still to make, those of the strip under way counted."""
+        return self.plan.probes() - self._j * self.plan.count - self._i
+
     def step(self, ground, probes):
         """Up to `probes` probes; True when the plan is all probed and built."""
         plan = self.plan
@@ -328,7 +331,7 @@ class _Calm:
     down_e = down_n = axis_e = axis_n = 0.0
 
     @staticmethod
-    def _w_at(x, s, msl_m, agl_m, peak_ms):
+    def w_at(x, s, msl_m, agl_m, peak_ms):
         return 0.0
 
 
@@ -359,7 +362,7 @@ class TerrainWave:
     __slots__ = ("plan", "strips", "frame", "down_e", "down_n", "axis_e", "axis_n", "ref_msl_m", "crest_msl_m",
                  "kind", "trapped", "active", "share", "k", "m", "mu", "depth_m", "wavelength_m", "shape",
                  "rising", "from_weather", "across_ms", "angle_deg", "wind_read", "_air_in", "_air_key",
-                 "next_plan_id", "length_m", "previous", "handover", "_shift_e", "_shift_n")
+                 "next_plan_id", "length_m", "previous", "handover", "_shift_e", "_shift_n", "stable")
 
     def __init__(self):
         self.plan = None
@@ -396,6 +399,7 @@ class TerrainWave:
         self.k = self.m = self.mu = self.depth_m = self.wavelength_m = 0.0
         self.shape = self.rising = None
         self.from_weather = False
+        self.stable = 1.0
 
     @property
     def strip_count(self):
@@ -429,9 +433,9 @@ class TerrainWave:
         valid = [s for s in strips if s.valid]
         if not valid:
             return
-        if self.active and self.plan is not None:
-            old = copy.copy(self)
-            old.previous = None
+        if self.plan is not None and self.contributes:
+            # The old plan's wave as it is, a handover of its own (rare: plans are 8 km apart) frozen in it.
+            old = self.snapshot()
             self.previous, self.handover = old, 0.0
             self._shift_e, self._shift_n = old.frame.to_enu(plan.lat, plan.lon)
         else:  # the first plan: eased in from no wave, not all at once (a step of up to the peak)
@@ -454,20 +458,14 @@ class TerrainWave:
     def set_air(self, temps, heights_msl_m, east_ms, north_ms, from_weather):
         """X-Plane's winds (heights MSL ascending, where they go) and, from_weather, its temperatures
         (`wave_air.temperature_table`, None: the standard atmosphere's); else stage 1's two layers by
-        hand, the lower one to HAND_ABOVE_CREST_M above this crest. Worked out again only when they or
-        the ground change."""
+        hand, the lower one to HAND_ABOVE_CREST_M above this crest. The air's layers are worked out
+        again only when they or the ground change (rounded); whether a wave stands, and how strong,
+        from the wind as read, so a threshold is the same crossed either way."""
         self._air_in = (temps, heights_msl_m, east_ms, north_ms, from_weather)
         self.wind_read = bool(heights_msl_m)
         if self.plan is None or not heights_msl_m:
             self.active = False
             return
-        key = (self.plan.plan_id, from_weather, tuple(round(h) for h in heights_msl_m),
-               tuple(round(v, 1) for v in list(east_ms) + list(north_ms)),
-               None if temps is None or not from_weather else (tuple(round(h) for h in temps[0]),
-                                                                tuple(round(t, 1) for t in temps[1])))
-        if key == self._air_key:
-            return
-        self._air_key = key
         ce = wa.interpolate(self.crest_msl_m, heights_msl_m, east_ms)
         cn = wa.interpolate(self.crest_msl_m, heights_msl_m, north_ms)
         across = ce * self.down_e + cn * self.down_n
@@ -475,6 +473,21 @@ class TerrainWave:
         self.across_ms = max(0.0, across)
         self.angle_deg = (math.degrees(math.acos(max(-1.0, min(1.0, across / speed)))) if speed > 0.0
                           else 90.0)
+        key = (self.plan.plan_id, from_weather, tuple(round(h) for h in heights_msl_m),
+               tuple(round(v, 1) for v in list(east_ms) + list(north_ms)),
+               None if temps is None or not from_weather else (tuple(round(h) for h in temps[0]),
+                                                                tuple(round(t, 1) for t in temps[1])))
+        if key != self._air_key:
+            self._air_key = key
+            self._layers(temps, heights_msl_m, east_ms, north_ms, from_weather)
+        if from_weather:
+            self.share = self.stable * weather_share(self.across_ms)
+        else:
+            self.share = 1.0 if self.across_ms >= MIN_ACROSS_MS else 0.0
+        self.active = self.share > 0.0 and self.angle_deg <= MAX_ANGLE_DEG
+
+    def _layers(self, temps, heights_msl_m, east_ms, north_ms, from_weather):
+        """The air's layers and the wave they make: trapped, with its trains on the strips, or rising."""
         self._none()
         self.from_weather = from_weather
         if from_weather:
@@ -485,7 +498,7 @@ class TerrainWave:
             k = wa.layered_mode(cut)
             if k is not None:
                 self.shape = wa.LayeredShape(cut, k)
-            self.share = min(MAX_SHARE, max(0.0, (self.across_ms - MIN_ACROSS_MS) / (FULL_ACROSS_MS - MIN_ACROSS_MS)))
+            self.stable = wa.stability_share(temps or wa.isa_table(), self.crest_msl_m)
         else:
             self.depth_m = max(MIN_HAND_DEPTH_M, self.crest_msl_m - self.ref_msl_m + HAND_ABOVE_CREST_M)
             air = wa.two_layers(self.depth_m, HAND_L_LOWER, HAND_L_UPPER)
@@ -493,7 +506,6 @@ class TerrainWave:
             k = None
             if mode is not None:
                 k, self.m, self.mu = mode
-            self.share = 1.0 if self.across_ms >= MIN_ACROSS_MS else 0.0
         if k is not None:
             self.kind, self.trapped, self.k = "trapped", True, k
             self.wavelength_m = 2.0 * math.pi / k
@@ -501,18 +513,38 @@ class TerrainWave:
         else:
             self.kind = "rising"
             self.rising = wa.Rising(air, 0.0)
-        self.active = self.share > 0.0 and self.angle_deg <= MAX_ANGLE_DEG
+
+    @property
+    def contributes(self):
+        """Is there a lift to sample: the wave, or the last plan's while a new one takes over?"""
+        return self.active or self.previous is not None
+
+    def snapshot(self):
+        """The wave as it is, to be eased out (a new plan, `Handover`): its strips copied, since the
+        next air writes its trains on them (`set_trains`); their ground is shared, never altered."""
+        old = copy.copy(self)
+        old.strips = [copy.copy(strip) for strip in self.strips]
+        return old
+
+    def signature(self):
+        """What the lift depends on, besides the place: a change means a handover."""
+        return (self.plan.plan_id if self.plan is not None else None, self.active, self.kind, self.k,
+                self.m, self.mu, self.depth_m, self.share, id(self.shape), id(self.rising))
 
     def describe(self):
         """What the wave is, in words, for the menu and the log."""
         if self.plan is None:
             return "probing the ground"
         across = f"{self.across_ms / KT_TO_MS:.0f} kt across the {self.crest_msl_m:.0f} m crest"
+        if self.from_weather and self.stable <= 0.0:
+            return f"{across}, but the air over the crest is not stable: no wave"
         if self.share <= 0.0:
             return f"{across}, not over {MIN_ACROSS_MS / KT_TO_MS:.0f} kt: no wave"
         if self.angle_deg > MAX_ANGLE_DEG:
             return f"the crest's wind blows {self.angle_deg:.0f} deg off the plan's: no wave"
         strength = f", {self.share:.0%} strength" if self.from_weather else ""
+        if self.from_weather and self.stable < 1.0:
+            strength += " (the air over the crest barely stable)"
         if self.kind == "trapped":
             return f"{across}: a trapped wave, bands {self.wavelength_m / 1000:.0f} km apart{strength}"
         if self.kind == "rising":
@@ -570,7 +602,7 @@ class TerrainWave:
             return w
         e = x * self.down_e + s * self.axis_e + self._shift_e
         n = x * self.down_n + s * self.axis_n + self._shift_n
-        w_old = old._w_at(e * old.down_e + n * old.down_n, e * old.axis_e + n * old.axis_n, msl_m, agl_m, peak_ms)
+        w_old = old.w_at(e * old.down_e + n * old.down_n, e * old.axis_e + n * old.axis_n, msl_m, agl_m, peak_ms)
         return w_old + self.handover * (w - w_old)
 
     def _w_at(self, x, s, msl_m, agl_m, peak_ms):

@@ -242,7 +242,7 @@ def test_the_survey_builds_one_strip_a_call_at_most():
 
 
 def test_gaps_in_the_ground_are_filled():
-    assert wt.fill_gaps([None, 5.0, None, None, 8.0, None]) == [5.0, 5.0, 5.0, 8.0, 8.0, 8.0]
+    assert wt.fill_gaps([None, 5.0, None, None, 8.0, None]) == [5.0, 5.0, 6.0, 7.0, 8.0, 8.0]
     assert wt.fill_gaps([None, None]) is None
     strip = wt.Strip(0.0, 0.0, [None] * 50)
     assert not strip.valid
@@ -323,7 +323,7 @@ def test_the_air_from_the_weather_and_the_rising_wave():
     assert wave.share == pytest.approx(1.0, abs=0.05)
     xs = np.arange(-30e3, 15e3, 250.0)
     best = max(wave.w_at(x, 0.0, 7000.0, 3000.0, 3.0) for x in xs)
-    assert 1.0 < best <= 3.0 * wt.MAX_SHARE
+    assert 1.0 < best <= 3.0 * wv.MAX_SHARE
     steep = ([1500.0, 4000.0, 6000.0, 9000.0], [10.0, 15.0, 27.0, 33.0], [0.0] * 4)
     wave.set_air(None, *steep, True)
     assert wave.kind == "trapped" and 8e3 < wave.wavelength_m < 25e3
@@ -514,3 +514,114 @@ def test_trapped_bands_are_marked_only_past_the_ranges_face():
     for strip in wave.strips:
         strip.lee_i = None
     assert max(lift) > 1.5 and lift == [wave.w_at(x, 0.0, 4500.0, 3000.0, 3.0) for x in plateau]
+
+
+# --- a change of air (Astra's audit, 2026-12-12) -------------------------------------------------
+
+def uniform(ms):
+    return [0.0, 4000.0, 8000.0, 11000.0], [ms] * 4, [0.0] * 4
+
+
+def test_the_wave_stands_from_the_wind_as_read_crossed_either_way():
+    """7.72 and 7.70 m/s were one key (rounded to 0.1): from 7.72, 7.70 kept a wave under 15 kt."""
+    ground = ground_from(profile("bishop_37_35n"), 37.35, -118.5)
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.35, -118.6, ground, winds=uniform(7.72))
+    assert wave.active
+    wave.set_air(None, *uniform(7.70), False)
+    assert not wave.active and wave.across_ms < wv.MIN_ACROSS_MS
+    wave.set_air(None, *uniform(7.72), False)
+    assert wave.active
+
+
+def test_a_snapshot_keeps_its_trains_when_the_air_changes_them():
+    """The next air writes new trains on the strips (`set_trains`): the wave eased out keeps its own."""
+    ground = ground_from(profile("bishop_37_35n"), 37.35, -118.5)
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.35, -118.6, ground)
+    xs = [x * 500.0 for x in range(-10, 40)]
+    before = [wave.w_at(x, 0.0, 4500.0, 2000.0, 3.0) for x in xs]
+    old = wave.snapshot()
+    steep = ([1500.0, 4000.0, 6000.0, 9000.0], [10.0, 15.0, 27.0, 33.0], [0.0] * 4)
+    sig = wave.signature()
+    wave.set_air(None, *steep, True)
+    assert wave.signature() != sig and wave.k != old.k
+    assert [old.w_at(x, 0.0, 4500.0, 2000.0, 3.0) for x in xs] == before
+
+
+def test_over_the_terrain_the_wind_crossing_15_kt_has_no_step():
+    from xp_gliding.adapter import aircraft, config
+    from xp_gliding.adapter.core import AircraftState, Injection, Injector
+    inj_ = Injector(config.Settings({"wave_ms": 3.0, "thermals_enabled": False, "wave_terrain": True}),
+                    aircraft.DEFAULT_GEOMETRY)
+    strong = ((1000.0, 3000.0, 6000.0, 9000.0), (27.0, 35.0, 54.0, 58.0), (270.0,) * 4)  # WEST in kt
+    weak = ((1000.0, 3000.0, 6000.0, 9000.0), (8.0, 10.0, 13.0, 15.0), (270.0,) * 4)
+    inj_.wave_update(*strong)
+    wave = inj_.terrain_wave
+    ground = ground_from(profile("bishop_37_35n"), 37.35, -118.5)
+    plan = wave.wants_plan(37.35, -118.6, 1250.0, *uniform(14.0))
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.set_terrain(plan, survey.strips)
+    inj_.advance_wave(wt.HANDOVER_S)
+    x = max((v * 500.0 for v in range(-20, 40)), key=lambda v: wave.w_at(v, 0.0, 4500.0, 2000.0, 3.0))
+    s = AircraftState()
+    s.lat, s.lon = wave.frame.to_latlon(x * wave.down_e, x * wave.down_n)
+    s.msl_m, s.agl_m, s.tas_ms, s.psi_deg, s.mass_kg, s.rho = 4500.0, 2000.0, 28.0, 0.0, 541.0, 0.8
+    s.sky_t_s, s.day = 20 * 3600.0, 340
+    inj_.carry(s)
+    inj_.slow_update(s)
+    before = inj_.step(s, Injection()).w_centre
+    assert before > 1.0
+    inj_.wave_update(*weak)
+    assert not wave.active
+    assert inj_.step(s, Injection()).w_centre == pytest.approx(before, abs=0.01)
+    lifts = [before]
+    for _ in range(int(wv.AIR_HANDOVER_S * 60)):
+        inj_.advance_wave(1.0 / 60.0)
+        lifts.append(inj_.step(s, Injection()).w_centre)
+    assert lifts[-1] == 0.0 and not inj_.wave_lifts
+    assert max(abs(b - a) for a, b in zip(lifts, lifts[1:])) < 1.0 / 60.0
+
+
+def test_a_new_plan_while_the_old_one_still_takes_over_has_no_step():
+    """Plans 9 km apart in quick succession (a turning wind): the second starts from the lift as it
+    is, the first handover frozen in it."""
+    ground = ground_from(profile("bishop_37_35n"), 37.35, -118.5)
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.35, -118.6, ground)
+    lat, lon = 37.35, -118.50
+    for step in range(2):
+        plan = wt.Plan(wave.next_plan_id, lat, lon - 0.05 * step, 1.0, 0.0)
+        wave.next_plan_id += 1
+        survey = wt.Survey(plan)
+        while not survey.step(ground, 500):
+            pass
+        x, s = wave.position(lat, lon)
+        now = wave.w_at(x, s, 4500.0, 2000.0, 3.0)
+        wave.set_terrain(plan, survey.strips)
+        x, s = wave.position(lat, lon)
+        assert wave.w_at(x, s, 4500.0, 2000.0, 3.0) == pytest.approx(now, abs=1e-6)
+        wave.advance(0.4 * wt.HANDOVER_S)
+
+
+def test_the_survey_counts_the_probes_left():
+    plan = wt.Plan(1, 37.35, -118.5, 1.0, 0.0)
+    survey = wt.Survey(plan)
+    survey.step(lambda lat, lon: 2000.0, 40)
+    assert survey.left == plan.probes() - 40
+
+
+def test_a_long_gap_between_two_plateaus_makes_no_full_band():
+    """2500 m, 39 probes (19.5 km) with no ground, then 1000 m: the gap was filled with a step in its
+    middle, and the train behind it reached 0.9997 of the full wave. A measured drop as large, for
+    comparison, makes the full wave."""
+    gap = wt.Strip(0.0, -80000.0, [2500.0] * 140 + [None] * 39 + [1000.0] * 22)
+    gap.set_mode(2.0 * math.pi / 12000.0, 48000.0)
+    measured = wt.Strip(0.0, -80000.0, [2500.0] * 159 + [1000.0] * 42)
+    measured.set_mode(2.0 * math.pi / 12000.0, 48000.0)
+    xs = range(0, 8001, 100)
+    assert gap.valid
+    assert max(abs(measured.trapped_at(x)) for x in xs) > 0.99
+    assert max(abs(gap.trapped_at(x)) for x in xs) < 0.4

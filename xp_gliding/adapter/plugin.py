@@ -1147,6 +1147,7 @@ class PythonInterface:
         """A new flight may be elsewhere: the ground probed for the wave is forgotten and probed again."""
         self.wave_survey = None
         self.injector.terrain_wave.forget_terrain()
+        self.injector.wave_handover.clear()
         self.wave_survey_status.left = 0
 
     def oxygen_off(self):
@@ -1713,7 +1714,7 @@ class PythonInterface:
             status.done += 1
         status.us = (time.perf_counter() - t0) * 1e6
         status.us_max = max(status.us_max, status.us)
-        status.left = 0 if done else survey.plan.probes() - len(survey.strips) * survey.plan.count
+        status.left = 0 if done else survey.left
         if done:
             wave = self.injector.terrain_wave
             print(f"{TAG} wave over the terrain: plan {survey.plan.plan_id} probed toward "
@@ -2460,8 +2461,9 @@ class PythonInterface:
             return -1
         self.injector.carry(s)
         self.carry_clouds(s)
-        # A new plan's wave eased in over the frames the sim runs (a long gap, a pause, counts as 0.1 s).
-        self.injector.terrain_wave.advance(min(0.1, max(0.0, now - self.last_run)))
+        # A new plan's or a new air's wave eased in over the frames the sim runs (a long gap, a pause,
+        # counts as 0.1 s).
+        self.injector.advance_wave(min(0.1, max(0.0, now - self.last_run)))
         self.last_run = now
         if now >= self.next_lean:
             self.next_lean = now + LEAN_PERIOD_S

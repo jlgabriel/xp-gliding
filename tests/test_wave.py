@@ -231,6 +231,7 @@ def glider_at(wave, x, msl_m, agl_m, wind_e=0.0):
 def flown(wave_ms, x_in_wavelengths, wind_e=0.0, thermals=False):
     inj_ = Injector(config.Settings({"wave_ms": wave_ms, "thermals_enabled": thermals}), aircraft.DEFAULT_GEOMETRY)
     inj_.wave_update(*WEST_WIND)
+    inj_.advance_wave(wv.AIR_HANDOVER_S)  # eased in from no wave
     s = glider_at(inj_.wave, x_in_wavelengths * inj_.wave.wavelength_m, 5000.0, 3000.0, wind_e)
     inj_.carry(s)
     inj_.slow_update(s)
@@ -374,3 +375,114 @@ def test_back_to_the_air_by_hand():
     assert wave.kind == "trapped" and not wave.from_weather and wave.share == 1.0
     assert wave.wavelength_m == hand.wavelength_m
     assert wave.w_at(7400.0, 20e3, 4500.0, 3000.0, 3.0) == hand.w_at(7400.0, 20e3, 4500.0, 3000.0, 3.0)
+
+
+# --- a change of air (Astra's audit, 2026-12-12) -------------------------------------------------
+
+def test_the_handovers_weights_add_up_and_a_renewal_starts_where_it_is():
+    h = wv.Handover(4.0)
+    assert h.weights() == [1.0]
+    h.push("a")
+    assert h.weights() == [1.0, 0.0]
+    h.advance(2.0)
+    assert h.weights() == pytest.approx([0.5, 0.5])  # a smoothstep's middle
+    h.push("b")  # in the middle: a, then b, eased out under the new one
+    assert h.weights() == pytest.approx([0.5, 0.5, 0.0])
+    h.advance(1.0)
+    w = h.weights()
+    assert sum(w) == pytest.approx(1.0) and all(c > 0.0 for c in w)
+    h.advance(1.0)  # b's own handover from a is over: a gone
+    assert [lv[0] for lv in h.levels] == ["b"] and h.weights() == pytest.approx([0.5, 0.5])
+    h.advance(2.0)
+    assert h.levels == [] and h.weights() == [1.0]
+
+
+# X-Plane's layers with the crest's wind under 15 kt (about 10 kt at 3800 m), from 250 as WEST_WIND.
+WEAK_WIND = ((1500.0, 3400.0, 5000.0, 7600.0), (5.0, 9.0, 13.0, 20.0), (250.0, 250.0, 250.0, 250.0))
+
+
+def frames(inj_, s, seconds, fps=60):
+    """The centre's lift each frame for seconds, the handovers advanced as the plugin does."""
+    out = []
+    for _ in range(int(seconds * fps)):
+        inj_.advance_wave(1.0 / fps)
+        out.append(inj_.step(s, Injection()).w_centre)
+    return out
+
+
+@pytest.mark.parametrize("fps", [30, 60, 90])
+def test_the_wind_crossing_15_kt_eases_the_wave_out_and_back_in(fps):
+    """By hand: under 15 kt at the crest the wave stops. It went from +2.1 m/s to 0 in one frame;
+    now from the lift as it was to none over AIR_HANDOVER_S, and back in the same way."""
+    inj_, out = flown(3.0, 0.5)
+    s = glider_at(inj_.wave, 0.5 * inj_.wave.wavelength_m, 5000.0, 3000.0)
+    before = inj_.step(s, Injection()).w_centre
+    assert before > 2.0
+    inj_.wave_update(*WEAK_WIND)
+    assert not inj_.wave.active and inj_.wave_lifts
+    assert inj_.step(s, Injection()).w_centre == pytest.approx(before, abs=0.01)
+    lifts = [before] + frames(inj_, s, wv.AIR_HANDOVER_S, fps)
+    assert lifts[-1] == pytest.approx(0.0, abs=1e-9) and not inj_.wave_lifts
+    assert max(abs(b - a) for a, b in zip(lifts, lifts[1:])) < 1.0 / fps  # under 1 m/s each second
+    inj_.wave_update(*WEST_WIND)
+    assert inj_.step(s, Injection()).w_centre == pytest.approx(0.0, abs=0.01)
+    lifts = frames(inj_, s, wv.AIR_HANDOVER_S, fps)
+    assert lifts[-1] == pytest.approx(before, rel=1e-6)
+    assert max(abs(b - a) for a, b in zip(lifts, lifts[1:])) < 1.0 / fps
+
+
+def test_the_wave_stands_from_the_wind_as_read_crossed_either_way():
+    """From the weather, whose air is worked out again only when the winds change by 0.1 m/s: whether
+    a wave stands is still the wind as read, so 15 kt (7.7167 m/s) is the same threshold up or down."""
+    inj_ = Injector(config.Settings({"wave_ms": 3.0, "thermals_enabled": False, "wave_weather": True}),
+                    aircraft.DEFAULT_GEOMETRY)
+    w = inj_.ridge_wave
+    from_deg = math.degrees(math.atan2(-w.normal_e, -w.normal_n)) % 360.0  # square onto the ridge
+    up = [7.60 + 0.01 * i for i in range(25)]
+    for ms in up + up[::-1]:
+        kt = ms / wv.KT_TO_MS
+        inj_.wave_update((1500.0, 3400.0, 5000.0, 7600.0), (kt, kt, kt, kt), (from_deg,) * 4, ISA_AIR)
+        assert w.across_ms == pytest.approx(ms, abs=1e-6)
+        assert w.active == (ms > wv.MIN_ACROSS_MS)
+
+
+ISA_AIR = ((0.0, 540.1, 988.5, 1948.3, 3010.8, 4206.5, 5572.0, 7182.3, 9160.2, 10362.9, 11887.2, 13594.1),
+           (15.0, 11.49, 8.58, 2.34, -4.56, -12.32, -21.19, -31.63, -44.46, -52.25, -56.5, -56.5))
+
+
+def xp_layers(day_ft_kt, from_deg=250.0):
+    return (tuple(ft * 0.3048 for ft, _ in day_ft_kt), tuple(float(kt) for _, kt in day_ft_kt),
+            (from_deg,) * len(day_ft_kt))
+
+
+def test_the_weather_turning_trapped_rising_and_calm_has_no_step():
+    """From the weather: a trapped wave, then one going up, then none, and a change in the middle of
+    a handover: each starts from the lift as it is, and AIR_HANDOVER_S later is the new wave's."""
+    inj_ = Injector(config.Settings({"wave_ms": 3.0, "thermals_enabled": False, "wave_weather": True}),
+                    aircraft.DEFAULT_GEOMETRY)
+    inj_.wave_update(*xp_layers(STEEP), ISA_AIR)
+    inj_.advance_wave(wv.AIR_HANDOVER_S)
+    assert inj_.wave.kind == "trapped"
+    s = glider_at(inj_.wave, inj_.wave.band_x(0), 5000.0, 3000.0)
+    inj_.carry(s)
+    inj_.slow_update(s)
+    last = inj_.step(s, Injection()).w_centre
+    assert last > 1.0
+    for day, kind, wait in ((EVEN, "rising", 0.5), (STEEP, "trapped", 1.0), (EVEN, "rising", 1.0),
+                            (((5000, 5), (13000, 12), (25000, 20)), "none", 1.0)):
+        inj_.wave_update(*xp_layers(day), ISA_AIR)
+        assert (inj_.wave.kind if inj_.wave.active else "none") == kind
+        assert inj_.step(s, Injection()).w_centre == pytest.approx(last, abs=0.01)
+        lifts = [last] + frames(inj_, s, wait * wv.AIR_HANDOVER_S)
+        assert max(abs(b - a) for a, b in zip(lifts, lifts[1:])) < 0.05
+        last = lifts[-1]
+    assert last == pytest.approx(0.0, abs=1e-9) and not inj_.wave_lifts
+
+
+def test_turning_the_wave_off_still_ends_it_at_once():
+    inj_, out = flown(3.0, 0.5)
+    s = glider_at(inj_.wave, 0.5 * inj_.wave.wavelength_m, 5000.0, 3000.0)
+    inj_.wave_update(*WEAK_WIND)  # easing out...
+    inj_.settings.wave_ms = 0.0
+    inj_.wave_update(*WEAK_WIND)
+    assert not inj_.wave_lifts and inj_.step(s, Injection()).w_centre == 0.0

@@ -38,6 +38,7 @@ carries the thermals) and has no seed: the same wind gives the same wave.
 Pure Python, no numpy: per sample a cosine, an exponential and a sine.
 """
 
+import copy
 import math
 
 from .geo import LocalFrame
@@ -61,6 +62,73 @@ BAND_MARK_STEP_M = 1500.0
 BAND_MARK_SIDE = 3  # marks each side of the glider along the ridge
 BAND_MARK_MIN_MS = 0.5
 BAND_MARK_REACH_M = 100e3  # no marks for a glider further than this across the ridge
+# When X-Plane's weather changes the wave (a wind over or under 15 kt, a trapped wave turning into
+# one that goes up, a new strength), the old wave is eased out and the new one in over this, along
+# a smoothstep, at the same place over the ground (`Handover`): the glider meets no step in the lift.
+# A step of 2.1 m/s in one frame before (Astra's audit, 2026-12-12). Turning the wave off, or
+# X-Plane's winds lost, still ends it at once.
+AIR_HANDOVER_S = 5.0
+HANDOVER_LEVELS = 4  # at most this many waves eased out at once (the air is read each 5 s)
+
+
+def _toward_one(h):
+    return 1.0 if h >= 1.0 - 1e-9 else h  # a sum of frames' steps falls a hair short
+
+
+def ease(h):
+    """A smoothstep from 0 to 1 over h in [0, 1]: no kink in the lift where a handover starts or ends."""
+    return h * h * (3.0 - 2.0 * h)
+
+
+class Handover:
+    """The waves the air has just changed from, eased out over `seconds` while the new one comes in.
+
+    `push` the wave as it was (`Wave.snapshot`) when a change of air changes it; the lift is then the
+    weighted sum of each wave's lift at the same place (`weights`): right after a change, what it
+    was; `seconds` later, the new wave's alone. A change in the middle of a handover starts from
+    the lift as it is then, the older waves still easing out under it."""
+
+    __slots__ = ("levels", "h", "seconds")
+
+    def __init__(self, seconds=AIR_HANDOVER_S):
+        self.seconds = seconds
+        self.clear()
+
+    def clear(self):
+        self.levels = []  # [wave as it was, its own handover from the one before], oldest first
+        self.h = 1.0  # the current wave's handover from the last of them
+
+    def push(self, wave):
+        if len(self.levels) >= HANDOVER_LEVELS:
+            del self.levels[0]  # never reached at one change each 5 s
+        self.levels.append([wave, self.h])
+        self.h = 0.0
+
+    def advance(self, dt):
+        if not self.levels:
+            return
+        step = dt / self.seconds
+        for level in self.levels:
+            level[1] = _toward_one(level[1] + step)
+        self.h = _toward_one(self.h + step)
+        if self.h >= 1.0:
+            self.levels = []
+            return
+        done = max((i for i in range(1, len(self.levels)) if self.levels[i][1] >= 1.0), default=0)
+        if done:
+            del self.levels[:done]
+
+    def weights(self):
+        """Each eased-out wave's weight in the lift, oldest first, and last the current wave's; they
+        add up to 1."""
+        if not self.levels:
+            return [1.0]
+        out = [1.0]
+        for _, h in self.levels[1:]:
+            s = ease(h)
+            out = [c * (1.0 - s) for c in out] + [s]
+        s = ease(self.h)
+        return [c * (1.0 - s) for c in out] + [s]
 
 
 def trapped(l_lower, l_upper, depth_m):
@@ -180,6 +248,11 @@ RISING_REFINE = 20  # then refined around the best by golden section (to under 1
 GOLDEN = 0.6180339887498949
 
 
+def weather_share(across_ms):
+    """The wave's strength from the weather's wind across the crest, before the air's stability."""
+    return min(MAX_SHARE, max(0.0, (across_ms - MIN_ACROSS_MS) / (FULL_ACROSS_MS - MIN_ACROSS_MS)))
+
+
 class Wave:
     """The wave over one ridge. `set_wind` every few seconds; `w_at` for each sample, each frame.
 
@@ -192,7 +265,7 @@ class Wave:
     __slots__ = ("ridge", "frame", "length_m", "axis_e", "axis_n", "normal_e", "normal_n",
                  "k", "m", "mu", "wavelength_m", "trapped", "kind", "shape", "rising", "share",
                  "from_weather", "across_ms", "angle_deg", "down_e", "down_n", "active", "wind_read",
-                 "_hand")
+                 "stable", "_hand")
 
     def __init__(self, ridge):
         self.ridge = ridge
@@ -222,6 +295,7 @@ class Wave:
         self.shape = None
         self.rising = None
         self.share = 1.0
+        self.stable = 1.0
         self.from_weather = False
 
     def set_wind(self, east_ms, north_ms):
@@ -234,8 +308,32 @@ class Wave:
         side = 1.0 if across >= 0.0 else -1.0
         self.down_e, self.down_n = side * self.normal_e, side * self.normal_n
         self.wind_read = True
-        self.active = (self.kind != "none" and self.across_ms >= MIN_ACROSS_MS
-                       and self.angle_deg <= MAX_ANGLE_DEG)
+        self._set_active()
+
+    def _set_active(self):
+        """Whether a wave stands, from the wind at the crest as read (not rounded): by hand, over
+        MIN_ACROSS_MS; from the weather, its strength growing from MIN_ACROSS_MS to FULL_ACROSS_MS."""
+        if self.from_weather:
+            self.share = self.stable * weather_share(self.across_ms)
+            self.active = self.kind != "none" and self.share > 0.0 and self.angle_deg <= MAX_ANGLE_DEG  # at 15 kt itself, none
+        else:
+            self.active = (self.kind != "none" and self.across_ms >= MIN_ACROSS_MS
+                           and self.angle_deg <= MAX_ANGLE_DEG)
+
+    @property
+    def contributes(self):
+        """Is there a lift to sample? (`TerrainWave`'s is also while a new plan takes over.)"""
+        return self.active
+
+    def snapshot(self):
+        """The wave as it is, to be eased out (`Handover`) when the air changes it: its air objects are
+        replaced on a change, never altered."""
+        return copy.copy(self)
+
+    def signature(self):
+        """What the lift depends on, besides the place: a change means a handover."""
+        return (self.active, self.kind, self.k, self.m, self.mu, self.share, self.down_e, self.down_n,
+                id(self.shape), id(self.rising))
 
     def set_air_by_hand(self, east_ms, north_ms):
         """Stage 1's air, with the wind at the crest."""
@@ -255,6 +353,7 @@ class Wave:
         cut = wa.trapping(air)
         k = wa.layered_mode(cut)
         self.from_weather = True
+        self.stable = wa.stability_share(temps or wa.isa_table(), r.crest_msl_m)
         self.m = self.mu = 0.0
         if k is not None:
             self.kind, self.trapped, self.k = "trapped", True, k
@@ -265,17 +364,20 @@ class Wave:
             self.kind, self.trapped, self.k, self.wavelength_m = "rising", False, 0.0, 0.0
             self.shape = None
             self.rising = wa.Rising(air, r.half_width_m)
-        self.share = min(MAX_SHARE, max(0.0, (self.across_ms - MIN_ACROSS_MS) / (FULL_ACROSS_MS - MIN_ACROSS_MS)))
-        self.active = self.share > 0.0 and self.angle_deg <= MAX_ANGLE_DEG  # at 15 kt itself, none
+        self._set_active()
 
     def describe(self):
         """What the wave is, in words, for the menu and the log."""
         across = f"{self.across_ms / KT_TO_MS:.0f} kt across the crest"
-        if self.across_ms < MIN_ACROSS_MS or (self.from_weather and self.share <= 0.0):
+        if self.across_ms < MIN_ACROSS_MS or (self.from_weather and self.share <= 0.0 and self.stable > 0.0):
             return f"{across}, not over {MIN_ACROSS_MS / KT_TO_MS:.0f} kt: no wave"  # calm too
+        if self.from_weather and self.stable <= 0.0:
+            return f"{across}, but the air over the crest is not stable: no wave"
         if self.angle_deg > MAX_ANGLE_DEG:
             return f"the wind blows {self.angle_deg:.0f} deg off square: no wave"
         strength = f", {self.share:.0%} strength" if self.from_weather else ""
+        if self.from_weather and self.stable < 1.0:
+            strength += " (the air over the crest barely stable)"
         if self.kind == "trapped":
             return f"{across}: a trapped wave, bands {self.wavelength_m / 1000:.0f} km apart{strength}"
         if self.kind == "rising":

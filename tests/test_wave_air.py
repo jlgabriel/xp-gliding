@@ -280,3 +280,71 @@ def test_the_rising_wave_tilts_upwind_with_height():
     # Three quarters up, over the crest, its largest anywhere: 1.
     assert rising.at(0.0, 0.75 * lam_z) == pytest.approx(1.0, abs=1e-9)
     assert all(abs(rising.at(x, z)) <= 1.0 + 1e-9 for x in xs for z in range(0, 20000, 500))
+
+
+# --- the air's stability over the crest (Astra's audit, 2026-12-12) -------------------------------
+
+def lapse_table(k_per_km, t0=300.0, top=11000.0):
+    return [0.0, top], [t0, t0 - k_per_km * top / 1000.0]
+
+
+def test_the_wave_stands_in_stable_air_only():
+    crest = 3800.0
+    assert wa.stability_share(wa.isa_table(), crest) == 1.0
+    assert wa.stability_share(lapse_table(1000.0 * wa.DRY_LAPSE_K_M), crest) == 0.0  # dry adiabatic
+    assert wa.stability_share(lapse_table(10.0), crest) == 0.0  # unstable
+    assert wa.stability_share(lapse_table(8.0), crest) == 1.0  # weakly stable is enough
+    # A mixed layer 1.5 km deep over the crest under an inversion, then the standard lapse: a wave.
+    mixed = ([0.0, crest, crest + 1500.0, crest + 1700.0, 11000.0],
+             [290.0, 290.0 - 9.8 * crest / 1000.0, 290.0 - 9.8 * (crest + 1500.0) / 1000.0,
+              290.0 - 9.8 * (crest + 1500.0) / 1000.0 + 2.0, 290.0 - 9.8 * (crest + 1500.0) / 1000.0 + 2.0
+              - 6.5 * (11000.0 - crest - 1700.0) / 1000.0])
+    assert wa.stability_share(mixed, crest) > 0.9
+    # Without the inversion, the mixed layer 3 km deep and only 1 km of standard air over it: weaker.
+    deep = ([0.0, crest + 3000.0, 11000.0],
+            [290.0, 290.0 - 9.8 * (crest + 3000.0) / 1000.0, 290.0 - 9.8 * (crest + 3000.0) / 1000.0
+             - 6.5 * (11000.0 - crest - 3000.0) / 1000.0])
+    assert 0.3 < wa.stability_share(deep, crest) < 0.8
+
+
+def test_across_the_dry_adiabatic_lapse_the_strength_goes_smoothly():
+    lapses = [8.0 + 0.02 * i for i in range(126)]  # 8 to 10.5 K/km
+    shares = [wa.stability_share(lapse_table(g), 3800.0) for g in lapses]
+    assert shares[0] == 1.0 and shares[-1] == 0.0
+    assert all(b <= a for a, b in zip(shares, shares[1:]))
+    assert max(a - b for a, b in zip(shares, shares[1:])) < 0.05
+
+
+def test_no_wave_over_bishops_ground_in_unstable_air():
+    """Bishop, 16 m/s all the way up, -10 K/km all the way up: it went up at full strength, -3.1 m/s
+    at 2.5 km upwind of the plan's centre. Now none, and the menu says why; the standard
+    atmosphere's wave is as it was."""
+    from test_wave_terrain import ground_from, profile, surveyed
+    from xp_gliding.engine import wave_terrain as wt
+    ground = ground_from(profile("bishop_37_35n"), 37.35, -118.5)
+    winds = ([0.0, 4000.0, 8000.0, 11000.0], [16.0] * 4, [0.0] * 4)
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.35, -118.6, ground, winds=winds, from_weather=True)
+    xs = range(-8000, 8001, 250)
+    standard = max(abs(wave.w_at(x, 0.0, 6000.0, 2000.0, 3.0)) for x in xs)
+    assert standard > 2.5
+    wave.set_air(lapse_table(10.0), *winds, True)
+    assert not wave.active and max(abs(wave.w_at(x, 0.0, 6000.0, 2000.0, 3.0)) for x in xs) == 0.0
+    assert "not stable" in wave.describe()
+    wave.set_air(lapse_table(9.0), *winds, True)  # weakly stable: some
+    assert wave.active and 0.0 < wave.stable < 1.0 and "barely stable" in wave.describe()
+
+
+def test_the_ridges_weather_wave_needs_stable_air_too():
+    from xp_gliding.engine import wave as wv
+    from test_wave import EVEN, STEEP
+    for day in (STEEP, EVEN):
+        heights = [ft * 0.3048 for ft, _ in day]
+        b = math.radians(250.0)
+        east = [-kt * wv.KT_TO_MS * math.sin(b) for _, kt in day]
+        north = [-kt * wv.KT_TO_MS * math.cos(b) for _, kt in day]
+        wave = wv.Wave(wv.SIERRA_BISHOP)
+        wave.set_weather(lapse_table(10.0), heights, east, north)
+        assert not wave.active and "not stable" in wave.describe()
+        wave.set_weather(None, heights, east, north)
+        assert wave.active and wave.stable == 1.0

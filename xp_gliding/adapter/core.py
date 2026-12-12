@@ -97,7 +97,7 @@ from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, SKY_NAMES, FieldConfig, T
                             sky_named)
 from ..engine.geo import LocalFrame
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
-from ..engine.wave import SIERRA_BISHOP, Wave
+from ..engine.wave import SIERRA_BISHOP, Handover, Wave
 from ..engine.wave_air import temperature_table
 from ..engine.wave_terrain import TerrainWave
 from ..engine.wind import AirDrift, Lean, layer_wind
@@ -509,6 +509,7 @@ class Injector:
         self.terrain_wave = TerrainWave()
         self.wave = self.ridge_wave
         self._wave_key = None  # what the weather's wave was last worked out from
+        self.wave_handover = Handover()  # the waves a change of air has just replaced, eased out
         self.wave_w_ms = self.wave_x_m = self.wave_s_m = 0.0
 
     def set_geometry(self, geometry):
@@ -654,11 +655,21 @@ class Injector:
         if self.settings.wave_ms <= 0.0 or not heights:
             self.clear_wave()
             return None
-        if wanted is self.terrain_wave:
+        # A change of air eases the old wave out (`Handover`); turning it off or losing the winds
+        # above ends it at once.
+        before, old = wanted.signature(), wanted.snapshot()
+        plan = self._set_wave_air(wanted, heights, east, north, air_layers, here)
+        if wanted.signature() != before:
+            self.wave_handover.push(old)
+        return plan
+
+    def _set_wave_air(self, wave, heights, east, north, air_layers, here):
+        if wave is self.terrain_wave:
             weather = self.settings.wave_weather and air_layers is not None
             temps = temperature_table(air_layers[0], air_layers[1]) if weather else None
-            wanted.set_air(temps, heights, east, north, weather)
-            return wanted.wants_plan(*here, heights, east, north) if here is not None else None
+            wave.set_air(temps, heights, east, north, weather)
+            return wave.wants_plan(*here, heights, east, north) if here is not None else None
+        crest_wind = layer_wind(wave.ridge.crest_msl_m, heights, east, north)
         if self.settings.wave_weather and air_layers is not None:
             temps = temperature_table(air_layers[0], air_layers[1])
             key = (tuple(round(h) for h in heights), tuple(round(v, 1) for v in east + north),
@@ -666,10 +677,12 @@ class Injector:
                                                tuple(round(t, 1) for t in temps[1])))
             if key != self._wave_key:
                 self._wave_key = key
-                self.wave.set_weather(temps, heights, east, north)
+                wave.set_weather(temps, heights, east, north)
+            else:  # the air as last worked out, but whether it stands from the wind as read
+                wave.set_wind(*crest_wind)
             return None
         self._wave_key = None
-        self.wave.set_air_by_hand(*layer_wind(self.wave.ridge.crest_msl_m, heights, east, north))
+        wave.set_air_by_hand(*crest_wind)
         return None
 
     def clear_wave(self):
@@ -678,20 +691,42 @@ class Injector:
         audit, 2026-12-11)."""
         self.wave.clear()
         self._wave_key = None
+        self.wave_handover.clear()
+
+    def advance_wave(self, dt):
+        """The wave's handovers (a change of air, a new plan over the terrain), dt seconds on."""
+        self.terrain_wave.advance(dt)
+        self.wave_handover.advance(dt)
+
+    @property
+    def wave_lifts(self):
+        """Is there a wave's lift to sample: the wave, or one a change of air is easing out?"""
+        return self.wave.contributes or bool(self.wave_handover.levels)
 
     def _add_wave(self, s, wl, wc, wr):
         """The wave's lift added at the wing's samples, taken over the ground: the wave stands still
         on it while the thermals drift with the air."""
-        wave, g, peak = self.wave, self.wave_samples, self.settings.wave_ms
+        handover = self.wave_handover
+        weights = handover.weights()
+        centre = 0.0
+        for wave, c in zip([level[0] for level in handover.levels] + [self.wave], weights):
+            if c > 0.0 and wave.contributes and wave.frame is not None:
+                l, m, r = self._wave_lift(wave, s, wave is self.wave)
+                wl, wc, wr, centre = wl + c * l, wc + c * m, wr + c * r, centre + c * m
+        self.wave_w_ms = centre
+        return wl, wc, wr
+
+    def _wave_lift(self, wave, s, current):
+        """One wave's lift at the wing's three samples (left, centre, right)."""
+        g, peak = self.wave_samples, self.settings.wave_ms
         e, n = wave.frame.to_enu(s.lat, s.lon)
         g.update(e, n, s.msl_m, s.psi_deg, s.phi_deg)
         agl = s.agl_m - g.cz
-        self.wave_x_m = e * wave.down_e + n * wave.down_n
-        self.wave_s_m = e * wave.axis_e + n * wave.axis_n
-        centre = wave.w_at(self.wave_x_m, self.wave_s_m, s.msl_m, s.agl_m, peak)
-        self.wave_w_ms = centre
-        return (wl + wave.w_en(g.le, g.ln, g.lz, agl + g.lz, peak), wc + centre,
-                wr + wave.w_en(g.re, g.rn, g.rz, agl + g.rz, peak))
+        x, along = e * wave.down_e + n * wave.down_n, e * wave.axis_e + n * wave.axis_n
+        if current:
+            self.wave_x_m, self.wave_s_m = x, along
+        return (wave.w_en(g.le, g.ln, g.lz, agl + g.lz, peak), wave.w_at(x, along, s.msl_m, s.agl_m, peak),
+                wave.w_en(g.re, g.rn, g.rz, agl + g.rz, peak))
 
     def sky_position(self, s):
         """Where the aircraft is in the field's sky (m in the local frame), whatever it feels."""
@@ -953,7 +988,7 @@ class Injector:
             wt = self.w_tail
         else:
             wl = wc = wr = wt = 0.0
-        if st.wave_ms > 0.0 and self.wave.active and self.uniform_ms == 0.0:
+        if st.wave_ms > 0.0 and self.wave_lifts and self.uniform_ms == 0.0:
             wl, wc, wr = self._add_wave(s, wl, wc, wr)
         else:
             self.wave_w_ms = 0.0

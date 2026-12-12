@@ -729,6 +729,8 @@ def test_the_wave_lifts_in_its_band_and_its_markers_line_the_bands(plugin):
     pi.next_lean = 0.0
     for _ in range(3):
         frame(pi, data)
+    pi.injector.advance_wave(wv.AIR_HANDOVER_S)  # eased in from no wave
+    frame(pi, data)
     assert dataref(xp, "wave/active") == 1
     w = model.w_at(x, mid, 4500.0, 3250.0, 3.0)
     assert dataref(xp, "wave/w_ms") == pytest.approx(w, abs=0.01) and w > 2.0

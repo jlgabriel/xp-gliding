@@ -36,6 +36,13 @@ TOP_MSL_M = 11000.0  # about the tropopause: above it the stratosphere's own sta
 MIN_U_MS = 2.0  # a weaker wind across the ridge than this counts as this, for l
 CRITICAL_U_MS = 5.0  # above the crest, a wind across this weak (10 kt) or turned back: a critical level (first guess)
 MIN_N2 = 1e-6  # neutral or unstable air counts as barely stable: it traps nothing
+# A wave needs stable air over the crest: the air's bulk stability from the crest up through
+# STABLE_DEPTH_M sets how much of the wave stands (`stability_share`), none where it is dry adiabatic or
+# steeper, all of it from N2_FULL (N 0.0077 /s, about -7.9 K/km; the standard atmosphere is 1.1e-4).
+# Before, unstable air counted as barely stable, and nothing trapping it, the wave went up at full
+# strength (Astra's audit, 2026-12-12). First guesses.
+STABLE_DEPTH_M = 4000.0
+N2_FULL = 6e-5
 NO_DATA_C = -99.0  # X-Plane writes -100 for a layer with no data (the tropopause's -56.5 is data)
 MODE_BISECTIONS = 50  # the first mode's k, bisected between l_top and the largest l
 NORM_STEP_M = 100.0  # the step the mode's peak is found at, to make it 1
@@ -92,12 +99,27 @@ def isa_table():
     return [0.0, 11000.0, 20000.0], [288.15, 216.65, 216.65]
 
 
-def brunt_n2(z_low, z_high, temps):
-    """N^2 (1/s^2) of the air between two heights MSL, from a temperature table."""
+def signed_n2(z_low, z_high, temps):
+    """N^2 (1/s^2) of the air between two heights MSL, from a temperature table; below 0 unstable."""
     heights, kelvins = temps
     t_low, t_high = interpolate(z_low, heights, kelvins), interpolate(z_high, heights, kelvins)
     lapse = (t_high - t_low) / (z_high - z_low)
-    return max(MIN_N2, G / (0.5 * (t_low + t_high)) * (lapse + DRY_LAPSE_K_M))
+    return G / (0.5 * (t_low + t_high)) * (lapse + DRY_LAPSE_K_M)
+
+
+def brunt_n2(z_low, z_high, temps):
+    """N^2 as `signed_n2`, neutral or unstable air held at MIN_N2 (for Scorer's parameter)."""
+    return max(MIN_N2, signed_n2(z_low, z_high, temps))
+
+
+def stability_share(temps, crest_msl_m, depth_m=STABLE_DEPTH_M):
+    """How much of the wave the air over the crest lets stand, 0 to 1 along a smoothstep: none where
+    its bulk N^2 from the crest up through depth_m is 0 or less (dry adiabatic or steeper), all of it
+    from N2_FULL. A mixed layer under a stable one counts by how much of the depth each takes."""
+    u = min(1.0, signed_n2(crest_msl_m, crest_msl_m + depth_m, temps) / N2_FULL)
+    if u < 1e-6:  # dry adiabatic but for rounding: none, not a wave of 1e-29
+        return 0.0
+    return u * u * (3.0 - 2.0 * u)
 
 
 class Air:
