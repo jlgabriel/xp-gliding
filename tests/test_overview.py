@@ -139,3 +139,23 @@ def test_the_typical_core_is_the_median_of_the_thermals_met_and_weaker_than_the_
                                  lambda th: id(th) in some) is not None
     assert overview.typical_core(field, field.frame, AirDrift(), lat, lon, top, T, WSTAR, ZI, lambda th: False) is None
     assert overview.typical_core(None, field.frame, AirDrift(), lat, lon, top, T, WSTAR, ZI) is None
+
+
+def test_the_waves_band_marks_are_where_the_markers_put_them_from_the_glider():
+    from xp_gliding.engine import wave as wv
+    model = wv.Wave(wv.SIERRA_BISHOP)
+    model.set_wind(15.0, 5.0)
+    assert overview.wave_bands(model, 37.3, -118.5, 4500.0, 0.0) == []
+    mid, x = 0.5 * model.length_m, model.band_x(0)
+    lat, lon = model.frame.to_latlon(mid * model.axis_e + x * model.down_e, mid * model.axis_n + x * model.down_n)
+    bands = overview.wave_bands(model, lat, lon, 4500.0, 3.0)
+    marks = model.band_marks(mid, 4500.0, 3.0, x)
+    assert len(bands) == len(marks) >= 9
+    here = LocalFrame(lat, lon)
+    for b, (_, me, mn, w) in zip(bands, marks):
+        de, dn = here.to_enu(*model.frame.to_latlon(me, mn))
+        assert (b.de_m, b.dn_m) == pytest.approx((de, dn), abs=0.01)
+        assert b.strength == strength_class(w)
+    # one in the glider's band, within half a step along it
+    assert min(math.hypot(b.de_m, b.dn_m) for b in bands) <= 0.5 * wv.BAND_MARK_STEP_M + 1.0
+    assert overview.diamond(0.0, 0.0, 2.0) == [(0.0, 2.0), (2.0, 0.0), (0.0, -2.0), (-2.0, 0.0)]

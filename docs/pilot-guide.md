@@ -200,7 +200,7 @@ Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top;
 | --- | --- | --- |
 | Enabled | The plugin's whole effect, the HUD included | `xp_gliding/toggle` |
 | Training markers | A ring at your height over each nearby thermal, and a column up to its cloud. With a mountain wave, a line of the widest rings along each of the first bands, where its lift is best at your height | `xp_gliding/markers/toggle` |
-| Look at the clouds from above | The camera 20 km above the highest cloud top at the glider, looking straight down, with the glider's nose up the screen, following it, and a glider shape in the middle where it is. With *Training markers* on it also shows the thermals around (see [X-Plane's sky](#x-planes-sky)). Choose it again, or another view, to come back. Not in VR or in a replay | `xp_gliding/view/from_above` |
+| Look at the clouds from above | The camera 20 km above the highest cloud top at the glider, looking straight down, with the glider's nose up the screen, following it, and a glider shape in the middle where it is. With *Training markers* on it also shows the thermals around (see [X-Plane's sky](#x-planes-sky)), and with a mountain wave its band marks, as diamonds. Choose it again, or another view, to come back. Not in VR or in a replay | `xp_gliding/view/from_above` |
 | Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts. Not in X-Plane's sky | `xp_gliding/airstart/near_cloud` |
 
 **Kind of flight and Day**

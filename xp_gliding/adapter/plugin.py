@@ -409,6 +409,7 @@ DATAREFS = (
     ("view/thermals_record_us", "sky_view", "overview.record_us", "f", 0),
     ("view/thermals_choose_us", "sky_view", "overview.choose_us", "f", 0),
     ("view/thermals_check", "sky_view", "overview.check", "i", 1),  # 1: the first one drawn straight too
+    ("view/bands_count", "sky_view", "overview.bands", "i", 0),  # the wave's band marks on it
     # X-Plane's sky, the third kind of flight: 0 not chosen, 1-3 low, medium, high (a setting).
     ("xpsky_level", "settings", "xpsky_level", "i", 1),
     ("span_m", "injector", "geometry.span_m", "f", 0),
@@ -2122,24 +2123,29 @@ class PythonInterface:
         ids = {id(t) for key, ts in field._tiles.items() if key[0] == SPOT_KEY or key == INHERIT_KEY for t in ts}
         return (lambda th: id(th) in ids) if ids else None
 
-    def update_overview(self, s):
+    def update_overview(self, s, thermals, waves, wave_ms):
         """The thermals on the view from above, chosen again (`engine/overview.py`), halfway up the
         layer, and drawn on a plane where their clouds are: in X-Plane's sky under cumulus, at
         X-Plane's cloud base, which stays at its height over any ground (a plane that rose with the
         ground under the glider moved the marks against the clouds on the screen: ChatGPT's audit,
         2026-12-03); else at the field's top over the glider's ground. Each thermal is read halfway up
-        its own layer, not over the glider's ground (Gemini's audit, 2026-12-03)."""
+        its own layer, not over the glider's ground (Gemini's audit, 2026-12-03). With the wave's band
+        marks on (waves), those too, at the glider's height; with no thermals, on a plane there."""
         injector = self.injector
         field = injector.field
         view = self.sky_view.overview
         t0 = time.perf_counter()
-        ground_m = s.msl_m - s.agl_m
-        top_m = field.config.sky.cloud_base_zzi * injector.zi_now_m
-        marks = sky_overview.choose(field, injector.frame, injector.drift, s.lat, s.lon, top_m,
-                                    s.sky_t_s, injector.wstar_ms, self.sky_zi_m, self.spot_test(field))
-        base_m = None if injector.plan is None else injector.plan.base_msl_m
-        plane_m = ground_m + top_m if base_m is None else base_m
-        view.set_marks(marks, LocalFrame(s.lat, s.lon), plane_m, field.config.range_m)
+        marks, plane_m, range_m = [], s.msl_m, None
+        if thermals:
+            ground_m = s.msl_m - s.agl_m
+            top_m = field.config.sky.cloud_base_zzi * injector.zi_now_m
+            marks = sky_overview.choose(field, injector.frame, injector.drift, s.lat, s.lon, top_m,
+                                        s.sky_t_s, injector.wstar_ms, self.sky_zi_m, self.spot_test(field))
+            base_m = None if injector.plan is None else injector.plan.base_msl_m
+            plane_m = ground_m + top_m if base_m is None else base_m
+            range_m = field.config.range_m
+        bands = sky_overview.wave_bands(injector.wave, s.lat, s.lon, s.msl_m, wave_ms) if waves else []
+        view.set_marks(marks, LocalFrame(s.lat, s.lon), plane_m, range_m, bands)
         view.choose_us = (time.perf_counter() - t0) * 1e6
         view.show()
 
@@ -2430,7 +2436,9 @@ class PythonInterface:
         wave_marks = active and st.markers_enabled and st.wave_ms > 0.0 and self.injector.wave.active
         if not wave_marks and self.markers.bands:
             self.markers.clear_wave()
-        overview = markers and self.sky_view.on  # the thermals on the view from above
+        # The thermals and the wave's band marks on the view from above.
+        thermals_seen = markers and self.injector.field is not None
+        overview = (thermals_seen or wave_marks) and self.sky_view.on
         if not overview and self.sky_view.overview.marks is not None:
             self.sky_view.overview.hide()
             self.next_overview = 0.0  # drawn at once when back
@@ -2540,9 +2548,9 @@ class PythonInterface:
             self.next_wave_marks = now + SLOW_PERIOD_S
             self.markers.set_ring_height(st.marker_ring)
             self.markers.update_wave(self.injector.wave, st.wave_ms, s, s.msl_m)
-        elif overview and now >= self.next_overview and self.injector.field is not None:
+        elif overview and now >= self.next_overview:
             self.next_overview = now + sky_overview.PERIOD_S
-            self.update_overview(s)
+            self.update_overview(s, thermals_seen, wave_marks, st.wave_ms)
         self.injector.step(s, self.out)
         self.io.apply(self.out)
         self.status.active = 1

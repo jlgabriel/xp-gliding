@@ -753,6 +753,57 @@ def test_the_wave_lifts_in_its_band_and_its_markers_line_the_bands(plugin):
     assert dataref(xp, "wave/marks") == 0 and not xp.instances and dataref(xp, "wave/active") == 0
 
 
+def test_the_view_from_above_shows_the_waves_band_marks(plugin):
+    """Juan Luis, 2026-12-12, flying the wave over Bishop on the view from above: "puedes hacer que
+    se vean aca las columnas". With the markers on and our thermals off, the band marks are drawn
+    on it as diamonds, at the glider's height, with no thermals' range circle; gone with the wave."""
+    from xp_gliding.engine import wave as wv
+    pi, xp, data = plugin
+    windows = fake_windows(xp)
+    data["sim/graphics/view/field_of_view_deg"] = 60.0
+    calls = []
+    xp.CursorDefault = "cursor"
+    xp.transformPush = xp.transformPop = lambda: None
+    xp.transformTranslate = xp.transformScale = lambda x, y: None
+    xp.transformRotate = lambda x, y, angle: None
+    xp.polygon = lambda color, points: calls.append(("polygon", color, points))
+    xp.lineLoopWithWidth = lambda color, width, points: calls.append(("loop", color, width, points))
+    xp.bringWindowToFront = lambda wid: None
+    xp.beginRetainedDrawing = lambda: calls.append(("begin",))
+    xp.endRetainedDrawing = lambda: 1
+    xp.drawRetained = xp.destroyRetainedDrawing = lambda d: None
+    dataref(xp, "thermals_enabled", 0)
+    dataref(xp, "markers_enabled", 1)
+    data["sim/weather/aircraft/wind_speed_kts"] = [30.0] * 13
+    data["sim/weather/aircraft/wind_direction_degt"] = [250.0] * 13
+    model = wv.Wave(wv.SIERRA_BISHOP)
+    model.set_wind(30.0 * wv.KT_TO_MS * 0.94, 30.0 * wv.KT_TO_MS * 0.34)
+    mid, x = 0.5 * model.length_m, model.band_x(0)
+    lat, lon = model.frame.to_latlon(mid * model.axis_e + x * model.down_e, mid * model.axis_n + x * model.down_n)
+    data.update({"sim/flightmodel/position/latitude": lat, "sim/flightmodel/position/longitude": lon,
+                 "sim/flightmodel/position/elevation": 4500.0, "sim/flightmodel/position/y_agl": 3250.0})
+    dataref(xp, "wave_ms", 3.0)
+    for _ in range(3):
+        frame(pi, data)
+    assert dataref(xp, "wave/active") == 1
+    view(xp)
+    overview_frame(pi, data)
+    bands = dataref(xp, "view/bands_count")
+    assert bands == len(model.band_marks(mid, 4500.0, 3.0)) and bands >= 9
+    assert dataref(xp, "view/thermals_count") == 0 and dataref(xp, "view/thermals_shown") == 1
+    assert pi.sky_view.overview.marks[2] == pytest.approx(4500.0)  # the plane at the glider's height
+    wid, (_, _, draw) = max(windows.items())
+    calls.clear()
+    draw(wid, None)
+    assert not pi.sky_view.overview.failed
+    assert not [c for c in calls if c[0] == "loop"]  # no thermals: no range circle, no rings
+    diamonds = [c for c in calls if c[0] == "polygon" and len(c[2]) == 4]
+    assert len(diamonds) == 2 * bands  # rim, then its strength's colour
+    dataref(xp, "wave_ms", 0.0)
+    overview_frame(pi, data)
+    assert dataref(xp, "view/bands_count") == 0 and dataref(xp, "view/thermals_shown") == 0
+
+
 def wave_line(xp):
     menu = xp.menus["Mountain wave"]
     return next(name for name, _ in menu["items"] if name.startswith("Wave:"))
@@ -4809,13 +4860,13 @@ def test_the_view_from_above_draws_the_thermals_at_x_planes_cloud_base_over_any_
     map_in_use(env)
     planes, drawn = [], []
     overview = pi.sky_view.overview
-    monkeypatch.setattr(type(overview), "set_marks", lambda self, marks, anchor, plane_m, range_m:
+    monkeypatch.setattr(type(overview), "set_marks", lambda self, marks, anchor, plane_m, range_m, bands=():
                         (planes.append(plane_m), drawn.append(len(marks))))
     monkeypatch.setattr(type(overview), "show", lambda self: None)
     s = pi.state
     for ground in (1116.0, 1900.0, 2100.0, 400.0):
         state = types.SimpleNamespace(lat=s.lat, lon=s.lon, sky_t_s=s.sky_t_s, agl_m=600.0, msl_m=ground + 600.0)
-        pi.update_overview(state)
+        pi.update_overview(state, True, False, 0.0)
     assert planes == [pytest.approx(2500.0)] * 4
     # And the same thermals over any ground: read over the glider's, none was drawn over 1900 m and
     # 2100 m, the thermals read above their cloud base (Gemini's audit, 2026-12-03).

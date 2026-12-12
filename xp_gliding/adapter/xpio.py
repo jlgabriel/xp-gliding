@@ -488,6 +488,8 @@ OVERVIEW_COLORS = ((0.55, 0.85, 1.0, 1.0), (1.0, 0.84, 0.08, 1.0), (1.0, 0.49, 0
 OVERVIEW_RIM = (0.0, 0.0, 0.0, 0.8)
 OVERVIEW_RANGE = (1.0, 1.0, 1.0, 0.5)  # the field's range: no thermal is loaded beyond it
 OVERVIEW_MIN_PX = 5.0  # a core drawn at least this wide (radius): at 20 km up one is a pixel or two
+OVERVIEW_BAND_M = 250.0  # a wave band mark's diamond, centre to corner, on the ground (500 looked big: Juan Luis, 2026-12-12)
+OVERVIEW_BAND_PX = 6.0  # and at least this on the screen
 
 
 class ThermalOverview:
@@ -501,6 +503,8 @@ class ThermalOverview:
     does; each frame only moves that drawing to where that place is now and turns it with the
     heading: four reads and a few sums however many thermals. A cloud spot's thermal is a disc,
     one of the field's a ring, both in their strength's colour; the field's range a faint circle.
+    The mountain wave's band marks are diamonds in their strength's colour, drawn with the
+    thermals or alone (`overview.wave_bands`).
 
     A failure only loses the thermals on the view, said once in the log."""
 
@@ -509,7 +513,7 @@ class ThermalOverview:
         self.log = log
         self.window = None
         self.failed = False
-        self.marks = None  # what to draw: marks, the anchor's LocalFrame, the plane's height, range
+        self.marks = None  # what to draw: marks, the anchor's LocalFrame, the plane's height, range, bands
         self._version = 0
         self._drawn = None  # (version, scale) of the retained drawing
         self._drawing = None
@@ -520,19 +524,22 @@ class ThermalOverview:
         self.record_us = 0.0
         self.choose_us = 0.0  # the plugin's choice of them, the last
         self.count = self.spots = 0  # thermals drawn, and of them a cloud spot's
+        self.bands = 0  # the wave's band marks drawn
         self.check = 0  # 1: the first mark also drawn straight, a white cross (dataref, for checks)
 
     @property
     def shown(self):
         return self.window is not None
 
-    def set_marks(self, marks, anchor, plane_msl_m, range_m):
+    def set_marks(self, marks, anchor, plane_msl_m, range_m, bands=()):
         """New marks, metres from `anchor` (a `geo.LocalFrame` at the glider when chosen), on a
-        level plane at plane_msl_m; range_m: the field's, around the anchor."""
-        self.marks = (marks, anchor, plane_msl_m, range_m)
+        level plane at plane_msl_m; range_m: the field's, around the anchor (None: no thermals, no
+        circle); bands: the wave's band marks (`overview.Band`), metres from the same anchor."""
+        self.marks = (marks, anchor, plane_msl_m, range_m, bands)
         self._version += 1
         self.count = len(marks)
         self.spots = sum(1 for m in marks if m.spot)
+        self.bands = len(bands)
 
     def show(self):
         if self.window is not None or self.failed:
@@ -563,7 +570,7 @@ class ThermalOverview:
     def hide(self):
         self.marks = None
         self._version += 1
-        self.count = self.spots = 0
+        self.count = self.spots = self.bands = 0
         if self.window is not None:
             window, self.window = self.window, None
             try:
@@ -595,10 +602,16 @@ class ThermalOverview:
             xp.destroyRetainedDrawing(self._drawing)
             self._drawing = None
         colors, rim, ring = self._colors
-        marks, _, _, range_m = self.marks
+        marks, _, _, range_m, bands = self.marks
         xp.beginRetainedDrawing()
         try:
-            xp.lineLoopWithWidth(ring, 1.5, overview.circle(0.0, 0.0, range_m * scale, 96))
+            if range_m is not None:
+                xp.lineLoopWithWidth(ring, 1.5, overview.circle(0.0, 0.0, range_m * scale, 96))
+            r = max(OVERVIEW_BAND_PX, OVERVIEW_BAND_M * scale)
+            for b in sorted(bands, key=lambda b: b.strength):
+                x, y = b.de_m * scale, b.dn_m * scale
+                xp.polygon(rim, overview.diamond(x, y, r + 2.0))
+                xp.polygon(colors[b.strength], overview.diamond(x, y, r))
             for m in sorted(marks, key=lambda m: (m.spot, m.strength)):  # discs and strong ones on top
                 x, y = m.de_m * scale, m.dn_m * scale
                 r = max(OVERVIEW_MIN_PX, m.r1_m * scale)
@@ -618,7 +631,7 @@ class ThermalOverview:
             return
         try:
             t0 = time.perf_counter()
-            marks, anchor, plane_m, _ = self.marks
+            marks, anchor, plane_m, _, _ = self.marks
             left, top, right, bottom = xp.getWindowGeometry(windowID)
             v = self.view
             scale = overview.px_per_m(right - left, xp.getDataf(self._fov), v.alt_m - plane_m)

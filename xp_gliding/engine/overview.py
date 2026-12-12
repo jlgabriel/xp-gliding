@@ -26,6 +26,11 @@ the plane against the camera's.
 Each thermal is where it is over the ground now: the field is in the air's frame, so through the
 drift, as the markers do.
 
+The mountain wave's band marks are drawn on it too, with the markers on, whether or not our thermals
+are (Juan Luis, 2026-12-12, flying the wave over Bishop from above: "puedes hacer que se vean aca
+las columnas"): the same marks as the markers' (`band_marks` of the wave in use), at the glider's
+height, fixed to the ground as the wave is (`wave_bands`).
+
 Pure Python: no `xp`.
 """
 
@@ -73,6 +78,38 @@ def choose(field, frame, drift, lat, lon, top_m, t, wstar, zi, is_spot=None):
         de, dn = here.to_enu(*drift.to_ground(th.lat, th.lon))
         marks.append(Mark(de, dn, m.r1_m, strength_class(m.core_ms), bool(is_spot is not None and is_spot(th))))
     return marks
+
+
+class Band:
+    """One of the wave's band marks on the view: metres east and north of the glider at the choice,
+    and its strength class (`markers.strength_class` of the lift there)."""
+
+    __slots__ = ("de_m", "dn_m", "strength")
+
+    def __init__(self, de_m, dn_m, strength):
+        self.de_m = de_m
+        self.dn_m = dn_m
+        self.strength = strength
+
+
+def wave_bands(wave, lat, lon, msl_m, peak_ms):
+    """The wave's band marks around the glider at (lat, lon) and msl_m, as the training markers
+    place them (`band_marks`, stage 1's `Wave` or the terrain's `TerrainWave`); none with no wave."""
+    if wave is None or not wave.active or peak_ms <= 0.0 or wave.frame is None:
+        return []
+    e, n = wave.frame.to_enu(lat, lon)
+    marks = wave.band_marks(e * wave.axis_e + n * wave.axis_n, msl_m, peak_ms, e * wave.down_e + n * wave.down_n)
+    here = LocalFrame(lat, lon)
+    bands = []
+    for _, me, mn, w in marks:
+        de, dn = here.to_enu(*wave.frame.to_latlon(me, mn))
+        bands.append(Band(de, dn, strength_class(w)))
+    return bands
+
+
+def diamond(cx, cy, r):
+    """A diamond's corners, clockwise with y up: a band mark, unlike a thermal's round one."""
+    return [(cx, cy + r), (cx + r, cy), (cx, cy - r), (cx - r, cy)]
 
 
 def typical_core(field, frame, drift, lat, lon, top_m, t, wstar, zi, is_spot=None):
