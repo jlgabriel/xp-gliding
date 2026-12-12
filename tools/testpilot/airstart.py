@@ -14,6 +14,7 @@ the plugin. License: GPL-3.0-or-later.
 """
 
 import argparse
+import math
 import os
 import sys
 import time
@@ -74,10 +75,25 @@ def calm_clear_weather(lat, lon, elev_m):
     return weather(lat, lon, elev_m)
 
 
+def set_airspeed(api, tas_ms, heading):
+    """Set the glider's velocity to tas_ms true airspeed along heading (deg true), level, plus the
+    wind X-Plane has at the glider. The Flight Initialization API takes its speed over the ground
+    along the heading, not through the air (seen 2026-12-12 in X-Plane 12.4.4: 31.5 m/s asked into
+    a 23 m/s headwind gave 54 m/s true, and the glider zoomed); in calm air the two are the same."""
+    wind_x = api.get("sim/weather/aircraft/wind_now_x_msc")  # m/s toward the east
+    wind_z = api.get("sim/weather/aircraft/wind_now_z_msc")  # m/s toward the south
+    h = math.radians(heading)
+    api.set("sim/flightmodel/position/local_vx", tas_ms * math.sin(h) + wind_x)
+    api.set("sim/flightmodel/position/local_vy", 0.0)
+    api.set("sim/flightmodel/position/local_vz", -tas_ms * math.cos(h) + wind_z)
+
+
 def air_start(api, msl_m, kmh, heading, lat=KHOB[0], lon=KHOB[1], wx=None, hour=12.0,
               day_of_year=DAY_OF_YEAR, thermal_ms=0.0, settle_s=15.0, aircraft=ASK21,
               payload_kg=PAYLOAD_KG):
-    """Start the ASK 21 in the air. wx: weather() result or "use_real_weather"
+    """Start the ASK 21 in the air at kmh true airspeed along heading, whatever the wind (the
+    speed is set again through the air once the flight has loaded: set_airspeed). wx: weather()
+    result or "use_real_weather"
     (default: calm and clear at KHOB). thermal_ms is written to the regional
     native thermal rate once the flight has loaded (None: left alone). Once the
     datarefs appear, the sim is paused for settle_s so scenery and plugins finish
@@ -108,7 +124,10 @@ def air_start(api, msl_m, kmh, heading, lat=KHOB[0], lon=KHOB[1], wx=None, hour=
         if settle_s > 0.0:
             api.command("sim/operation/pause_on")
             time.sleep(settle_s)
+            set_airspeed(api, kmh / 3.6, heading)  # the wind at the glider is X-Plane's by now
             api.command("sim/operation/pause_off")
+        else:
+            set_airspeed(api, kmh / 3.6, heading)
         return
     raise TimeoutError("flight did not load within 60 s")
 
@@ -116,7 +135,7 @@ def air_start(api, msl_m, kmh, heading, lat=KHOB[0], lon=KHOB[1], wx=None, hour=
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Start the ASK 21 in the air over KHOB")
     parser.add_argument("--msl", type=float, default=2800.0, help="altitude (m MSL)")
-    parser.add_argument("--kmh", type=float, default=90.0, help="initial airspeed (km/h)")
+    parser.add_argument("--kmh", type=float, default=90.0, help="initial true airspeed (km/h)")
     parser.add_argument("--heading", type=float, default=0.0, help="true heading (deg)")
     args = parser.parse_args(argv)
     api = XPlaneWebAPI(timeout=30.0)
