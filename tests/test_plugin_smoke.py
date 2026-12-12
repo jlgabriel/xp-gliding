@@ -2158,7 +2158,7 @@ def test_the_menu_shows_the_current_choices(plugin):
 # order ("-" a separator), each switch's label, menu, command and setting, and each set of
 # choices' labels and values.
 MENU_TREE = {
-    "XP-Gliding": ["Enabled", "Training markers", "Look at the clouds from above",
+    "XP-Gliding": ["Enabled", "Oxygen for the pilot", "Training markers", "Look at the clouds from above",
                    "Put me near a cloud", "-",
                    "Kind of flight", "Day", "Thermals", "Mountain wave", "Clouds", "Instruments", "Aerotow", "Winch", "-",
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
@@ -2170,8 +2170,7 @@ MENU_TREE = {
                  "Sky moves with the wind at the clouds",
                  "Cloud base from X-Plane's weather"],
     "Mountain wave": ["None", "Weak: 1 m/s", "2 m/s", "3 m/s", "4 m/s", "Strong: 6 m/s", "-",
-                      "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)",
-                      "Oxygen for the pilot", "-",
+                      "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)", "-",
                       "Wave: none chosen"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
     "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
@@ -2184,7 +2183,7 @@ MENU_SWITCHES = (
     ("Thermals", "Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
     ("Wave from X-Plane's weather (trial)", "Mountain wave", "xp_gliding/wave/weather/toggle", "wave_weather"),
     ("Wave over any terrain (trial)", "Mountain wave", "xp_gliding/wave/terrain/toggle", "wave_terrain"),
-    ("Oxygen for the pilot", "Mountain wave", "xp_gliding/oxygen/toggle", "oxygen_enabled"),
+    ("Oxygen for the pilot", "XP-Gliding", "xp_gliding/oxygen/toggle", "oxygen_enabled"),
     ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),
     ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),
     ("Thermals follow the wind", "Thermals", "xp_gliding/wind/toggle", "wind_enabled"),

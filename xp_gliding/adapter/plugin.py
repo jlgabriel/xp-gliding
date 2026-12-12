@@ -961,6 +961,7 @@ class PythonInterface:
         top = self.menu = xp.createMenu("XP-Gliding", xp.findPluginsMenu(), self.menu_item, None, None)
         self.menus.append(top)
         switch(top, "enabled")  # item 0, whose name says when the plugin stopped on an error
+        switch(top, "oxygen_enabled")  # at hand in flight, off at every new one (Juan Luis, 2026-12-12)
         switch(top, "markers_enabled")
         self.sky_view_item = xp.appendMenuItemWithCommand(top, SKY_VIEW_LABEL, self.sky_view_cmd)
         xp.appendMenuItemWithCommand(top, "Put me near a cloud", self.near_cloud_cmd)
@@ -987,13 +988,13 @@ class PythonInterface:
         for attr in ("edge_enabled", "lean_enabled", "wind_at_clouds", "weather_base_enabled"):
             switch(menu, attr)
 
-        # The mountain wave: its strength (None: no wave), and the pilot's oxygen, which its heights need.
+        # The mountain wave: its strength (None: no wave). The pilot's oxygen, which its heights need, is
+        # in the top menu.
         _, menu = submenu(top, WAVE_TITLE, self.on_choice)
         options(menu, "wave_ms", titled["wave_ms"][1])
         xp.appendMenuSeparator(menu)
         switch(menu, "wave_weather")
         switch(menu, "wave_terrain")
-        switch(menu, "oxygen_enabled")
         xp.appendMenuSeparator(menu)
         self.wave_item = (menu, xp.appendMenuItem(menu, WAVE_NONE_LINE, None))  # what the wave is, greyed
         xp.enableMenuItem(menu, self.wave_item[1], 0)
