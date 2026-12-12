@@ -76,6 +76,7 @@ SPREAD_AT_M = 30e3
 SPREAD_SHARE = (SPREAD_M / STRIP_SPACING_M) ** 2 * STRIP_DX_M / (2.0 * SPREAD_AT_M)  # to each side, a probe
 BAND_SIDE_STRIPS = 3  # band marks on this many strips each side of the glider's
 BAND_REACH_M = 30e3  # within this along the wind of the glider
+LEE_SHARE = 0.5  # a trapped wave marked only past the range's face: ground below half its height over the valleys
 
 
 def smooth(values, dx, sigma):
@@ -144,7 +145,7 @@ class Strip:
     """
 
     __slots__ = ("offset_m", "x0", "dx", "n", "heights", "h_trap", "rise_re", "rise_im", "k", "decay_m",
-                 "trap_re", "trap_im", "valid")
+                 "trap_re", "trap_im", "valid", "crest_i", "lee_i")
 
     def __init__(self, offset_m, x0, heights, dx=STRIP_DX_M):
         self.offset_m = offset_m
@@ -157,6 +158,8 @@ class Strip:
         self.n = len(filled)
         self.heights = filled
         self.h_trap = smooth(filled, dx, TRAPPED_SMOOTH_M)
+        self.crest_i = max(range(self.n), key=self.h_trap.__getitem__)  # its highest ground
+        self.lee_i = None  # where the range's face is behind it (`set_lee`)
         # The rising wave's analytic slope h' + i H[h'], divided by SLOPE_FULL and held at 1.
         h = smooth(filled, dx, RISING_SMOOTH_M)
         n = self.n
@@ -171,6 +174,13 @@ class Strip:
         self.k = None
         self.decay_m = None
         self.trap_re = self.trap_im = None
+
+    def set_lee(self, ref_msl_m):
+        """The first probe downwind of the strip's highest ground where the ground has come down below
+        LEE_SHARE of the way from ref_msl_m (the valleys') to it: past the range's face."""
+        top = self.h_trap[self.crest_i]
+        limit = ref_msl_m + LEE_SHARE * (top - ref_msl_m)
+        self.lee_i = next((i for i in range(self.crest_i + 1, self.n) if self.h_trap[i] <= limit), self.n)
 
     def set_mode(self, k, decay_m):
         """This strip's trapped train alone (`set_trains` of one strip)."""
@@ -433,6 +443,8 @@ class TerrainWave:
                      min(plan.count, int((REF_REACH_M - plan.x0) / STRIP_DX_M) + 1))
         ground = sorted(s.heights[i] for s in valid for i in near)
         self.ref_msl_m = ground[int(REF_SHARE * (len(ground) - 1))]
+        for strip in valid:
+            strip.set_lee(self.ref_msl_m)
         upwind = int(round(-plan.x0 / STRIP_DX_M))
         self.crest_msl_m = max(max(s.h_trap[:upwind + 1]) for s in valid)
         self._air_key = None
@@ -588,7 +600,12 @@ class TerrainWave:
     def band_marks(self, s, msl_m, peak_ms, x=0.0):
         """((plan, strip, probe), e, n, w): the bands' best lines at msl_m, as the lift's peaks along each
         strip within BAND_SIDE_STRIPS of the glider's (s across) and BAND_REACH_M of it along the wind
-        (x), where they lift at least BAND_MARK_MIN_MS. e, n in the plan's frame; the slope fade left out."""
+        (x), where they lift at least BAND_MARK_MIN_MS. e, n in the plan's frame; the slope fade left out.
+
+        A trapped wave's marks only past the range's face (`Strip.set_lee`): the bands over the range
+        itself come from its broken slopes, zigzag across the strips and were taken for thermal
+        columns (Juan Luis's flight at Bishop, 2026-12-12); their lift stays, unmarked. The rising
+        wave's best line leans upwind with height, so all of its are kept."""
         if not self.active or peak_ms <= 0.0 or not self.strips:
             return []
         z = msl_m - self.ref_msl_m
@@ -603,6 +620,8 @@ class TerrainWave:
         for j in range(max(0, centre - BAND_SIDE_STRIPS), min(len(self.strips), centre + BAND_SIDE_STRIPS + 1)):
             strip = self.strips[j]
             lo = max(1, int((x - BAND_REACH_M - strip.x0) / strip.dx))
+            if self.kind == "trapped" and strip.lee_i is not None:
+                lo = max(lo, strip.lee_i)
             hi = min(strip.n - 2, int((x + BAND_REACH_M - strip.x0) / strip.dx) + 1)
             if hi <= lo:
                 continue

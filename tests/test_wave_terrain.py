@@ -486,3 +486,31 @@ def test_bishops_main_band_runs_straight_over_the_real_ground():
         assert np.abs(x - np.polyval(np.polyfit(s, x, 1), s)).max() < 500.0
         assert np.abs(np.diff(x)).max() < 1500.0
         assert w.max() > 2.0
+
+
+def test_trapped_bands_are_marked_only_past_the_ranges_face():
+    """Hand flight 2026-12-12: the marks over the Sierra's high ground, upwind of its east face, were
+    taken for thermal columns. Over the Bishop grid, wind from 250 at 4500 m: no mark over the range
+    (every one past its strip's face, LEE_SHARE of the way down from its highest ground to the
+    valleys'), none over the high plateau 17-24 km upwind that was marked before; the lift there is
+    left as it was."""
+    ground = grid_ground("bishop")
+    to = math.radians(70.0)
+    kt = [10, 18, 26, 32, 38, 44, 50]
+    winds = ([ft * 0.3048 for ft in (5000, 8000, 11000, 13000, 16000, 20000, 25000)],
+             [v * 0.514444 * math.sin(to) for v in kt], [v * 0.514444 * math.cos(to) for v in kt])
+    wave = wt.TerrainWave()
+    plan = surveyed(wave, 37.35, -118.45, ground, winds=winds)
+    marks = wave.band_marks(0.0, 4500.0, 3.0, 0.0)
+    assert marks
+    for (_, j, i), me, mn, _ in marks:
+        strip = wave.strips[j]
+        top = strip.h_trap[strip.crest_i]
+        assert i >= strip.lee_i > strip.crest_i
+        assert strip.h_trap[strip.lee_i] <= wave.ref_msl_m + wt.LEE_SHARE * (top - wave.ref_msl_m)
+        assert me * plan.down_e + mn * plan.down_n > -16e3
+    plateau = np.arange(-24e3, -16e3, 250.0)
+    lift = [wave.w_at(x, 0.0, 4500.0, 3000.0, 3.0) for x in plateau]  # over the plateau: still the wave's
+    for strip in wave.strips:
+        strip.lee_i = None
+    assert max(lift) > 1.5 and lift == [wave.w_at(x, 0.0, 4500.0, 3000.0, 3.0) for x in plateau]
