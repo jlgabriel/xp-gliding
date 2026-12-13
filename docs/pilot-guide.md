@@ -283,7 +283,7 @@ Smooth lift in bands in the lee of a ridge, with the wind across it, flown strai
 | Item | What it does | Command |
 | --- | --- | --- |
 | Treat this aircraft as a glider | For a motor glider: the plugin acts on the aircraft loaded, with its engine running or not, and remembers it by its file. Ticked and greyed out for a glider | `xp_gliding/aircraft/glider/toggle` |
-| Read X-Plane's weather (X-Plane's sky, first step) | Reads the weather set in X-Plane and says back what it understood, in the two greyed lines above the menu's last one, with a short spoken line: whether it suits [X-Plane's sky](#x-planes-sky), or what to change. It changes nothing, in any kind of flight | `xp_gliding/xpsky/read` |
+| Read X-Plane's weather (X-Plane's sky, first step) | Reads the weather set in X-Plane and says back what it understood, in the two greyed lines above the menu's last one, with a short spoken line: whether it suits the kind of flight you are in, or what to change. In [X-Plane's sky](#x-planes-sky) it checks the weather against that mode's conditions. In a normal flight it asks only for no rain and none of X-Plane's cumulus, since the plugin draws its own, and adds when the weather would also suit X-Plane's sky. It changes nothing, in any kind of flight | `xp_gliding/xpsky/read` |
 
 Markers appear for up to 20 thermals within 3 km with at least 1.5 m/s at the core. The colour shows the lift at the core at your height: pale below 2 m/s, yellow from 2, orange from 3, and red from 4.
 

@@ -3463,6 +3463,7 @@ def test_reading_xplanes_weather_says_it_back_and_checks_it(plugin):
     frame(pi, data)  # active: the guard saves 0.62 m/s and holds X-Plane's rate at 0
     assert data["sim/weather/region/thermal_rate_ms"] == 0.0
     assert sky_lines(xp)[0] == "X-Plane's weather: not read yet"
+    pi.settings.xpsky_level = 2  # the check of X-Plane's sky; a normal flight's is tested below
     read_sky(xp)
     assert dataref(xp, "xpsky/reads") == 1
     assert dataref(xp, "xpsky/base_agl_m") == pytest.approx(2500.0 - 1116.0)
@@ -3484,6 +3485,34 @@ def test_reading_xplanes_weather_says_it_back_and_checks_it(plugin):
     assert pi.xpsky.check.startswith("To change: rain 30%: set none (thermals stop above 5%); cumulus cover 80%")
     assert sky_lines(xp)[0] == "Cumulus 80%, base 1384 m AGL; wind 15 kt from 270; rate 122 ft/min; rain 30%"
     assert "2 things to change" in spoken[-1]
+
+
+def test_reading_xplanes_weather_in_a_normal_flight_checks_it_for_a_normal_flight(plugin):
+    """In a normal flight the plugin draws its own clouds, so the reading does not ask for the
+    cumulus layer X-Plane's sky needs: a pilot set one on reading that (forum, 2026-12-13)."""
+    pi, xp, data = plugin
+    spoken = []
+    xp.speakString = spoken.append
+    assert not pi.settings.xpsky_level
+    data["sim/weather/region/temperature_altitude_msl_m"] = [k * 1000.0 for k in range(13)]
+    data["sim/weather/aircraft/temperatures_aloft_deg_c"] = [20.0 - 6.5 * k for k in range(13)]
+    data["sim/weather/aircraft/dewpoint_deg_c"] = [5.0 - 2.0 * k for k in range(13)]
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [0.0, 0.0, 0.0]
+    frame(pi, data)
+    read_sky(xp)
+    assert sky_lines(xp)[1] == "Fits a normal flight"
+    assert spoken[-1] == "XP-Gliding: weather read, it fits a normal flight"
+    assert dataref(xp, "xpsky/issues") == 1  # X-Plane's sky's own count, as published
+    data["sim/weather/aircraft/cloud_type"] = [2.0, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_coverage_percent"] = [0.4, 0.0, 0.0]
+    data["sim/weather/aircraft/cloud_base_msl_m"] = [2500.0, 4876.8, 7315.2]
+    data["sim/weather/aircraft/cloud_tops_msl_m"] = [3500.0, 6096.0, 8534.4]
+    read_sky(xp)
+    check = sky_lines(xp)[1]
+    assert check == "For a normal flight: leave out X-Plane's cumulus (they mark no thermal) ..."
+    assert len(check) <= 80
+    assert pi.xpsky.check.endswith("; or fly it in X-Plane's sky, which it fits")
+    assert spoken[-1] == "XP-Gliding: weather read, 1 thing to change, see the menu"
 
 
 def test_the_view_from_above_follows_the_glider_over_the_clouds_and_comes_back(plugin):

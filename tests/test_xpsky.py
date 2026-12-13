@@ -59,6 +59,13 @@ def test_no_cumulus_is_a_blue_day_with_espys_base():
     assert day.espy_agl_m == pytest.approx(1425.0, abs=30.0)  # E1: 2537 m MSL over 1112 m
     assert "a blue day" in day.describe()
     assert day.issues() == ["no cumulus layer: set one"]
+    assert day.normal_issues() == []  # a normal flight draws its own clouds
+
+
+def test_a_normal_flight_asks_for_no_cumulus_and_no_rain():
+    assert Day(weather(CUMULUS)).normal_issues() == ["leave out X-Plane's cumulus (they mark no thermal)"]
+    assert Day(weather((1.0, 0.8, 4000.0, 4500.0))).normal_issues() == []  # other layers only shade
+    assert Day(weather(rain=0.2)).normal_issues() == ["rain 20%: set none (thermals stop above 5%)"]
 
 
 def test_cover_outside_the_range_is_said():

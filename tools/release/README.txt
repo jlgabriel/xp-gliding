@@ -144,7 +144,8 @@ THE MENU (Plugins > XP-Gliding)
     cable break to practise if you like.
 - Treat this aircraft as a glider: for a motor glider, remembered by its file.
 - Read X-Plane's weather: says what the plugin understood of the weather
-  set in X-Plane, in the two greyed lines under it.
+  set in X-Plane, in the two greyed lines under it, and whether it suits
+  the kind of flight you are in.
 - The two switches about the wind are best left off.
 
 Your choices are saved for the next session.

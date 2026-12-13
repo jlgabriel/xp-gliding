@@ -218,6 +218,19 @@ class Day:
                        f"({', '.join(layer.kind for layer in others)}): keep only the cumulus")
         return out
 
+    def normal_issues(self):
+        """What to change in X-Plane's weather for a normal flight, where XP-Gliding draws its own
+        clouds; empty if it fits. Other cloud layers fit: they only take some sun away."""
+        w = self.weather
+        out = []
+        if w.problems:
+            out.append("could not read " + ", ".join(w.problems) + ": check the weather window")
+        if self.rain:
+            out.append(f"rain {w.rain * 100:.0f}%: set none (thermals stop above {RAIN_OFF * 100:.0f}%)")
+        if not self.blue:
+            out.append("leave out X-Plane's cumulus (they mark no thermal)")
+        return out
+
     def describe(self):
         """The day in a few words: the clouds, the wind and the thermal rate, as set."""
         w = self.weather

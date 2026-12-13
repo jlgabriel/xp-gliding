@@ -1504,8 +1504,11 @@ class PythonInterface:
     def read_sky(self):
         """The command: the pilot's weather read and said back, with a short spoken line."""
         day = self.read_day()
-        issues = day.issues()
-        said = "it fits" if not issues else f"{len(issues)} thing{'s' if len(issues) > 1 else ''} to change, see the menu"
+        if self.settings.xpsky_level:
+            issues, fits = day.issues(), "it fits"
+        else:
+            issues, fits = day.normal_issues(), "it fits a normal flight"
+        said = fits if not issues else f"{len(issues)} thing{'s' if len(issues) > 1 else ''} to change, see the menu"
         xp.speakString(f"XP-Gliding: weather read, {said}")
 
     def read_day(self):
@@ -1526,8 +1529,17 @@ class PythonInterface:
         r.issues = len(issues)
         r.text = day.describe()
         r.brief = day.brief()
-        r.check = ("Fits X-Plane's sky as it starts" if not issues
-                   else "To change: " + "; ".join(issues))
+        if self.settings.xpsky_level:
+            r.check = ("Fits X-Plane's sky as it starts" if not issues
+                       else "To change: " + "; ".join(issues))
+        else:
+            # A normal flight draws its own clouds: what X-Plane's sky would ask, such as a cumulus
+            # layer, is not to be set here (a pilot set one on reading it, forum 2026-12-13).
+            normal = day.normal_issues()
+            r.check = ("Fits a normal flight" if not normal
+                       else "For a normal flight: " + "; ".join(normal))
+            if not issues:
+                r.check += "; or fly it in X-Plane's sky, which it fits"
         print(f"{TAG} X-Plane's weather: {r.text}")
         print(f"{TAG} X-Plane's weather: {r.check}")
         self.show_sky_lines()
