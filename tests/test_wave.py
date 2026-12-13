@@ -9,6 +9,7 @@ may use numpy; the plugin does not.
 """
 
 import math
+import types
 
 import numpy as np
 import pytest
@@ -261,6 +262,36 @@ def test_the_wing_feel_and_sharper_edges_leave_the_waves_roll_as_physics_gives_i
     for _ in range(3):
         edged, w_edged, kick = roll(5.0, True)
     assert edged == pytest.approx(physics, rel=1e-9) and w_edged == pytest.approx(w) and kick == 0.0
+
+
+def test_the_sharper_edges_give_the_wave_no_kick_or_bumps_crossing_the_band(monkeypatch):
+    """The same review, its follow-up: a new injector each call sees only the edges' first sample.
+    One injector, edges on, Wing feel x5, crossing the band at 28 m/s for 120 simulated seconds at
+    60 fps: the wave's lift changes (0.7 to 2.2 m/s in the review), and the kick and the edge's
+    bumps, the thermals' only, stay at nothing (in 2.9.1 the kick reached 16.8 N)."""
+    from xp_gliding.adapter import core
+    clock = types.SimpleNamespace(t=1000.0)
+    monkeypatch.setattr(core, "time", types.SimpleNamespace(perf_counter=lambda: clock.t,
+                                                            monotonic=lambda: clock.t))
+    inj_ = Injector(config.Settings({"wave_ms": 3.0, "thermals_enabled": False, "roll_gain": 5.0,
+                                     "edge_enabled": True}), aircraft.DEFAULT_GEOMETRY)
+    inj_.wave_update(*WEST_WIND)
+    inj_.advance_wave(wv.AIR_HANDOVER_S)
+    dt = 1.0 / 60.0
+    x0 = 0.30 * inj_.wave.wavelength_m
+    s = glider_at(inj_.wave, x0, 5000.0, 3000.0)
+    inj_.carry(s)
+    inj_.slow_update(s)
+    lifts = []
+    for i in range(int(120.0 / dt)):
+        s = glider_at(inj_.wave, x0 + 28.0 * dt * i, 5000.0, 3000.0)
+        s.sky_t_s = BISHOP_NOON + dt * i
+        clock.t += dt
+        inj_.carry(s)
+        out = inj_.step(s, Injection())
+        assert out.kick_n == 0.0 and inj_.turb_ms == 0.0
+        lifts.append(out.w_centre)
+    assert min(lifts) < 1.0 and max(lifts) > 2.0  # the band crossed
 
 
 def test_the_injector_lifts_the_glider_in_the_band():

@@ -93,8 +93,8 @@ from ..engine.day import BASE_MAX_M, BASE_MIN_M, weather_base_m
 from ..engine.areas import factors as area_factors
 from ..engine.shade import Shade, sky_cover, strength_share
 from ..engine.edge import EdgeTurbulence, bumps
-from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, SKY_NAMES, FieldConfig, ThermalField, sky_index,
-                            sky_named)
+from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, LOAD_AHEAD_S, SKY_NAMES, SPOT_KEY, FieldConfig,
+                            ThermalField, hotspot_keys, sky_index, sky_named)
 from ..engine.geo import LocalFrame
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
 from ..engine.wave import SIERRA_BISHOP, Handover, Wave
@@ -778,6 +778,8 @@ class Injector:
         key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
                areas, id(hotspots), id(spots), stretch)
         new_sky = self.jumped = self._jumped(s)
+        self._hold_spots(self.field, s, lat, lon)
+        self._hold_spots(self.pending, s, lat, lon)
         if key == self._field_key:
             self.pending = self._pending_key = None  # the sky went back to the one in use
         if self.field is None or (key != self._field_key and new_sky):
@@ -851,9 +853,46 @@ class Injector:
         config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
                              sky=sky, sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
                              depth_cycle=st.sun_enabled and self.plan is None, areas=areas)
-        return ThermalField(config, LocalFrame(lat, lon), self.accept_thermal if self.is_wet else None,
-                            hotspots=hotspots, air_at=self.drift.to_air_at,
-                            ground_at=self.drift.to_ground_at, spots=spots)
+        field = ThermalField(config, LocalFrame(lat, lon), self.accept_thermal if self.is_wet else None,
+                             hotspots=hotspots, air_at=self.drift.to_air_at,
+                             ground_at=self.drift.to_ground_at, spots=spots)
+        # A sky that changes while the map's thermals are held (Thermals unticked, or their places
+        # still being asked after it is ticked) holds them too, until `_hold_spots` lets them go.
+        if field.spots is not None:
+            old = self.field
+            field.hold_spots(not st.thermals_enabled
+                             or (old is not None and old.spots is not None and old.spots_held))
+        return field
+
+    def _hold_spots(self, field, s, lat, lon):
+        """X-Plane's cloud map's thermals, held back while Thermals is unticked: loading them asks
+        X-Plane where their clouds are (`CloudMap.generate`), 360 places at the next half-hour slot
+        with nothing to fly them (an outside review of 2.9.1). The random field goes on, cheap and
+        asking nothing, so the wave keeps its field. Ticked again, the places of the map's thermals
+        due now and at the next slot are queued and asked a few a frame (the plugin's
+        `resolve_cloud_map`); once all are known the thermals load, asking nothing."""
+        if field is None or field.spots is None:
+            return
+        if not self.settings.thermals_enabled:
+            field.hold_spots(True)
+            return
+        if not field.spots_held:
+            return
+        spots, c, to_ground = field.spots, field.config, self.drift.to_ground_at
+        # Those of the next slot too, which the field loads from LOAD_AHEAD_S before it.
+        spots.queue(c, hotspot_keys(spots, c, c.range_m, s.sky_t_s, lat, lon, to_ground, SPOT_KEY)
+                    | hotspot_keys(spots, c, c.range_m, s.sky_t_s + LOAD_AHEAD_S, lat, lon, to_ground, SPOT_KEY),
+                    s.lat, s.lon)
+        if not spots.queued:
+            field.hold_spots(False)
+
+    def _hold_now(self):
+        """Thermals unticked between two slow updates: the fields' map thermals held at once, so
+        that loading ahead or building in the frames before asks nothing."""
+        if not self.settings.thermals_enabled:
+            for field in (self.field, self.pending):
+                if field is not None and field.spots is not None:
+                    field.hold_spots(True)
 
     def _built(self, s, lat, lon, key, areas, hotspots, spots):
         """Another sky at the same place and time (a new cloud map, a new zi, a setting): is its
@@ -875,6 +914,7 @@ class Injector:
     def build(self, budget_s):
         """Every frame while `building`, outside the slow update: load the next field's tiles for
         about budget_s (s). True when it is done: the next slow update puts it in use."""
+        self._hold_now()
         return self.pending is not None and self.pending.build_some(budget_s)
 
     @property
@@ -885,6 +925,7 @@ class Injector:
     def load_ahead(self, budget_s):
         """Every frame while `loading_ahead`, outside the slow update: some of the next slot's
         tiles, for about budget_s (s). Their thermals get their floors at the next slow update."""
+        self._hold_now()
         self.field.build_some(budget_s)
 
     def _set_floors(self, s, new_sky, changed):

@@ -4089,6 +4089,87 @@ def test_thermals_unticked_with_a_map_in_use_ask_nothing_until_ticked(cloud_map)
     assert not pi.failed
 
 
+def test_thermals_unticked_ask_nothing_at_the_next_slot_and_ticked_ask_a_few_a_frame(cloud_map):
+    """An outside review of 2.9.1: with a map in use and Thermals unticked, the field still loaded the
+    next half-hour slot ahead, the map's thermals with it, and asked X-Plane's cloud at 360 places
+    two minutes before it (1110 asked against 750). Steps of 60 s move both clocks without a jump.
+    Held now; ticked again, the places come a few a frame first, then the map's thermals load,
+    asking nothing; the field the wave needs is there all along."""
+    from xp_gliding.adapter.plugin import PROBES_PER_FRAME
+    from xp_gliding.engine.cloudmap import TRIES
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    spots = map_in_use(env)
+    assert pi.spot_test(pi.injector.field) is not None
+    dataref(xp, "wave_ms", 3.0)
+    dataref(xp, "thermals_enabled", 0)
+    asked = len(env.asked)
+    for _ in range(28):
+        tick(env, seconds=60, settle=False)
+        assert pi.injector.field is not None and pi.status.active == 1
+    for _ in range(60):
+        tick(env, seconds=1 / 60, settle=False)
+    assert pi.injector.spots is spots and not pi.failed
+    assert len(env.asked) == asked and spots.calls_loading == 0
+    assert pi.spot_test(pi.injector.field) is None  # none of the map's thermals loaded
+    dataref(xp, "thermals_enabled", 1)
+    per_frame = []
+    for _ in range(600):
+        before = len(env.asked)
+        tick(env, seconds=1 / 60, settle=False)
+        per_frame.append(len(env.asked) - before)
+        assert pi.injector.field is not None and pi.status.active == 1
+        if pi.spot_test(pi.injector.field) is not None:
+            break
+    assert pi.spot_test(pi.injector.field) is not None  # the map's thermals are back
+    for _ in range(240):  # on past the half hour, with its slot's places asked as it comes
+        before = len(env.asked)
+        tick(env, seconds=1.0, settle=False)
+        per_frame.append(len(env.asked) - before)
+    assert sum(per_frame) > 0 and max(per_frame) < PROBES_PER_FRAME + TRIES  # a few a frame
+    assert spots.calls_loading == 0  # all asked first: loading them asked nothing
+    assert pi.spot_test(pi.injector.field) is not None and not pi.failed
+
+
+def test_thermals_unticked_ask_nothing_flying_on_into_new_ground(cloud_map):
+    """The same, 12 km north in 40 minutes (wave flying is slow over the ground): past a half hour and
+    onto ground whose thermals were never loaded, still in the map's reach, nothing asked of X-Plane
+    and no sweep (2.9.1 asked at 360 places); ticked, no error."""
+    env = cloud_map
+    pi, xp, data = env.pi, env.xp, env.data
+    spots = map_in_use(env)
+    dataref(xp, "thermals_enabled", 0)
+    asked, sweeps = len(env.asked), len(env.sockets)
+    for _ in range(40):
+        data["sim/flightmodel/position/latitude"] += 60.0 * 5.0 / 111320.0
+        tick(env, seconds=60, settle=False)
+    assert not pi.injector.jumped and pi.injector.spots is spots
+    assert len(env.asked) == asked and len(env.sockets) == sweeps and not pi.failed
+    assert pi.injector.field is not None
+    dataref(xp, "thermals_enabled", 1)
+    for _ in range(120):
+        tick(env, seconds=1 / 60, settle=False)
+    assert not pi.failed and spots.calls_loading == 0
+
+
+def test_a_new_sky_with_thermals_unticked_holds_the_maps_thermals_too(cloud_map):
+    """A sky that changes while Thermals is unticked (another seed) loads its field over frames: its
+    map thermals held as well, so building it asks nothing."""
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    spots = map_in_use(env)
+    dataref(xp, "thermals_enabled", 0)
+    tick(env, slow=True)
+    asked, builds = len(env.asked), pi.injector.builds
+    pi.settings.seed += 1
+    tick(env, slow=True)  # the new sky's field queued
+    for _ in range(600):
+        tick(env, seconds=1 / 60, settle=False)
+    assert pi.injector.builds > builds and not pi.injector.building
+    assert pi.injector.field.spots is spots and pi.injector.field.spots_held
+    assert len(env.asked) == asked and not pi.failed
+
+
 def test_disabling_the_plugin_stops_x_plane_sending_first(cloud_map):
     env = cloud_map
     pi, xp = env.pi, env.xp

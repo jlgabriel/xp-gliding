@@ -582,6 +582,8 @@ class ThermalField:
         self.accept = accept
         self.hotspots = hotspots
         self.spots = spots if hotspots is None else None
+        # The cloud map's thermals held back (`hold_spots`): none loaded, the random field goes on.
+        self.spots_held = False
         self.air_at = air_at
         self.ground_at = ground_at
         self._tiles = {}  # (i, j, slot), or (HOTSPOT_KEY, hotspot, slot) -> list of Thermal
@@ -640,11 +642,21 @@ class ThermalField:
                 for i in range(i0 - di, i0 + di + 1)
                 for j in range(j0 - dj, j0 + dj + 1)
                 for slot in (s - 1, s)}
-        if self.spots is not None:
+        if self.spots is not None and not self.spots_held:
             keys |= hotspot_keys(self.spots, c, c.range_m, t, lat, lon, self.ground_at, SPOT_KEY)
         if INHERIT_KEY in self._tiles:
             keys.add(INHERIT_KEY)
         return keys
+
+    def hold_spots(self, held):
+        """Hold the cloud map's thermals back, or let them load again. Held, none is loaded or
+        queued, so none asks X-Plane where its cloud is; the next `update` drops those loaded. The
+        thermals the field inherited from an earlier map stay: their places are known."""
+        if held == self.spots_held:
+            return
+        self.spots_held = held
+        if held:
+            self._todo = [key for key in self._todo if key[0] != SPOT_KEY]
 
     def _wanted_hotspots(self, t, lat, lon):
         return hotspot_keys(self.hotspots, self.config, self.config.range_m, t, lat, lon, self.ground_at)
