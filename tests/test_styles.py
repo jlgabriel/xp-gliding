@@ -171,14 +171,27 @@ def test_every_shipped_style_keeps_the_contract_with_the_thermals():
 
 
 def test_sierra_and_lens_assets_are_reproducible_and_only_the_lens_ignores_wind(monkeypatch):
+    from io import BytesIO
     from pathlib import Path
+
+    from PIL import Image
+
     monkeypatch.syspath_prepend(str(Path(BUNDLED).parents[2] / "tools"))
     import make_sierra as gen
 
     assert sum(cell.count for cell in gen.sierra()) == 380
     assert [cell.box for cell in gen.sierra(1)] != [cell.box for cell in gen.sierra(2)]
     for path, payload in gen.outputs().items():
-        assert (gen.ASSETS / path).read_bytes() == payload, path
+        bundled = gen.ASSETS / path
+        if path == gen.LENS / "lenticular.png":
+            # Pillow can use different zlib implementations for the same RGBA atlas.
+            with Image.open(bundled) as actual, Image.open(BytesIO(payload)) as expected:
+                assert actual.format == expected.format == "PNG"
+                assert actual.mode == expected.mode == "RGBA"
+                assert actual.size == expected.size
+                assert actual.tobytes() == expected.tobytes()
+        else:
+            assert bundled.read_bytes() == payload, path
     folder = gen.ASSETS / gen.LENS
     pss = (folder / "lenticular.pss").read_text(encoding="ascii")
     obj = (folder / "lenticular.obj").read_text(encoding="ascii")

@@ -52,35 +52,38 @@ def sierra(seed=SEED):
 def lens():
     """A lens about 6 km long, 2 km wide and 450 m thick."""
     layers = []
-    # X-Plane gives each emitter independent offsets on the three axes. Tile
-    # the elliptical footprint with small overlapping boxes, then taper the
-    # height, sprite size and opacity towards the rim in both directions.
-    for upper in (False, True):
+    # Three staggered sheets follow the same elliptical envelope. Their centres
+    # don't line up in plan view, so opacity can build along a continuous rim.
+    slices = (
+        (-126.0, -185.0, (-0.73, -0.24, 0.24, 0.73), (0.65, 0.70, 0.78)),
+        (16.0, 0.0, (-0.80, -0.42, 0.0, 0.42, 0.80), (0.91, 0.93, 0.96)),
+        (154.0, 185.0, (-0.73, -0.24, 0.24, 0.73), (1.0, 1.0, 1.0)),
+    )
+    for height, offset, cross, shade in slices:
         for i in range(-5, 6):
-            x = 515.0 * i
+            x = 505.0 * i + offset * (1.0 - (i / 5.5) ** 4)
             chord = math.sqrt(1.0 - (x / 2950.0) ** 2)
-            # Alternate the samples across the flow so that the small boxes
-            # don't project as rows of puffs when seen from above.
-            cross = (-0.72, -0.24, 0.24, 0.72) if i % 2 else (-0.8, -0.4, 0.0, 0.4, 0.8)
             for part in cross:
                 z = part * 940.0 * chord
                 thickness = (chord * chord * (1.0 - part * part)) ** 0.78
-                y = (135.0 if upper else -100.0) * thickness - cloud.EMITTER_Y_M
-                dx, dy, dz = 233.0, 28.0 * thickness, 145.0 * chord
+                y = height * thickness - cloud.EMITTER_Y_M
+                dx, dy, dz = 210.0, 27.0 * thickness, 138.0 * chord
                 box = (x - dx, x + dx, y - dy, y + dy, z - dz, z + dz)
-                size = 370.0 + 300.0 * math.sqrt(thickness)
-                count = round(5.0 + 2.0 * thickness)
-                alpha = 0.22 + 0.39 * thickness
-                tint = (1.0, 1.0, 1.0) if upper else (0.81, 0.84, 0.89)
+                size = 400.0 + 285.0 * math.sqrt(thickness)
+                count = round(2.7 * (1.0 + thickness))  # about 600 live particles at steady feed
+                alpha = 0.42 + 0.37 * thickness
+                # Keep the lip light as each shaded sheet tapers into it.
+                tint = tuple(1.0 - (1.0 - channel) * (0.35 + 0.65 * thickness) for channel in shade)
                 layers.append(cloud.Layer(f"lens_{len(layers)}", count, (0, 1), size, (0.96, 1.04),
                                           box, tint, alpha))
     return layers
 
 
 def lens_texture():
-    """A radial opacity falloff with no flat disc to pick out individual puffs."""
+    """A dense centre with a shorter, smooth falloff for the lens rim."""
     x, y = cloud._grid(vr.CELL_PX)
-    alpha = np.clip(1.0 - (x * x + y * y) / 0.94 ** 2, 0.0, 1.0) ** 2.0
+    radius = np.hypot(x, y)
+    alpha = np.exp(-3.6 * radius ** 3.2) * (1.0 - cloud._smooth((radius - 0.68) / 0.20))
     cell = np.dstack((np.ones((vr.CELL_PX, vr.CELL_PX, 3)), alpha))
     return np.tile(cell, (cloud.CELLS, cloud.CELLS, 1))
 
