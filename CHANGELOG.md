@@ -2,6 +2,15 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.9.1 — 2026-12-12
+
+Fixes from an outside review of 2.9, for flying the mountain wave.
+
+- **The band marks show the lift you will meet there.** Over the terrain, a ring was coloured by the wave aloft, without the fade into X-Plane's own lift near the ground: low over the Owens Valley most rings stood where the lift was under 0.5 m/s, some of them under the ground. Each ring now has the lift a glider meets at it, also while new bands ease in, and rings with less than 0.5 m/s are not drawn. The same goes for the diamonds on *Look at the clouds from above*. High up nothing changes.
+- **A wave flight in X-Plane's sky no longer reads X-Plane's clouds.** With *Thermals* unticked, the plugin stopped placing thermals but still read X-Plane's cloud map and asked about its clouds hundreds of times. It now leaves them alone until *Thermals* is ticked again, and the thermals come back without a new flight. The wind, the weather and the wave are read as before.
+- **The wave over any terrain says when the wind is too weak.** With under 7.5 kt of wind it does not read the ground, and the menu's last line said *probing the ground* for good. It now says *wind under 7.5 kt, too weak to survey the ground*, and says so too when no ground is loaded to read.
+- **The pilot guide is right about *Thermals*:** unticked, XP-Gliding's own clouds go too, not only the lift.
+
 ## 2.9 — 2026-12-12
 
 - **Mountain wave.** A new submenu, *Plugins → XP-Gliding → Mountain wave*: smooth lift in bands in the lee of a ridge with the wind across it, flown straight rather than circled, at the strength you choose, from 1 to 6 m/s at its best, with sink between the bands. *None*, the default, is no wave. Out of the box it stands over the Sierra Nevada west of Bishop, California, with the air over the ridge set by hand: whenever X-Plane's wind blows 15 kt or more across the crest, bands about 15 km apart, the first about 7 km downwind of the crest. The bands stand still over the ground, and near the ground X-Plane's own lift and sink over the slopes take over. See *Mountain wave* under *The menu* in the pilot guide.
