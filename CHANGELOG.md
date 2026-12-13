@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- ***Wing feel* is for the thermals only.** It multiplied the mountain wave's roll too: at *Strong (x5)*, five times what the wave's smooth bands give. The wave now rolls the wing as physics gives it, whatever the setting, and *Sharper thermal edges* no longer reacts to crossing a wave band.
+
 ## 2.9.1 — 2026-12-12
 
 Fixes from an outside review of 2.9, for flying the mountain wave.

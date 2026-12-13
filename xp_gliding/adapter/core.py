@@ -988,6 +988,10 @@ class Injector:
             wt = self.w_tail
         else:
             wl = wc = wr = wt = 0.0
+        # The thermals' own lift, before the wave's: the wing feel and the sharper edges are the
+        # thermals' (both in the Thermals menu); the wave's smooth bands roll the wing as physics
+        # gives it (an outside review of 2.9: Wing feel x5 multiplied the wave's roll by five).
+        tl, tc, tr = wl, wc, wr
         if st.wave_ms > 0.0 and self.wave_lifts and self.uniform_ms == 0.0:
             wl, wc, wr = self._add_wave(s, wl, wc, wr)
         else:
@@ -999,13 +1003,16 @@ class Injector:
         fwd, right, up = inj.path_force_body(force, s.alpha_deg, -s.beta_deg)
         span = self.geometry.span_m
         # The sharper edges: the kick, and the edge's bumps, which also roll the wing.
-        kick, bumps_dwdy = self._kick(s, w, wl, wc, wr) if self.edges_on else self._no_kick()
+        kick, bumps_dwdy = (self._kick(s, inj.span_average(tl, tc, tr), tl, tc, tr) if self.edges_on
+                            else self._no_kick())
         # The wing feel: the thermal's gradient, bumps and all, times the pilot's gain. Without the
         # body's sense of it, the real roll (about 3 degrees across a thermal's edge) goes unseen.
+        # The wave's gradient is added as it is.
         if self.debug_dwdy != 0.0:
             dw_dy = self.debug_dwdy
         else:
-            dw_dy = st.roll_gain * (inj.span_gradient(wl, wr, span) + bumps_dwdy)
+            thermal = inj.span_gradient(tl, tr, span)
+            dw_dy = st.roll_gain * (thermal + bumps_dwdy) + (inj.span_gradient(wl, wr, span) - thermal)
         helix = inj.helix_gradient(w, s.r_rad, s.tas_ms) if st.helix_enabled else 0.0
         dw_dy += helix
         roll = 0.0

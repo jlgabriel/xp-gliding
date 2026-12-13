@@ -238,6 +238,31 @@ def flown(wave_ms, x_in_wavelengths, wind_e=0.0, thermals=False):
     return inj_, inj_.step(s, Injection())
 
 
+def test_the_wing_feel_and_sharper_edges_leave_the_waves_roll_as_physics_gives_it():
+    """An outside review of 2.9: over Bishop, 0.30 wavelengths past the crest at 5000 m, thermals and
+    edges off, the roll moment was -19.1, -38.1 and -95.3 N.m at Wing feel x1, x2 and x5 for the
+    same 0.718 m/s. Wing feel and the sharper edges are the thermals' (the Thermals menu): the
+    wave's gradient now rolls the wing as physics gives it, whatever the gain."""
+    def roll(gain, edges):
+        inj_ = Injector(config.Settings({"wave_ms": 3.0, "thermals_enabled": False, "roll_gain": gain,
+                                         "edge_enabled": edges}), aircraft.DEFAULT_GEOMETRY)
+        inj_.wave_update(*WEST_WIND)
+        inj_.advance_wave(wv.AIR_HANDOVER_S)
+        s = glider_at(inj_.wave, 0.30 * inj_.wave.wavelength_m, 5000.0, 3000.0)
+        inj_.carry(s)
+        inj_.slow_update(s)
+        out = inj_.step(s, Injection())
+        return out.roll_nm, out.w_centre, out.kick_n
+
+    physics, w, _ = roll(1.0, False)
+    assert physics != 0.0 and w > 0.5
+    for gain in (0.0, 2.0, 5.0):
+        assert roll(gain, False)[0] == pytest.approx(physics, rel=1e-9)
+    for _ in range(3):
+        edged, w_edged, kick = roll(5.0, True)
+    assert edged == pytest.approx(physics, rel=1e-9) and w_edged == pytest.approx(w) and kick == 0.0
+
+
 def test_the_injector_lifts_the_glider_in_the_band():
     inj_, out = flown(3.0, 0.5)
     wave = inj_.wave
