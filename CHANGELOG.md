@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **A tutorial for flying mountain wave:** [Flying mountain wave: a first flight](docs/wave-tutorial.md) takes a pilot who has never flown wave from setting up the day at Bishop to a climb in the band: oxygen, reading the lenticulars, flying along the band nose into the wind, the common mistakes and leaving the wave safely.
+
 ## 2.9.4 — 2026-12-13
 
 - ***Lenticular cloud (trial)* puts a lens over every band near you, not only the strongest.** Each band of a trapped wave within reach (about 30 km along the wind) gets its own lens, over its strongest stretch, up to four; at Bishop that is usually three, one behind the other downwind of the Sierra. Each stays put as you fly, as the single lens did, and a band that comes into reach gets one in a couple of seconds.

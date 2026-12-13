@@ -37,6 +37,7 @@ Next, a sky tuned further by flying it: how much sink belongs between clouds, wh
 
 - **[Documentation](docs/README.md):** start here, including [measurements of X-Plane's native soaring](docs/findings/native-soaring.md).
 - **[Pilot guide](docs/pilot-guide.md):** installing, a first flight, reading the sky, and the known limits.
+- **[Flying mountain wave](docs/wave-tutorial.md):** a first wave flight, step by step: setting up the day, reading the lenticulars, finding the band and staying in it.
 - **[How it works](docs/how-it-works.md):** the thermal model, the day, the clouds, the wind and how the lift is applied.
 
 ## What it is not

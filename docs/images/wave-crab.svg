@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" width="900" height="520">
+<rect width="900" height="520" fill="#eef5fb"/>
+<rect x="380" y="20" width="160" height="480" fill="#2f8f46" opacity="0.18"/>
+<line x1="460.0" y1="20" x2="460.0" y2="500" stroke="#2f8f46" stroke-width="1.5" stroke-dasharray="7 6"/>
+<text x="460.0" y="42.0" font-family="Helvetica, Arial, sans-serif" font-size="16" fill="#2f8f46" text-anchor="middle" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">the band</text>
+<text x="460.0" y="490.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#2f8f46" text-anchor="middle" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">runs along the range</text>
+<rect x="540" y="20" width="160" height="480" fill="#c0392b" opacity="0.10"/>
+<text x="620.0" y="42.0" font-family="Helvetica, Arial, sans-serif" font-size="16" fill="#c0392b" text-anchor="middle" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">sink</text>
+<text x="620.0" y="60.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#c0392b" text-anchor="middle" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">downwind of it</text>
+<line x1="40.0" y1="120.0" x2="141.6" y2="120.0" stroke="#52606d" stroke-width="3"/><polygon points="150.0,120.0 137.9,127.0 137.9,113.0" fill="#52606d"/>
+<line x1="40.0" y1="260.0" x2="141.6" y2="260.0" stroke="#52606d" stroke-width="3"/><polygon points="150.0,260.0 137.9,267.0 137.9,253.0" fill="#52606d"/>
+<line x1="40.0" y1="400.0" x2="141.6" y2="400.0" stroke="#52606d" stroke-width="3"/><polygon points="150.0,400.0 137.9,407.0 137.9,393.0" fill="#52606d"/>
+<text x="40.0" y="100.0" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#1f2933" text-anchor="start" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">wind from 250, 30 kt</text>
+<text x="40.0" y="290.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#52606d" text-anchor="start" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(55 km/h)</text>
+<line x1="460.0" y1="420.0" x2="331.0" y2="210.6" stroke="#1f2933" stroke-width="3"/><polygon points="326.6,203.4 338.9,210.1 327.0,217.4" fill="#1f2933"/>
+<line x1="326.6" y1="203.4" x2="451.6" y2="203.4" stroke="#52606d" stroke-width="3"/><polygon points="460.0,203.4 447.9,210.4 447.9,196.4" fill="#52606d"/>
+<line x1="460.0" y1="420.0" x2="460.0" y2="213.0" stroke="#2f8f46" stroke-width="4"/><polygon points="460.0,203.4 468.0,217.3 452.0,217.3" fill="#2f8f46"/>
+<line x1="445.0" y1="395.7" x2="480.5" y2="453.2" stroke="#1f2933" stroke-width="4" stroke-linecap="round"/>
+<line x1="389.5" y1="454.3" x2="522.3" y2="372.4" stroke="#1f2933" stroke-width="4.5" stroke-linecap="round"/>
+<line x1="463.6" y1="460.5" x2="494.6" y2="441.4" stroke="#1f2933" stroke-width="3" stroke-linecap="round"/>
+<text x="316.6" y="273.4" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#1f2933" text-anchor="end" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">heading: nose</text>
+<text x="316.6" y="291.4" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#1f2933" text-anchor="end" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">into the wind</text>
+<text x="316.6" y="309.4" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#52606d" text-anchor="end" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">about 300 to fly north</text>
+<text x="393.3" y="193.4" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#52606d" text-anchor="middle" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">the wind</text>
+<text x="474.0" y="351.7" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#2f8f46" text-anchor="start" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">track: along</text>
+<text x="474.0" y="369.7" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#2f8f46" text-anchor="start" font-weight="bold" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">the band</text>
+<text x="190.0" y="472.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#52606d" text-anchor="middle" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">85 km/h on the airspeed indicator</text>
+<text x="190.0" y="488.0" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#52606d" text-anchor="middle" font-weight="normal" stroke="#eef5fb" stroke-width="4" stroke-linejoin="round" paint-order="stroke">is about 105 km/h through the air at 4500 m</text>
+</svg>

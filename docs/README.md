@@ -5,6 +5,7 @@ XP-Gliding's current version is 2.9.4. This documentation is growing with it, an
 ## Flying it
 
 - [Pilot guide](pilot-guide.md): installing the plugin, a first flight, reading the sky, the HUD, the Flight Computer and its tasks, the menu (the mountain wave among it), the hotspot flight, X-Plane's sky and the known limits.
+- [Flying mountain wave: a first flight](wave-tutorial.md): a tutorial for pilots who have never flown wave: setting up the day at Bishop, oxygen, reading the lenticulars, finding the band, flying along it nose into the wind, and leaving it safely.
 - [Cloud styles](cloud-styles.md): choosing how the clouds look, installing a style, and making your own.
 
 ## How it works

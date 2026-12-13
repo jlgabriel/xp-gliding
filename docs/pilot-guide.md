@@ -234,7 +234,7 @@ The thermals, and the day one item at a time. After a line come four switches th
 
 **Mountain wave ›**
 
-Smooth lift in bands in the lee of a ridge, with the wind across it, flown straight rather than circled. One ridge has it so far: the Sierra Nevada west of Bishop, California. Set the wind in X-Plane's weather, 15 kt or more across the crest (from within 30 degrees of 250, or of 070 for the other side), and choose a strength here. The bands stand still over the ground; the first is about half a band's spacing downwind of the crest. Close to the ground X-Plane's own lift and sink over the slopes take over. Wave flying goes high: turn *Oxygen for the pilot* on before you climb, second in the top menu; it is off at the start of every flight.
+Smooth lift in bands in the lee of a ridge, with the wind across it, flown straight rather than circled. One ridge has it so far: the Sierra Nevada west of Bishop, California. Set the wind in X-Plane's weather, 15 kt or more across the crest (from within 30 degrees of 250, or of 070 for the other side), and choose a strength here. The bands stand still over the ground; the first is about half a band's spacing downwind of the crest. Close to the ground X-Plane's own lift and sink over the slopes take over. Wave flying goes high: turn *Oxygen for the pilot* on before you climb, second in the top menu; it is off at the start of every flight. For a first wave flight, step by step, see [Flying mountain wave](wave-tutorial.md).
 
 | Item | What it does | Command |
 | --- | --- | --- |
