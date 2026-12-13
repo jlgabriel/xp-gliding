@@ -790,6 +790,10 @@ def test_the_view_from_above_shows_the_waves_band_marks(plugin):
     assert dataref(xp, "wave/active") == 1
     view(xp)
     overview_frame(pi, data)
+    assert dataref(xp, "view/bands_count") == 0  # the wave turned on eases in: no marks over none yet
+    pi.injector.advance_wave(wv.AIR_HANDOVER_S)
+    pi.next_overview = 0.0
+    overview_frame(pi, data)
     bands = dataref(xp, "view/bands_count")
     assert bands == len(model.band_marks(mid, 4500.0, 3.0)) and bands >= 9
     assert dataref(xp, "view/thermals_count") == 0 and dataref(xp, "view/thermals_shown") == 1
@@ -4028,6 +4032,61 @@ def test_enabled_unticked_stops_the_sweep_at_once_and_ticked_asks_again(cloud_ma
     dataref(xp, "enabled", 1)
     tick(env, slow=True)
     assert len(env.sockets) == 2 and pi.radar.busy
+
+
+def test_with_thermals_unticked_x_planes_clouds_are_not_read(cloud_map):
+    """Astra's review of 2.9: in X-Plane's sky with Thermals unticked and the wave on, the first
+    reading of the weather swept RADR, made a map and asked X-Plane's cloud at 750 points, all to
+    place thermals nobody flew. Now none of it while unticked; ticked, the reading's sweep follows."""
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    dataref(xp, "thermals_enabled", 0)
+    dataref(xp, "wave_ms", 3.0)
+    for _ in range(8):
+        tick(env, slow=True)
+    for _ in range(40):
+        tick(env)
+    assert env.sockets == [] and env.asked == [] and not pi.radar.busy
+    assert pi.injector.spots is None and pi.pending_map is None and pi.map_build is None
+    dataref(xp, "thermals_enabled", 1)
+    tick(env, slow=True)
+    assert len(env.sockets) == 1 and pi.radar.busy
+    assert until(env, lambda: pi.injector.spots is not None)
+    assert env.asked  # its thermals placed
+
+
+def test_thermals_unticked_in_a_sweep_stop_it_and_ticked_again_ask_again(cloud_map):
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    tick(env, slow=True)
+    sock = env.sockets[0]
+    assert pi.radar.busy
+    dataref(xp, "thermals_enabled", 0)
+    assert not pi.radar.busy and sock.closed and sock.sent[-1] == STOP_RADR
+    asked = len(env.asked)
+    for _ in range(5):
+        tick(env, slow=True)
+    assert len(env.sockets) == 1 and len(env.asked) == asked
+    dataref(xp, "thermals_enabled", 1)
+    tick(env, slow=True)
+    assert len(env.sockets) == 2 and pi.radar.busy
+    assert until(env, lambda: pi.injector.spots is not None)
+
+
+def test_thermals_unticked_with_a_map_in_use_ask_nothing_until_ticked(cloud_map):
+    """The map in use stays (its clouds are where they were); nothing more asked of it while off."""
+    env = cloud_map
+    pi, xp = env.pi, env.xp
+    spots = map_in_use(env)
+    dataref(xp, "thermals_enabled", 0)
+    asked, sweeps = len(env.asked), len(env.sockets)
+    env.clock.t += 3600.0  # long past any sweep again in wind
+    for _ in range(10):
+        tick(env, slow=True)
+    assert len(env.asked) == asked and len(env.sockets) == sweeps and pi.injector.spots is spots
+    dataref(xp, "thermals_enabled", 1)
+    tick(env, slow=True)
+    assert not pi.failed
 
 
 def test_disabling_the_plugin_stops_x_plane_sending_first(cloud_map):

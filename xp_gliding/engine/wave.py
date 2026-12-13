@@ -131,6 +131,32 @@ class Handover:
         return [c * (1.0 - s) for c in out] + [s]
 
 
+def felt_marks(wave, handover, lat, lon, msl_m, peak_ms):
+    """The wave's band marks around the glider at (lat, lon) and msl_m (`band_marks`), each with the
+    lift a glider would meet there: while a change of air eases the last waves out (`Handover`), the
+    same weighted sum the injector applies, at the mark's height over the ground. Only the marks where
+    that is at least BAND_MARK_MIN_MS. ((key), e, n, w), e and n in the wave's frame."""
+    e, n = wave.frame.to_enu(lat, lon)
+    marks = wave.band_marks(e * wave.axis_e + n * wave.axis_n, msl_m, peak_ms, e * wave.down_e + n * wave.down_n)
+    levels = handover.levels if handover is not None else ()
+    if not levels or not marks:
+        return marks
+    weights = handover.weights()
+    felt = []
+    for key, me, mn, w in marks:
+        ground = wave.ground_msl_m(me, mn)
+        agl = XP_RIDGE_TOP_M if ground is None else msl_m - ground
+        here = wave.frame.to_latlon(me, mn)
+        total = weights[-1] * w
+        for (old, _), c in zip(levels, weights):
+            if c > 0.0 and old.contributes and old.frame is not None:
+                oe, on = old.frame.to_enu(*here)
+                total += c * old.w_en(oe, on, msl_m, agl, peak_ms)
+        if total >= BAND_MARK_MIN_MS:
+            felt.append((key, me, mn, total))
+    return felt
+
+
 def trapped(l_lower, l_upper, depth_m):
     """Does the two-layer air trap a lee wave in its lower layer?"""
     return (depth_m > 0.0 and l_lower > l_upper >= 0.0
@@ -400,6 +426,11 @@ class Wave:
         """(x, s): metres downwind of the crest, and along the ridge from its first point."""
         e, n = self.frame.to_enu(lat, lon)
         return e * self.down_e + n * self.down_n, e * self.axis_e + n * self.axis_n
+
+    def ground_msl_m(self, e, n):
+        """The ground under (e, n): not known to the fixed ridge, whose marks stay as they are, taken
+        above X-Plane's own lift (`band_marks`)."""
+        return None
 
     def w_en(self, e, n, msl_m, agl_m, peak_ms):
         """`w_at` at (e, n) in the ridge's own frame (`frame`, east-north from its first point)."""

@@ -38,6 +38,7 @@ import math
 
 from .geo import LocalFrame
 from .markers import MarkerParams, select_markers, strength_class
+from .wave import felt_marks
 
 MAX_MARKS = 400  # at most this many: 10 km of a strong day has some thousand climbable
 PERIOD_S = 2.0  # chosen again this often (5 ms at 10 km, offline)
@@ -92,13 +93,13 @@ class Band:
         self.strength = strength
 
 
-def wave_bands(wave, lat, lon, msl_m, peak_ms):
+def wave_bands(wave, lat, lon, msl_m, peak_ms, handover=None):
     """The wave's band marks around the glider at (lat, lon) and msl_m, as the training markers
-    place them (`band_marks`, stage 1's `Wave` or the terrain's `TerrainWave`); none with no wave."""
+    place them (`felt_marks`, stage 1's `Wave` or the terrain's `TerrainWave`, through the injector's
+    handover); none with no wave."""
     if wave is None or not wave.active or peak_ms <= 0.0 or wave.frame is None:
         return []
-    e, n = wave.frame.to_enu(lat, lon)
-    marks = wave.band_marks(e * wave.axis_e + n * wave.axis_n, msl_m, peak_ms, e * wave.down_e + n * wave.down_n)
+    marks = felt_marks(wave, handover, lat, lon, msl_m, peak_ms)
     here = LocalFrame(lat, lon)
     bands = []
     for _, me, mn, w in marks:

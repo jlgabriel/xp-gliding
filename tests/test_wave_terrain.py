@@ -625,3 +625,138 @@ def test_a_long_gap_between_two_plateaus_makes_no_full_band():
     assert gap.valid
     assert max(abs(measured.trapped_at(x)) for x in xs) > 0.99
     assert max(abs(gap.trapped_at(x)) for x in xs) < 0.4
+
+
+# --- band marks show the lift met there (Astra's review of 2.9) -------------------------------------
+
+def j_winds():
+    to = math.radians(70.0)
+    kt = [10, 18, 26, 32, 38, 44, 50]
+    return ([ft * 0.3048 for ft in (5000, 8000, 11000, 13000, 16000, 20000, 25000)],
+            [v * 0.514444 * math.sin(to) for v in kt], [v * 0.514444 * math.cos(to) for v in kt])
+
+
+def check_felt(wave, marks, msl_m, ground=None):
+    """Every mark's strength is the wave's lift there, at its height over the probed ground, at least
+    the least marked; over the ground's own grid when given."""
+    for (_, j, _), me, mn, w in marks:
+        strip = wave.strips[j]
+        x, s = me * wave.down_e + mn * wave.down_n, me * wave.axis_e + mn * wave.axis_n
+        assert s == pytest.approx(strip.offset_m, abs=1e-6)
+        agl = msl_m - strip.ground_at(x)
+        assert w >= wv.BAND_MARK_MIN_MS
+        assert w == pytest.approx(wave.w_at(x, s, msl_m, agl, 3.0), abs=1e-9)
+        if ground is not None:
+            assert msl_m - ground(*wave.frame.to_latlon(me, mn)) > 0.0
+
+
+def test_band_marks_show_the_lift_met_there_near_the_ground():
+    """Astra's review of 2.9: the marks were the wave aloft, the fade into X-Plane's own lift near the
+    ground left out; at 2000 m over Bishop 8 of 11 lifted under 0.5 m/s, 4 of them under the ground,
+    and one 58 m over it at 2500 m showed 1.94 m/s where the glider met 0.015. Now each is the lift
+    there, none under the ground or weak; high up, where the fade is nothing, the same marks."""
+    ground = grid_ground("bishop")
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.35, -118.45, ground, winds=j_winds())
+    for msl in (2000.0, 2500.0, 3000.0, 4500.0):
+        check_felt(wave, wave.band_marks(0.0, msl, 3.0, 0.0), msl, ground)
+    high = wave.band_marks(0.0, 4500.0, 3.0, 0.0)
+    assert len(high) >= 2 * wt.BAND_SIDE_STRIPS + 1
+
+
+def test_band_marks_follow_the_first_plan_easing_in():
+    """At 0, 1, 5 and 10 s of the first plan the marks are the lift as it eases in from none: none at
+    once, then where the eased lift reaches the least marked, all of them by the end."""
+    ground = grid_ground("bishop")
+    wave = wt.TerrainWave()
+    winds = j_winds()
+    plan = wave.wants_plan(37.35, -118.45, 1250.0, *winds)
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.set_terrain(plan, survey.strips)
+    wave.set_air(None, *winds, False)
+    counts, t = [], 0.0
+    for second in (0.0, 1.0, 5.0, 10.0):
+        wave.advance(second - t)
+        t = second
+        marks = wave.band_marks(0.0, 4500.0, 3.0, 0.0)
+        check_felt(wave, marks, 4500.0)
+        counts.append(len(marks))
+    assert counts[0] == 0 and counts == sorted(counts) and counts[-1] >= 2 * wt.BAND_SIDE_STRIPS + 1
+
+
+def test_band_marks_are_the_lift_the_injector_applies_through_a_change_of_air():
+    """A change of wind eases the old wave out over AIR_HANDOVER_S (`Handover`): each mark's strength
+    is then the lift the injector puts on a glider at the mark, and asking for the marks changes
+    nothing it applies."""
+    from xp_gliding.adapter import aircraft, config
+    from xp_gliding.adapter.core import AircraftState, Injection, Injector
+    from xp_gliding.engine.overview import wave_bands
+    inj_ = Injector(config.Settings({"wave_ms": 3.0, "thermals_enabled": False, "wave_terrain": True,
+                                     "wave_weather": True}), aircraft.DEFAULT_GEOMETRY)
+    isa = ((0.0, 988.5, 1948.3, 3010.8, 4206.5, 5572.0, 7182.3, 9160.2, 11887.2),
+           (15.0, 8.58, 2.34, -4.56, -12.32, -21.19, -31.63, -44.46, -56.5))
+    heights = (1500.0, 2400.0, 3400.0, 4000.0, 4900.0, 6100.0, 7600.0)
+    j = ((10.0, 18.0, 26.0, 32.0, 38.0, 44.0, 50.0), (250.0,) * 7)
+    turned = ((14.0, 24.0, 34.0, 40.0, 46.0, 52.0, 60.0), (262.0,) * 7)
+    inj_.wave_update(heights, *j, isa)
+    wave = inj_.terrain_wave
+    ground = grid_ground("bishop")
+    plan = wave.wants_plan(37.35, -118.45, 1250.0, *j_winds())
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.set_terrain(plan, survey.strips)
+    inj_.advance_wave(wt.HANDOVER_S)
+    inj_.wave_update(heights, *turned, isa)
+    assert inj_.wave_handover.levels and wave.active
+    inj_.advance_wave(0.4 * wv.AIR_HANDOVER_S)
+    lat, lon = plan.lat, plan.lon
+    marks = wv.felt_marks(wave, inj_.wave_handover, lat, lon, 4500.0, 3.0)
+    assert marks and len(wave_bands(wave, lat, lon, 4500.0, 3.0, inj_.wave_handover)) == len(marks)
+    s = AircraftState()
+    s.msl_m, s.tas_ms, s.psi_deg, s.mass_kg, s.rho = 4500.0, 28.0, 0.0, 541.0, 0.8
+    s.sky_t_s, s.day = 20 * 3600.0, 340
+    for _, me, mn, w in marks:
+        s.lat, s.lon = wave.frame.to_latlon(me, mn)
+        s.agl_m = 4500.0 - wave.ground_msl_m(me, mn)
+        inj_.carry(s)
+        inj_.slow_update(s)
+        inj_.step(s, Injection())
+        assert inj_.wave_w_ms == pytest.approx(w, abs=0.02)
+        wv.felt_marks(wave, inj_.wave_handover, s.lat, s.lon, 4500.0, 3.0)
+        again = Injection()
+        inj_.step(s, again)
+        assert inj_.wave_w_ms == pytest.approx(w, abs=0.02)
+
+
+def test_with_no_plan_the_words_say_why():
+    """Astra's review of 2.9: at 0, 3 and 7 kt the menu said "probing the ground" with nothing probed.
+    3, then 8, then 16 kt without a new flight: too weak to survey, then probing, then the wave."""
+    ground = ground_from(profile("bishop_37_35n"), 37.35, -118.5)
+    wave = wt.TerrainWave()
+    for kt in (0.0, 3.0, 7.0):
+        winds = uniform(kt * wv.KT_TO_MS)
+        assert wave.wants_plan(37.35, -118.6, 1250.0, *winds) is None
+        wave.set_air(None, *winds, False)
+        assert "too weak to survey the ground" in wave.describe()
+    winds = uniform(8.0 * wv.KT_TO_MS)
+    plan = wave.wants_plan(37.35, -118.6, 1250.0, *winds)
+    assert plan is not None and wave.describe() == "probing the ground"
+    empty = wt.Survey(plan)
+    while not empty.step(lambda lat, lon: None, 500):
+        pass
+    wave.set_terrain(plan, empty.strips)
+    assert wave.plan is None and wave.describe() == "no ground loaded to probe here yet"
+    plan = wave.wants_plan(37.35, -118.6, 1250.0, *winds)
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.set_terrain(plan, survey.strips)
+    wave.set_air(None, *winds, False)
+    assert "not over 15 kt: no wave" in wave.describe()
+    wave.set_air(None, *uniform(16.0 * wv.KT_TO_MS), False)
+    assert "trapped wave" in wave.describe() or "goes up over the ground" in wave.describe()
+    wave.forget_terrain()
+    assert wave.describe() == "probing the ground"

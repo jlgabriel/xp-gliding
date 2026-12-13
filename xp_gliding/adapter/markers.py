@@ -40,6 +40,7 @@ import time
 
 from ..engine.markers import (RING_HEIGHTS_M, SIZES_M, all_objects, column_object, ring_object,
                               select_markers, size_class, strength_class)
+from ..engine.wave import felt_marks
 
 SELECT_PERIOD_S = 5.0
 MIN_LEAN_HEIGHT_M = 50.0  # closer to its top than this, a column stays upright
@@ -236,15 +237,14 @@ class TrainingMarkers:
             self.sky.destroy(item.column)
             self.status.destroyed += 1
 
-    def update_wave(self, wave, peak_ms, s, msl_m):
+    def update_wave(self, wave, peak_ms, s, msl_m, handover=None):
         """The wave's band marks for the aircraft state s at msl_m m MSL, about once a second (the
-        rings follow the glider's height). Nothing while the objects load."""
+        rings follow the glider's height), coloured by the lift met there (`felt_marks`, through the
+        injector's handover). Nothing while the objects load."""
         self.closed = False
         if self.failed or not self._ready():
             return
-        e, n = wave.frame.to_enu(s.lat, s.lon)
-        marks = wave.band_marks(e * wave.axis_e + n * wave.axis_n, msl_m, peak_ms,
-                                e * wave.down_e + n * wave.down_n)
+        marks = felt_marks(wave, handover, s.lat, s.lon, msl_m, peak_ms)
         wanted = {key for key, *_ in marks}
         for key in [key for key in self.bands if key not in wanted]:
             ring, column, _ = self.bands.pop(key)

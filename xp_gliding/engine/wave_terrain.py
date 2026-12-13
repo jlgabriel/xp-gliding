@@ -59,6 +59,7 @@ UPWIND_M = 80e3  # each strip from this far upwind of the plan's centre (a train
 DOWNWIND_M = 20e3  # to this far downwind
 REPLAN_M = 8000.0  # a new plan once the glider is this far from the centre
 REPLAN_DEG = 10.0  # or the wind has turned this much
+SURVEY_MIN_KT = 0.5 * MIN_ACROSS_MS / KT_TO_MS  # no survey with a mean wind under this (7.5 kt)
 PLAN_WIND_TOP_M = 5000.0  # the plan's direction: the wind averaged from the ground to this above it
 TRAPPED_SMOOTH_M = 500.0  # the profile smoothed (Gaussian sigma) for the trapped train: noise only
 RISING_SMOOTH_M = 1500.0  # and for the rising wave: features under about U / N make no hydrostatic wave
@@ -183,6 +184,15 @@ class Strip:
     def set_mode(self, k, decay_m):
         """This strip's trapped train alone (`set_trains` of one strip)."""
         set_trains([self], k, decay_m)
+
+    def ground_at(self, x):
+        """The ground MSL at x along the wind, as probed; None off the strip or with no ground loaded."""
+        if not self.valid:
+            return None
+        i, t = self._index(x)
+        if i is None:
+            return None
+        return self.heights[i] + t * (self.heights[i + 1] - self.heights[i])
 
     def _index(self, x):
         u = (x - self.x0) / self.dx
@@ -362,7 +372,7 @@ class TerrainWave:
     __slots__ = ("plan", "strips", "frame", "down_e", "down_n", "axis_e", "axis_n", "ref_msl_m", "crest_msl_m",
                  "kind", "trapped", "active", "share", "k", "m", "mu", "depth_m", "wavelength_m", "shape",
                  "rising", "from_weather", "across_ms", "angle_deg", "wind_read", "_air_in", "_air_key",
-                 "next_plan_id", "length_m", "previous", "handover", "_shift_e", "_shift_n", "stable")
+                 "next_plan_id", "length_m", "previous", "handover", "_shift_e", "_shift_n", "stable", "no_plan")
 
     def __init__(self):
         self.plan = None
@@ -376,6 +386,9 @@ class TerrainWave:
         self.previous = None  # the last plan's wave, eased out over HANDOVER_S
         self.handover = 1.0
         self._shift_e = self._shift_n = 0.0
+        # With no plan yet, why (`describe`): None while one is probed, "calm" with too little wind to
+        # start one, "no ground" when the last probed none.
+        self.no_plan = None
         self.clear()
 
     def clear(self):
@@ -390,6 +403,7 @@ class TerrainWave:
     def forget_terrain(self):
         """A new flight: the ground may be elsewhere."""
         self.plan = None
+        self.no_plan = None
         self.strips = []
         self.frame = None
         self.clear()
@@ -415,7 +429,8 @@ class TerrainWave:
         if not heights_msl_m:
             return None
         we, wn = wind_direction(heights_msl_m, east_ms, north_ms, ground_msl_m)
-        if math.hypot(we, wn) < 0.5 * MIN_ACROSS_MS:
+        if math.hypot(we, wn) < SURVEY_MIN_KT * KT_TO_MS:
+            self.no_plan = "calm"
             return None
         p = self.plan
         if p is not None:
@@ -425,6 +440,7 @@ class TerrainWave:
                 return None
         plan = Plan(self.next_plan_id, lat, lon, we, wn)
         self.next_plan_id += 1
+        self.no_plan = None
         return plan
 
     def set_terrain(self, plan, strips):
@@ -432,6 +448,7 @@ class TerrainWave:
         from the last winds."""
         valid = [s for s in strips if s.valid]
         if not valid:
+            self.no_plan = "no ground"
             return
         if self.plan is not None and self.contributes:
             # The old plan's wave as it is, a handover of its own (rare: plans are 8 km apart) frozen in it.
@@ -534,6 +551,13 @@ class TerrainWave:
     def describe(self):
         """What the wave is, in words, for the menu and the log."""
         if self.plan is None:
+            # Astra's review of 2.9: with too little wind no survey starts, and the menu said
+            # "probing the ground" for good. SURVEY_MIN_KT is the wind that orients a survey, not the
+            # 15 kt across the crest a wave needs.
+            if self.no_plan == "calm":
+                return f"wind under {SURVEY_MIN_KT:.1f} kt, too weak to survey the ground"
+            if self.no_plan == "no ground":
+                return "no ground loaded to probe here yet"
             return "probing the ground"
         across = f"{self.across_ms / KT_TO_MS:.0f} kt across the {self.crest_msl_m:.0f} m crest"
         if self.from_weather and self.stable <= 0.0:
@@ -558,6 +582,22 @@ class TerrainWave:
     def position(self, lat, lon):
         e, n = self.frame.to_enu(lat, lon)
         return e * self.down_e + n * self.down_n, e * self.axis_e + n * self.axis_n
+
+    def ground_msl_m(self, e, n):
+        """The probed ground MSL at (e, n) in the plan's frame, between the two nearest strips; None
+        where none of them has ground (`felt_marks`)."""
+        if not self.strips:
+            return None
+        x, s = e * self.down_e + n * self.down_n, e * self.axis_e + n * self.axis_n
+        u = s / STRIP_SPACING_M + STRIPS_SIDE
+        j = int(math.floor(u))
+        t = u - j
+        last = len(self.strips) - 1
+        a = self.strips[j].ground_at(x) if 0 <= j <= last else None
+        b = self.strips[j + 1].ground_at(x) if 0 <= j + 1 <= last else None
+        if a is None or b is None:
+            return a if b is None else b
+        return a + t * (b - a)
 
     def w_en(self, e, n, msl_m, agl_m, peak_ms):
         return self.w_at(e * self.down_e + n * self.down_n, e * self.axis_e + n * self.axis_n,
@@ -632,7 +672,11 @@ class TerrainWave:
     def band_marks(self, s, msl_m, peak_ms, x=0.0):
         """((plan, strip, probe), e, n, w): the bands' best lines at msl_m, as the lift's peaks along each
         strip within BAND_SIDE_STRIPS of the glider's (s across) and BAND_REACH_M of it along the wind
-        (x), where they lift at least BAND_MARK_MIN_MS. e, n in the plan's frame; the slope fade left out.
+        (x). e, n in the plan's frame; w the lift a glider there would meet (`w_at`): with the fade near
+        the probed ground and while a new plan takes over, its blend with the last one's. A mark is kept
+        only where that lifts at least BAND_MARK_MIN_MS, so none under the ground or over a slope where
+        the wave fades into X-Plane's own lift, and none colour stronger than the air is (Astra's review
+        of 2.9: a mark 58 m over the ground shown at 1.9 m/s where the glider met 0.015).
 
         A trapped wave's marks only past the range's face (`Strip.set_lee`): the bands over the range
         itself come from its broken slopes, zigzag across the strips and were taken for thermal
@@ -665,7 +709,12 @@ class TerrainWave:
                 bend = a - 2.0 * b + c
                 shift = 0.5 * (a - c) / bend if bend < 0.0 else 0.0
                 xm = strip.x_at(i) + shift * strip.dx
-                w = scale * self.strip_value(strip, xm, z, vertical)
+                ground = strip.ground_at(xm)
+                if ground is None:
+                    continue
+                w = self.w_at(xm, strip.offset_m, msl_m, msl_m - ground, peak_ms)
+                if w < BAND_MARK_MIN_MS:
+                    continue
                 marks.append(((self.plan.plan_id, j, i), xm * self.down_e + strip.offset_m * self.axis_e,
                               xm * self.down_n + strip.offset_m * self.axis_n, w))
         return marks

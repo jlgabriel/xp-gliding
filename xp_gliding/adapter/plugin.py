@@ -1356,6 +1356,8 @@ class PythonInterface:
             self.restart("Enabled ticked again")
         if attr == "enabled" and not self.settings.enabled:
             self.pause_sweep(time.monotonic())  # off at once; asked again when it is back on
+        if attr == "thermals_enabled" and not self.settings.thermals_enabled:
+            self.pause_sweep(time.monotonic())  # X-Plane's clouds are read only to place thermals
         if attr == "weather_base_enabled":
             self.injector.weather.reset(time.monotonic())
         if attr == "xpsky_level":
@@ -1825,8 +1827,15 @@ class PythonInterface:
         injector.plan = plan
         if day.blue:
             self.forget_cloud_map()  # no cumulus: nothing to put thermals under
-        else:
+        elif self.settings.thermals_enabled:
             self.start_sweep(s, now, reading=True)  # each reading asks for X-Plane's clouds again
+        else:
+            # No thermals to place under them (a wave flight): this reading's sweep waits until
+            # Thermals is ticked again (`want_sweep`). A RADR sweep costs a quarter of a core for 12 s
+            # and placing a map's thermals hundreds of cloud queries (Astra's review of 2.9).
+            self.pause_sweep(now)
+            self.map_build = None  # the last weather's, as a sweep asked now would drop it
+            self.next_sweep_s, self.sweep_reading = now, True
         self.xpsky.core_ms = None  # the plan's until the new sky's is measured
         self.next_core = 0.0
         self.describe_plan()
@@ -2146,7 +2155,8 @@ class PythonInterface:
             base_m = None if injector.plan is None else injector.plan.base_msl_m
             plane_m = ground_m + top_m if base_m is None else base_m
             range_m = field.config.range_m
-        bands = sky_overview.wave_bands(injector.wave, s.lat, s.lon, s.msl_m, wave_ms) if waves else []
+        bands = (sky_overview.wave_bands(injector.wave, s.lat, s.lon, s.msl_m, wave_ms, injector.wave_handover)
+                 if waves else [])
         view.set_marks(marks, LocalFrame(s.lat, s.lon), plane_m, range_m, bands)
         view.choose_us = (time.perf_counter() - t0) * 1e6
         view.show()
@@ -2420,15 +2430,18 @@ class PythonInterface:
         st = self.settings
         now = time.monotonic()
         active = st.enabled and self.eligible
+        # X-Plane's cloud map is only for placing thermals: with Thermals unticked none of its work
+        # goes on (a sweep, its map, its thermals' places), and it picks up where it was when ticked.
+        clouds_read = active and st.thermals_enabled
         made = False  # a map made this frame: its first places are asked from the next on
         if self.radar.busy:
-            if not active:
-                self.pause_sweep(now)  # off or not a glider: not sending, asked again when back
+            if not clouds_read:
+                self.pause_sweep(now)  # off, not a glider or no thermals: asked again when back
             elif self.radar.poll(now):
                 self.take_cloud_map(now)
-        elif active and self.map_build is not None:
+        elif clouds_read and self.map_build is not None:
             made = self.build_cloud_map(now)
-        if active and not made and (self.pending_map is not None or self.injector.spots is not None):
+        if clouds_read and not made and (self.pending_map is not None or self.injector.spots is not None):
             self.resolve_cloud_map()
         self.guard.want(active and st.thermals_enabled, now)
         markers = active and st.thermals_enabled and st.markers_enabled
@@ -2517,9 +2530,10 @@ class PythonInterface:
                 self.new_wind()
             elif st.xpsky_level and not self.weather_changed(now):
                 self.follow_rate()
-                self.measure_core(s, now)
-                self.want_sweep(s, now)
-                self.ask_ahead(s)
+                if st.thermals_enabled:
+                    self.measure_core(s, now)
+                    self.want_sweep(s, now)
+                    self.ask_ahead(s)
             zi = self.injector.zi_m
             if zi != self.sky_zi_m:
                 if self.sky_zi_m is not None:
@@ -2550,7 +2564,7 @@ class PythonInterface:
         elif wave_marks and now >= self.next_wave_marks:
             self.next_wave_marks = now + SLOW_PERIOD_S
             self.markers.set_ring_height(st.marker_ring)
-            self.markers.update_wave(self.injector.wave, st.wave_ms, s, s.msl_m)
+            self.markers.update_wave(self.injector.wave, st.wave_ms, s, s.msl_m, self.injector.wave_handover)
         elif overview and now >= self.next_overview:
             self.next_overview = now + sky_overview.PERIOD_S
             self.update_overview(s, thermals_seen, wave_marks, st.wave_ms)
