@@ -58,6 +58,7 @@ DEFAULTS = {
     # strips along the wind around the glider makes the wave, anywhere X-Plane has scenery, instead of
     # the one ridge at Bishop. Its air is the weather's with wave_weather, else set by hand.
     "wave_terrain": False,
+    "wave_lens": False,  # one visual lens on a trapped wave, assuming moisture
     "markers_enabled": False,  # training mode: draw a ring and a column over nearby thermals
     # How tall the markers' rings are: a name in engine.markers.RING_HEIGHTS_M. Large (6 m) is what
     # there was; medium (4 m) and small (2 m) hide less of the landscape from close by.

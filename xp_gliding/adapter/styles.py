@@ -37,7 +37,7 @@ FALLBACK_STYLE = "standard"
 # vr-grain are many small round puffs with nothing in their texture that turns with the head in VR
 # (tools/make_vr_styles.py).
 BUNDLED_ORDER = (FALLBACK_STYLE, "cotton", "cauliflower", "popcorn", "billow", "billow-light",
-                 "vr-smooth", "vr-ragged", "vr-grain")
+                 "vr-smooth", "vr-ragged", "vr-grain", "vr-sierra")
 OWN_FOLDER = "xp-gliding-cloud-styles"  # beside the xp_gliding package
 MAX_STYLES = 40  # more than a menu can show well; the rest are left out, and the log says so
 MAX_LABEL = 60

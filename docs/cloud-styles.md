@@ -10,7 +10,7 @@ A cloud style sets how XP-Gliding's cumulus look, the way a livery sets how an a
 
 A style is a folder. Put it in `X-Plane 12/Resources/plugins/PythonPlugins/xp-gliding-cloud-styles/`, beside the plugin's `xp_gliding` folder. The plugin's zip brings that folder, and the plugin makes it if it is missing. Updating the plugin replaces only `xp_gliding` and `PI_xp_gliding.py`, so your styles survive updates. Restart X-Plane, and the style is in the menu.
 
-The plugin comes with nine styles, in `xp_gliding/assets/clouds/`:
+The plugin comes with ten styles, in `xp_gliding/assets/clouds/`:
 
 - *Standard*: lobes of several sizes, soft edges, no layer under the base. It is the default, and the one drawn when a style cannot be loaded.
 - *Cotton (soft edges)*: the cumulus of version 0.8, softer and fuller, with a light layer of flat puffs and wisps under the base.
@@ -19,6 +19,7 @@ The plugin comes with nine styles, in `xp_gliding/assets/clouds/`:
 - *Billow (rendered heaps)*: another way of drawing a cloud. Each particle is a whole heap of cumulus, rendered in Blender as a lit volume, with sunlit bulges, grey creases, a shaded underside and soft edges that fray into loose tufts, so a cloud is 34 large particles instead of many small puffs. Made by `tools/cloud_render/`.
 - *Billow light (lighter, softer edges)*: *Billow* with lighter shade and a wider fringe.
 - *VR Smooth (round puffs, steady in VR)*, *VR Ragged (uneven edges, steady in VR)* and *VR Grain (faint texture, steady in VR)*: styles for flying in VR. One cloud, about 380 small puffs, drawn in three ways that differ only in each puff's edge: a smooth circle, an uneven one, and an uneven one with a faint grain inside. Made by `tools/make_vr_styles.py`.
+- *VR Sierra (trial)* builds four towers of unequal height on a flat floor. At full feed its 380 particles use the same white texture as *VR Grain*. The generator chooses the shape once, then the existing cloud heading, scale, feed and particle placement give each cloud its own appearance. Try switching between *VR Grain* and *VR Sierra* under the same thermal and tilting your head. Sierra still needs a headset flight.
 
 **Why VR needs its own styles.** X-Plane turns each particle to face the viewer, including when the viewer's head tilts. A particle's place stays fixed in the world, but whatever is painted inside its texture turns with it: lit sides, shaded creases, the outline of a heap. On a monitor this is hardly seen; in a VR headset, the clouds of the first six styles visibly turn as the head tilts, the large rendered heaps of *Billow* and *Billow light* most. The VR styles leave nothing in the texture that could show the turn: each puff is pure white and round, with no direction of its own, and starts at a random angle. The cloud's shape comes from where the puffs are, and its shade from their height, grey-white at the base to white at the top, so both stay fixed in the world. Flown in VR with all three (X-Plane 12.4.4, by hand): no cloud turned with the head. They can be flown on a monitor as well.
 
@@ -33,6 +34,18 @@ The VR styles were taken the same way, from four identical flights in X-Plane 12
 All the styles are drawn at about the same size over the same thermals. A style of your own with the same folder name as one of the plugin's is left out.
 
 If a style cannot be loaded, the clouds are drawn with *Standard* and the log, `XPPython3Log.txt`, says why. The menu then ticks *Standard*. Your choice stays saved, for when the style is mended. The log also lists the styles found at start, and any folder left out.
+
+## Trying the lenticular
+
+For a first flight near Bishop (KBIH), choose *Normal flight*, set wind from 250° at 30 kt through the crest level and choose *Mountain wave → 3 m/s*. Leave the weather and terrain trials off. Tick *Lenticular cloud (trial)*. At the fixed ridge the lens sits at 4300 m MSL (about 14,100 ft). Give it about 20 seconds to fill after the wave sets in. With *Training markers* on, look for the first line of climb about 3.7 km **upwind** of the lens. Turn the markers off, fly along the ridge and check the lens against a landmark. Selecting *None* removes it.
+
+The lens has its own switch, independent of cumulus and thermal settings. It needs a trapped wave and stays out of *X-Plane's sky*. The plugin assumes a moist layer at the higher of the wave's lower-layer top and 500 m above the crest. Once a second it looks for a band at that height, using the same lift threshold and transitions as the marks. The centre goes a quarter wavelength downwind of peak climb, an estimate of maximum displacement. This is approximate over complex terrain. The centre needs loaded ground and 500 m clearance. Only the centre is checked.
+
+One lens is kept within 32 km. Its short-lived particles have zero drag so the wind should leave them in place. A change of terrain plan or weather can remove it and start another. There is no moisture calculation, precipitation or change to the air the glider flies through. Check the shape, wind drift, draw order against cumulus and frame times in the simulator.
+
+![Side views from the particle generator, VR Sierra above and the lens below, at different scales](images/sierra-lens.png)
+
+These are offline previews at different scales. Rebuild the assets and preview from the repository root with `python tools/make_sierra.py --preview docs/images/sierra-lens.png`.
 
 ## What a style holds
 

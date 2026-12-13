@@ -2,6 +2,11 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- *Clouds → Cloud style → VR Sierra (trial)* adds a taller cumulus with four uneven towers. Standard stays the default.
+- *Mountain wave → Lenticular cloud (trial)* places one lens downwind of a climb in a trapped wave. It assumes enough moisture and is off by default. It leaves the lift unchanged.
+
 ## 2.9.2 — 2026-12-12
 
 Fixes from outside reviews of 2.9 and 2.9.1, for flying the mountain wave.

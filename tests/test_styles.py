@@ -17,17 +17,17 @@ def make_style(root, key, info=None, obj=True):
     return folder
 
 
-def test_the_plugin_ships_its_nine_styles_in_order():
+def test_the_plugin_ships_its_ten_styles_in_order():
     found, notes = styles.find_styles(BUNDLED, None)
     assert notes == []
     assert [s.key for s in found] == ["standard", "cotton", "cauliflower", "popcorn", "billow", "billow-light",
-                                      "vr-smooth", "vr-ragged", "vr-grain"]
+                                      "vr-smooth", "vr-ragged", "vr-grain", "vr-sierra"]
     assert [s.label for s in found] == ["Standard", "Cotton (soft edges)", "Cauliflower (crisp, bright lobes)",
                                         "Popcorn (round white puffs)", "Billow (rendered heaps)",
                                         "Billow light (lighter, softer edges)",
                                         "VR Smooth (round puffs, steady in VR)",
                                         "VR Ragged (uneven edges, steady in VR)",
-                                        "VR Grain (faint texture, steady in VR)"]
+                                        "VR Grain (faint texture, steady in VR)", "VR Sierra (trial)"]
     assert all(s.license == "GPL-3.0-or-later" and not s.own for s in found)
     assert found[0].key == styles.FALLBACK_STYLE
     assert found[0].license == "GPL-3.0-or-later" and not found[0].own
@@ -168,3 +168,29 @@ def test_every_shipped_style_keeps_the_contract_with_the_thermals():
         for part in pss_blocks(pss, "PARTICLE", "END_PARTICLE"):
             assert all(v == 0.0 for row in table_rows(part, "GRAVITY_CURVE") for v in row[1:]), style.key
             assert all(v == 1.0 for row in table_rows(part, "DRAG_CURVE") for v in row[1:]), style.key
+
+
+def test_sierra_and_lens_assets_are_reproducible_and_only_the_lens_ignores_wind(monkeypatch):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(BUNDLED).parents[2] / "tools"))
+    import make_sierra as gen
+
+    assert sum(cell.count for cell in gen.sierra()) == 380
+    assert [cell.box for cell in gen.sierra(1)] != [cell.box for cell in gen.sierra(2)]
+    for path, payload in gen.outputs().items():
+        assert (gen.ASSETS / path).read_bytes() == payload, path
+    folder = gen.ASSETS / gen.LENS
+    pss = (folder / "lenticular.pss").read_text(encoding="ascii")
+    obj = (folder / "lenticular.obj").read_text(encoding="ascii")
+    assert "PARTICLE_SYSTEM lenticular.pss" in obj and "TEXTURE lenticular.png" in pss
+    emitters = pss_blocks(pss, "EMITTER", "END_EMITTER")
+    assert [next(line.split()[1] for line in e if line.startswith("NAME ")) for e in emitters] == [
+        line.split()[1] for line in obj.splitlines() if line.startswith("EMITTER ")]
+    parts = pss_blocks(pss, "PARTICLE", "END_PARTICLE")
+    assert len(parts) == len(gen.lens())
+    for part in parts:
+        for curve in ("DRAG_CURVE", "GRAVITY_CURVE", "TURBULENCE"):
+            assert all(row[1] == 0.0 for row in table_rows(part, curve))
+    for sub in pss_blocks(pss, "SUB_EMITTER", "END_SUB_EMITTER"):
+        assert table_rows(sub, "TIME_TO_LIVE")[0][1:] == [16.0, 24.0]
+        assert table_rows(sub, "INITIAL_SPEED")[0][1:] == [0.0, 0.0]

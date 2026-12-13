@@ -108,6 +108,7 @@ from ..engine.geo import LocalFrame, wrap_lon_deg
 from ..engine import overview as sky_overview
 from .radar import CloudRadar
 from .clouds import CumulusClouds
+from .lenticular import Lenticular
 from .hud import Hud
 from .markers import RING_HEIGHTS_M, TrainingMarkers
 from .tow import TowRope
@@ -354,6 +355,7 @@ DATAREFS = (
     ("oxygen_enabled", "settings", "oxygen_enabled", "i", 1),
     ("wave_weather", "settings", "wave_weather", "i", 1),
     ("wave_terrain", "settings", "wave_terrain", "i", 1),
+    ("wave_lens", "settings", "wave_lens", "i", 1),
     ("wave/kind", "injector", "wave_kind", "i", 0),  # 0 none, 1 trapped in bands, 2 going up over the ridge
     ("wave/share", "injector", "wave.share", "f", 0),  # of the pilot's strength, from the wind (weather's air)
     ("wave/active", "injector", "wave.active", "i", 0),
@@ -753,6 +755,9 @@ class PythonInterface:
         style = style_named(self.styles, self.settings.cloud_style)
         self.clouds = CumulusClouds(SkyObjects(), standard if style is None else style.object_path,
                                     lambda text: print(f"{TAG} {text}"), fallback_path=standard)
+        self.lens = Lenticular(self.clouds.sky, os.path.join(PACKAGE_DIR, "assets", "wave", "lenticular.obj"),
+                               lambda text: print(f"{TAG} {text}"))
+        self.next_lens = 0.0
         self.injector.is_wet = self.clouds.sky.is_wet  # one probe for both
         self.injector.heights = self.clouds.heights
         self.hotspots_folder = os.path.join(folder, "hotspots")
@@ -861,6 +866,9 @@ class PythonInterface:
             (xp.createCommand("xp_gliding/wave/weather/toggle",
                               "XP-Gliding: the wave's air from X-Plane's weather, or set by hand"),
              self.on_toggle, "wave_weather", "Wave from X-Plane's weather (trial)"),
+            (xp.createCommand("xp_gliding/wave/lens/toggle",
+                              "XP-Gliding: one lenticular cloud on a trapped wave"),
+             self.on_toggle, "wave_lens", "Lenticular cloud (trial)"),
             (xp.createCommand("xp_gliding/wave/terrain/toggle",
                               "XP-Gliding: the wave over any terrain, or over the one ridge at Bishop"),
              self.on_toggle, "wave_terrain", "Wave over any terrain (trial)"),
@@ -995,6 +1003,7 @@ class PythonInterface:
         xp.appendMenuSeparator(menu)
         switch(menu, "wave_weather")
         switch(menu, "wave_terrain")
+        switch(menu, "wave_lens")
         xp.appendMenuSeparator(menu)
         self.wave_item = (menu, xp.appendMenuItem(menu, WAVE_NONE_LINE, None))  # what the wave is, greyed
         xp.enableMenuItem(menu, self.wave_item[1], 0)
@@ -1093,6 +1102,7 @@ class PythonInterface:
         self.sky_view.hide()
         self.guard.release()
         self.markers.shutdown()
+        self.lens.shutdown()
         self.clouds.shutdown()
         self.computer.disable()
         self.hud.disable()
@@ -1311,6 +1321,8 @@ class PythonInterface:
         self.next_lean = 0.0
         self.markers.clear()
         self.markers.clear_wave()
+        self.lens.clear()
+        self.next_lens = 0.0
 
     def restart(self, why):
         """Start the flight loop again after an error, from a clean state, while restarts are left."""
@@ -1647,6 +1659,10 @@ class PythonInterface:
         """A wave or oxygen setting changed: worked out in the next frame, not after up to
         LEAN_PERIOD_S, and what is off said or given back at once, paused too (Gemini's audit,
         2026-12-11)."""
+        if attr in ("wave_lens", "wave_terrain", "wave_weather", "xpsky_level", "flight", "enabled") or (
+                attr == "wave_ms" and self.settings.wave_ms <= 0.0):
+            self.lens.clear()
+            self.next_lens = 0.0
         if attr not in ("wave_ms", "wave_weather", "wave_terrain", "oxygen_enabled"):
             return
         self.next_lean = 0.0
@@ -2291,6 +2307,7 @@ class PythonInterface:
             self.oxygen.release()
             self.markers.clear()
             self.markers.clear_wave()
+            self.lens.clear()
             self.clouds.clear()
             return 0
 
@@ -2451,6 +2468,10 @@ class PythonInterface:
         wave_marks = active and st.markers_enabled and st.wave_ms > 0.0 and self.injector.wave.active
         if not wave_marks and self.markers.bands:
             self.markers.clear_wave()
+        # Independent of the thermal and marker switches. Leave X-Plane's sky alone.
+        lens = active and st.wave_lens and not st.xpsky_level and st.wave_ms > 0.0
+        if self.lens.site is not None and not (lens and self.injector.wave.active and self.injector.wave.trapped):
+            self.lens.clear()
         # The thermals and the wave's band marks on the view from above.
         thermals_seen = markers and self.injector.field is not None
         overview = (thermals_seen or wave_marks) and self.sky_view.on
@@ -2565,6 +2586,9 @@ class PythonInterface:
             self.next_wave_marks = now + SLOW_PERIOD_S
             self.markers.set_ring_height(st.marker_ring)
             self.markers.update_wave(self.injector.wave, st.wave_ms, s, s.msl_m, self.injector.wave_handover)
+        elif lens and now >= self.next_lens:
+            self.next_lens = now + SLOW_PERIOD_S
+            self.lens.update(self.injector.wave, self.injector.wave_handover, s, st.wave_ms)
         elif overview and now >= self.next_overview:
             self.next_overview = now + sky_overview.PERIOD_S
             self.update_overview(s, thermals_seen, wave_marks, st.wave_ms)

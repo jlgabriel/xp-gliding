@@ -325,7 +325,7 @@ def constant(name, *values):
     return table(name, [(0.0, *values), (1.0, *values)])
 
 
-def particle(name, first_cell, cell_count, size_m, tint, alpha, max_particles=MAX_PARTICLES):
+def particle(name, first_cell, cell_count, size_m, tint, alpha, max_particles=MAX_PARTICLES, drag=DRAG):
     out = ["PARTICLE"]
     out += [" " + line for line in (
         f"NAME {name}", f"MAX_PARTICLES {max_particles}", "BILLBOARD_MODE BILLBOARD",
@@ -343,19 +343,19 @@ def particle(name, first_cell, cell_count, size_m, tint, alpha, max_particles=MA
     out += constant("TINT", *tint)
     out += constant("GRAVITY_CURVE", 0.0)
     out += constant("TURBULENCE", 0.0)
-    out += constant("DRAG_CURVE", DRAG)
+    out += constant("DRAG_CURVE", drag)
     out += constant("SPIN_CURVE", 0.0)
     out += constant("ELASTICITY", 0.0)
     out += [" COLLISION_MODE NONE", "END_PARTICLE"]
     return out
 
 
-def particles(layers=LAYERS, prefix="", tint=None, max_particles=MAX_PARTICLES):
+def particles(layers=LAYERS, prefix="", tint=None, max_particles=MAX_PARTICLES, drag=DRAG):
     """One particle type per layer, in the order of `layers`. tint: one for all of them."""
     out = []
     for layer in layers:
         out += particle(prefix + layer.name, layer.cells[0], layer.cells[1], layer.size_m,
-                        tint or layer.tint, layer.alpha, max_particles)
+                        tint or layer.tint, layer.alpha, max_particles, drag)
     return out
 
 
@@ -366,10 +366,10 @@ def scaled(name, low, high, slot, fixed=1.0):
     return table(name, [(0.0, 0.0, 0.0), (SCALE_TOP, low * SCALE_TOP, high * SCALE_TOP)], slot=slot)
 
 
-def sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale=1.0, rotation=10.0):
+def sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale=1.0, rotation=10.0, ttl_s=TTL_S):
     """Particle type `kind` for `layer`. rate_rows: rows of (key, multiple of the steady rate).
     rotation: each particle starts turned by up to this many degrees either way."""
-    rate = layer.count / TTL_S
+    rate = layer.count / ttl_s
     rows = [(key, rate * factor, rate * factor) for key, factor in rate_rows]
     x0, x1, y0, y1, z0, z1 = layer.box
     out = ["SUB_EMITTER", f" PARTICLE_TYPE {kind}"]
@@ -387,7 +387,7 @@ def sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale=1.0, 
     out += constant("INITIAL_ROTATION", -rotation, rotation)
     out += scaled("INITIAL_SIZE", *layer.spread, scale_slot, fixed_scale)
     out += constant("INITIAL_ALPHA", 1.0, 1.0)
-    out += constant("TIME_TO_LIVE", TTL_S * (1.0 - TTL_SPREAD), TTL_S * (1.0 + TTL_SPREAD))
+    out += constant("TIME_TO_LIVE", ttl_s * (1.0 - TTL_SPREAD), ttl_s * (1.0 + TTL_SPREAD))
     out += [" HIDE_UNTIL_COLLIDE 0", " RANDOMIZE_ROLL 0", " THINNING 0.000000", "END_SUB_EMITTER"]
     return out
 
@@ -402,7 +402,7 @@ def emitter_names(name, layers=LAYERS):
 
 
 def emitter(name, rate_rows, rate_slot, scale_slot, drefs, layers=LAYERS, first_kind=0,
-            fixed_scale=1.0, rotation=10.0):
+            fixed_scale=1.0, rotation=10.0, ttl_s=TTL_S):
     """The emitters for `layers`, named as `emitter_names` says."""
     out = []
     kind = first_kind
@@ -410,7 +410,7 @@ def emitter(name, rate_rows, rate_slot, scale_slot, drefs, layers=LAYERS, first_
         out += ["EMITTER", f" NAME {em_name}", " EMIT_MODE STREAM"]
         for layer in group:
             out += sub_emitter(kind, layer, rate_rows, rate_slot, scale_slot, fixed_scale,
-                               rotation)
+                               rotation, ttl_s)
             kind += 1
         out.append(f"DATAREFS {len(drefs)}")
         out += [f"DREF {d}" for d in drefs]

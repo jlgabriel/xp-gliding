@@ -760,3 +760,25 @@ def test_with_no_plan_the_words_say_why():
     assert "trapped wave" in wave.describe() or "goes up over the ground" in wave.describe()
     wave.forget_terrain()
     assert wave.describe() == "probing the ground"
+
+
+def test_lens_downwind_of_a_felt_band_on_bishops_terrain():
+    from xp_gliding.adapter.lenticular import site_for
+    wave = wt.TerrainWave()
+    lat, lon = 37.35, -118.45
+    surveyed(wave, lat, lon, grid_ground("bishop"))
+    handover = wv.Handover()
+    handover.push(wt.TerrainWave())
+    assert site_for(wave, handover, lat, lon, 3.0) is None
+    handover.advance(wv.AIR_HANDOVER_S)
+    lens = site_for(wave, handover, lat, lon, 3.0)
+    assert lens is not None
+    e, n = wave.frame.to_enu(lens.lat, lens.lon)
+    marks = wv.felt_marks(wave, None, lat, lon, lens.msl_m, 3.0)
+    _, me, mn, _ = next(m for m in marks if m[0] == lens.key)
+    assert e - me == pytest.approx(0.25 * wave.wavelength_m * wave.down_e, abs=1e-6)
+    assert n - mn == pytest.approx(0.25 * wave.wavelength_m * wave.down_n, abs=1e-6)
+    assert site_for(wave, None, lat + 0.05, lon, 3.0, lens) == lens
+    assert site_for(wave, None, lat, lon, 0.0) is None
+    wave.set_air(None, *WEST, True)  # uniform wind in standard air
+    assert wave.kind == "rising" and site_for(wave, None, lat, lon, 3.0, lens) is None
