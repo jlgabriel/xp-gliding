@@ -760,3 +760,101 @@ def test_with_no_plan_the_words_say_why():
     assert "trapped wave" in wave.describe() or "goes up over the ground" in wave.describe()
     wave.forget_terrain()
     assert wave.describe() == "probing the ground"
+
+
+def test_lens_downwind_of_a_felt_band_on_bishops_terrain():
+    from xp_gliding.adapter.lenticular import site_for
+    wave = wt.TerrainWave()
+    lat, lon = 37.35, -118.45
+    surveyed(wave, lat, lon, grid_ground("bishop"))
+    handover = wv.Handover()
+    handover.push(wt.TerrainWave())
+    assert site_for(wave, handover, lat, lon, 3.0) is None
+    handover.advance(wv.AIR_HANDOVER_S)
+    lens = site_for(wave, handover, lat, lon, 3.0)
+    assert lens is not None
+    e, n = wave.frame.to_enu(lens.lat, lens.lon)
+    marks = wv.felt_marks(wave, None, lat, lon, lens.msl_m, 3.0)
+    _, me, mn, _ = next(m for m in marks if m[0] == lens.key)
+    assert e - me == pytest.approx(0.25 * wave.wavelength_m * wave.down_e, abs=1e-6)
+    assert n - mn == pytest.approx(0.25 * wave.wavelength_m * wave.down_n, abs=1e-6)
+    assert site_for(wave, None, lat + 0.05, lon, 3.0, lens) == lens
+    assert site_for(wave, None, lat, lon, 0.0) is None
+    wave.set_air(None, *WEST, True)  # uniform wind in standard air
+    assert wave.kind == "rising" and site_for(wave, None, lat, lon, 3.0, lens) is None
+
+
+def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from xp_gliding.adapter.lenticular import Lenticular
+
+    ground = grid_ground("bishop")
+    wave = wt.TerrainWave()
+    s = SimpleNamespace(lat=37.35, lon=-118.45)
+    angle, speed = math.radians(70.0), 30.0 * wv.KT_TO_MS
+    winds = (WEST[0], [speed * math.sin(angle)] * len(WEST[0]), [speed * math.cos(angle)] * len(WEST[0]))
+    old_plan = surveyed(wave, s.lat, s.lon, ground, winds)
+    old_crest = wave.crest_msl_m
+    sky = Mock(ground_m=ground)
+    sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
+    sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
+    lens = Lenticular(sky, "lenticular.obj")
+    lens.update(wave, None, s, 3.0, 0.0)
+    old_site, instance = lens.site, lens.instance
+    assert old_site.key[0] == old_plan.plan_id
+    first_pose = sky.set_position.call_args
+
+    s.lat, s.lon = wave.frame.to_latlon(-8300.0 * wave.axis_e, -8300.0 * wave.axis_n)
+    plan = wave.wants_plan(s.lat, s.lon, 1250.0, *winds)
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.set_terrain(plan, survey.strips)
+    assert wave.crest_msl_m != old_crest and wave.previous is not None
+    t = 100.0  # long filled: fed at the steady rate
+    lens.update(wave, None, s, 3.0, t)
+    sky.set_position.reset_mock()
+    for _ in range(int(wt.HANDOVER_S)):
+        lens.update(wave, None, s, 3.0, t)
+        assert lens.site == old_site
+        wave.advance(1.0)
+        t += 1.0
+    wave.advance(0.001)
+    lens.update(wave, None, s, 3.0, t)
+    assert lens.site == old_site._replace(key=lens.site.key)
+    assert lens.site.key[0] == plan.plan_id
+    assert lens.instance is instance
+    sky.create.assert_called_once()
+    sky.set_position.assert_not_called()  # the same pose, not filled again
+    sky.destroy.assert_not_called()
+    assert first_pose.args[1:4] == (old_site.lat, old_site.msl_m, old_site.lon)
+
+    lens.update(wave, None, s, 0.0, t)
+    sky.destroy.assert_called_once_with(instance)
+
+
+def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from xp_gliding.adapter import lenticular as lt
+
+    ground = grid_ground("bishop")
+    wave = wt.TerrainWave()
+    s = SimpleNamespace(lat=37.35, lon=-118.45)
+    surveyed(wave, s.lat, s.lon, ground)
+    sky = Mock(ground_m=ground)
+    sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
+    sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
+    lens = lt.Lenticular(sky, "lenticular.obj")
+    rates = []
+    for t in range(0, 20):
+        lens.update(wave, None, s, 3.0, float(t))
+        rates.append(lens.rate)
+    fill, rest = int(lt.FILL_S), int(lt.REST_S)
+    assert rates == [lt.FILL_RATE] * fill + [0.0] * rest + [1.0] * (20 - fill - rest)
+    # One call per change of rate, all at the same pose.
+    assert [c.args[4] for c in sky.set_position.call_args_list] == [(lt.FILL_RATE, 1.0), (0.0, 1.0), (1.0, 1.0)]
+    assert len({c.args[1:4] for c in sky.set_position.call_args_list}) == 1

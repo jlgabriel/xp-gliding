@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.9.3 — 2026-12-13
+
+- **A lenticular cloud over the wave** (on trial, off by default): *Mountain wave → Lenticular cloud (trial)*. One smooth white lens, about 6 km along the ridge and 2 km across, stands still over a trapped wave's band, where the air is lifted most, so the climb is upwind of it, about a quarter of the bands' spacing (some 3.5 km at Bishop). It forms in a couple of seconds, stays put as you fly, and goes when the wave does; it works with *Thermals* and the training markers off too, and does nothing in *X-Plane's sky*. The plugin reads no humidity, so the cloud is a sign for the band, not weather. Its puffs are round, white and turned at random, so it does not turn with your head in VR. First made by Astra 6.3 (ChatGPT), finished in XP-Gliding.
+
 ## 2.9.2 — 2026-12-12
 
 Fixes from outside reviews of 2.9 and 2.9.1, for flying the mountain wave.

@@ -45,6 +45,7 @@ def test_the_zip_brings_the_folder_for_the_pilots_cloud_styles(tmp_path):
     assert {f"{top}/PI_xp_gliding.py", f"{top}/xp_gliding/assets/clouds/standard/cumulus.obj",
             f"{top}/xp_gliding/assets/tasks/santiago-short-triangle.cup",
             f"{top}/README.txt", f"{top}/LICENSE"} <= names
+    assert {f"{top}/xp_gliding/assets/wave/lenticular.{ext}" for ext in ("obj", "pss", "png")} <= names
     # The Flight Computer's page: every file the page loads.
     assert {f"{top}/xp_gliding/web/{name}" for name in ("index.html", "app.css", "app.js", "format.js",
                                                         "flight.js", "map.js", "task.js", "glide.js", "vendor/leaflet/leaflet.js",

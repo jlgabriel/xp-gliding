@@ -6,7 +6,7 @@ It is an independent take on thermals, offered as another option for soaring in 
 
 ![A Laminar ASK 21 seen from below, circling under the cumulus that marks its thermal, with more cumulus over the hills of Santiago, Chile. The soaring HUD on the left reads +1.4 m/s](docs/images/circling-under-its-cloud.jpg)
 
-> **Version 2.9.2.** Its limits are stated in the guide. Download it from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and follow the [pilot guide](docs/pilot-guide.md) to install it: it needs only X-Plane 12 and [XPPython3](https://xppython3.readthedocs.io/).
+> **Version 2.9.3.** Its limits are stated in the guide. Download it from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and follow the [pilot guide](docs/pilot-guide.md) to install it: it needs only X-Plane 12 and [XPPython3](https://xppython3.readthedocs.io/).
 
 ## What it does today
 
@@ -24,7 +24,7 @@ It is an independent take on thermals, offered as another option for soaring in 
 - **X-Plane's sky:** X-Plane draws the clouds, and the plugin reads the weather set in X-Plane and lays its thermals out in it, under X-Plane's own cumulus and between them, at low, medium or high difficulty. A view from above shows X-Plane's clouds and, with the training markers, the thermals under them.
 - **A hotspot flight:** a file of hotspots from [thermal.kk7.ch](https://thermal.kk7.ch/) in place of the plugin's own sky, so the thermals are where pilots find them at that site, and nowhere else.
 - **Put me near a cloud:** from the menu, the glider starts flying towards a cloud, with no tow.
-- **Mountain wave:** smooth lift in bands in the lee of a ridge, flown straight, at the strength chosen in the menu, with oxygen for the pilot at its heights. Out of the box over the Sierra Nevada at Bishop; on trial, the air from X-Plane's weather and the bands from the ground itself wherever you fly.
+- **Mountain wave:** smooth lift in bands in the lee of a ridge, flown straight, at the strength chosen in the menu, with oxygen for the pilot at its heights. Out of the box over the Sierra Nevada at Bishop; on trial, the air from X-Plane's weather, the bands from the ground itself wherever you fly, and a lenticular cloud standing over the band.
 - **Optional training markers** showing where the thermals are, and the wave's bands.
 
 ![The Flight Computer's window in the top left corner of X-Plane, its map showing the circles just flown, while the ASK 21 climbs at +1.5 m/s in a banked turn over Santiago, Chile, with cumulus over the foothills beyond, on the first leg of a task](docs/images/flight-computer.jpg)

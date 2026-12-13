@@ -755,6 +755,95 @@ def test_the_wave_lifts_in_its_band_and_its_markers_line_the_bands(plugin):
     assert dataref(xp, "wave/marks") == 0 and not xp.instances and dataref(xp, "wave/active") == 0
 
 
+def lens_flight(pi, xp, data):
+    dataref(xp, "thermals_enabled", 0)
+    data["sim/weather/aircraft/wind_speed_kts"] = [30.0] * 13
+    data["sim/weather/aircraft/wind_direction_degt"] = [250.0] * 13
+    data.update({"sim/flightmodel/position/latitude": 37.35, "sim/flightmodel/position/longitude": -118.45,
+                 "sim/flightmodel/position/elevation": 4500.0, "sim/flightmodel/position/y_agl": 3250.0})
+    dataref(xp, "wave_ms", 3.0)
+    frame(pi, data)
+    pi.injector.advance_wave(10.0)
+    frame(pi, data)
+    assert dataref(xp, "wave_lens") == 0 and not xp.objects
+    dataref(xp, "wave_lens", 1)
+    for _ in range(3):
+        pi.next_lens = 0.0
+        frame(pi, data)
+
+
+def test_lens_is_fixed_above_the_wave_with_markers_and_thermals_off(plugin):
+    pi, xp, data = plugin
+    lens_flight(pi, xp, data)
+    assert len(xp.instances) == 1 and dataref(xp, "wave/marks") == 0
+    instance, = xp.instances
+    obj, pos, values, _ = xp.instances[instance]
+    assert xp.objects[obj].endswith("assets/wave/lenticular.obj") and instance in xp.shifted
+    from xp_gliding.adapter.lenticular import FILL_RATE
+    assert values == (FILL_RATE, 1.0) and pos[1] == 3300.0 and pos[4] == pytest.approx(69.5, abs=0.1)
+    wave = pi.injector.wave
+    site = pi.lens.site
+    x, _ = wave.position(site.lat, site.lon)
+    assert x == pytest.approx(wave.band_x(0) + wave.wavelength_m / 4)
+    data["sim/flightmodel/position/elevation"] += 200.0
+    data["sim/flightmodel/position/latitude"] += 0.02
+    pi.next_lens = 0.0
+    frame(pi, data)
+    assert xp.instances[instance][1] == pos
+    dataref(xp, "wave_lens", 0)
+    assert not xp.instances and dataref(xp, "wave/active") == 1
+    dataref(xp, "wave_lens", 1)
+    for _ in range(3):
+        frame(pi, data)
+    assert len(xp.instances) == 1
+    dataref(xp, "wave_ms", 0.0)
+    assert not xp.instances
+
+
+@pytest.mark.parametrize("height", [None, 4050.0])
+def test_lens_needs_clearance_at_the_cloud_itself(plugin, height):
+    pi, xp, data = plugin
+    xp.ground = lambda lat, lon: height
+    lens_flight(pi, xp, data)
+    assert not xp.instances and not xp.objects and dataref(xp, "wave/active") == 1
+
+
+def test_lens_goes_in_calm_air_and_leaves_x_planes_sky_alone(plugin):
+    pi, xp, data = plugin
+    lens_flight(pi, xp, data)
+    assert len(xp.instances) == 1
+    data["sim/weather/aircraft/wind_speed_kts"] = [0.0] * 13
+    pi.next_lean = 0.0
+    frame(pi, data)
+    frame(pi, data)
+    assert not xp.instances
+    air(data)
+    dataref(xp, "xpsky_level", 1)
+    data["sim/weather/aircraft/wind_speed_kts"] = [30.0] * 13
+    pi.next_lean = 0.0
+    frame(pi, data)
+    pi.injector.advance_wave(10.0)
+    pi.next_lens = 0.0
+    frame(pi, data)
+    assert dataref(xp, "wave/active") == 1 and not xp.instances
+
+
+def test_late_lens_load_is_released_and_missing_art_leaves_the_wave_flying(plugin):
+    pi, xp, data = plugin
+    xp.deliveries = []
+    lens_flight(pi, xp, data)
+    deliver, = xp.deliveries
+    pi.new_wind()
+    deliver()
+    assert not xp.objects and not xp.instances
+    xp.deliveries = None
+    xp.bad_object = "lenticular.obj"
+    for _ in range(4):
+        pi.next_lens = 0.0
+        frame(pi, data)
+    assert xp.calls["loadObject"] == 2 and not xp.instances and dataref(xp, "wave/active") == 1
+
+
 def test_the_view_from_above_shows_the_waves_band_marks(plugin):
     """Juan Luis, 2026-12-12, flying the wave over Bishop on the view from above: "puedes hacer que
     se vean aca las columnas". With the markers on and our thermals off, the band marks are drawn
@@ -2174,7 +2263,7 @@ MENU_TREE = {
                  "Sky moves with the wind at the clouds",
                  "Cloud base from X-Plane's weather"],
     "Mountain wave": ["None", "Weak: 1 m/s", "2 m/s", "3 m/s", "4 m/s", "Strong: 6 m/s", "-",
-                      "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)", "-",
+                      "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)", "Lenticular cloud (trial)", "-",
                       "Wave: none chosen"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
     "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
@@ -2186,6 +2275,7 @@ MENU_SWITCHES = (
     ("Training markers", "XP-Gliding", "xp_gliding/markers/toggle", "markers_enabled"),
     ("Thermals", "Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
     ("Wave from X-Plane's weather (trial)", "Mountain wave", "xp_gliding/wave/weather/toggle", "wave_weather"),
+    ("Lenticular cloud (trial)", "Mountain wave", "xp_gliding/wave/lens/toggle", "wave_lens"),
     ("Wave over any terrain (trial)", "Mountain wave", "xp_gliding/wave/terrain/toggle", "wave_terrain"),
     ("Oxygen for the pilot", "XP-Gliding", "xp_gliding/oxygen/toggle", "oxygen_enabled"),
     ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),

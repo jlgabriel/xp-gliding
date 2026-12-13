@@ -220,10 +220,10 @@ SKY = np.array((0.42, 0.60, 0.86))
 M_PER_PX = 2.0
 
 
-def _particles(rng):
+def _particles(rng, layers=LAYERS):
     """(x, y, z, size, cell, tint, alpha) of one steady cloud at scale 1, in draw order."""
     out = []
-    for layer in LAYERS:
+    for layer in layers:
         x0, x1, y0, y1, z0, z1 = layer.box
         for _ in range(layer.count):
             out.append((rng.uniform(x0, x1), rng.uniform(y0, y1) + cloud.EMITTER_Y_M,
