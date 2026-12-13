@@ -2,10 +2,12 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.9.2 — 2026-12-12
+
+Fixes from outside reviews of 2.9 and 2.9.1, for flying the mountain wave.
 
 - ***Wing feel* is for the thermals only.** It multiplied the mountain wave's roll too: at *Strong (x5)*, five times what the wave's smooth bands give. The wave now rolls the wing as physics gives it, whatever the setting, and *Sharper thermal edges* no longer reacts to crossing a wave band.
-- **A wave flight in X-Plane's sky asks nothing of X-Plane's clouds, at any time.** 2.9.1 stopped reading X-Plane's clouds with *Thermals* unticked, but with a cloud map already in use the plugin still prepared the next half hour's thermals two minutes before it, and asked about X-Plane's clouds 360 times to place them. It now holds the map's thermals back while *Thermals* is unticked. Ticked again, it first asks where they are a few at a time, then the thermals under X-Plane's clouds come back a few seconds later, with no hitch. The wave flies on throughout.
+- **A wave flight in X-Plane's sky asks nothing of X-Plane's clouds, at any time.** 2.9.1 stopped reading X-Plane's clouds with *Thermals* unticked, but with a cloud map already in use the plugin still prepared the next half hour's thermals two minutes before it, and asked about X-Plane's clouds 360 times to place them. It now holds the map's thermals back while *Thermals* is unticked. Ticked again, it first asks where they are a few at a time, then the thermals under X-Plane's clouds come back, about a second later, with no hitch. The wave flies on throughout.
 - **The pilot guide says where the ridge's band marks fall short.** With *Wave over any terrain* off, the single ridge at Bishop does not know the ground under its rings: low down, near the Sierra, some stand where little lift is left, or under the ground.
 
 ## 2.9.1 — 2026-12-12
