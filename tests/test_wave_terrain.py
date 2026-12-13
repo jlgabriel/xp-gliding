@@ -800,11 +800,14 @@ def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again(
     sky = Mock(ground_m=ground)
     sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
     sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
+    created = iter(range(100))
+    sky.create.side_effect = lambda obj, refs: f"inst{next(created)}"
     lens = Lenticular(sky, "lenticular.obj")
     lens.update(wave, None, s, 3.0, 0.0)
-    old_site, instance = lens.site, lens.instance
-    assert old_site.key[0] == old_plan.plan_id
-    first_pose = sky.set_position.call_args
+    old_sites = lens.sites
+    instances = [one.instance for one in lens.lenses]
+    assert len(old_sites) >= 2 and all(site.key[0] == old_plan.plan_id for site in old_sites)
+    first_poses = {c.args[0]: c.args[1:4] for c in sky.set_position.call_args_list}
 
     s.lat, s.lon = wave.frame.to_latlon(-8300.0 * wave.axis_e, -8300.0 * wave.axis_n)
     plan = wave.wants_plan(s.lat, s.lon, 1250.0, *winds)
@@ -818,21 +821,26 @@ def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again(
     sky.set_position.reset_mock()
     for _ in range(int(wt.HANDOVER_S)):
         lens.update(wave, None, s, 3.0, t)
-        assert lens.site == old_site
+        assert lens.sites[:len(old_sites)] == old_sites
         wave.advance(1.0)
         t += 1.0
     wave.advance(0.001)
     lens.update(wave, None, s, 3.0, t)
-    assert lens.site == old_site._replace(key=lens.site.key)
-    assert lens.site.key[0] == plan.plan_id
-    assert lens.instance is instance
-    sky.create.assert_called_once()
-    sky.set_position.assert_not_called()  # the same pose, not filled again
-    sky.destroy.assert_not_called()
-    assert first_pose.args[1:4] == (old_site.lat, old_site.msl_m, old_site.lon)
+    # Every lens still in range of the new plan stands where it stood, with the new plan's key,
+    # on the same emitter, neither moved nor filled again.
+    kept = [(one, old) for one, old in zip(lens.lenses, old_sites) if one.instance in instances]
+    assert kept and all(one.site == old._replace(key=one.site.key) for one, old in kept)
+    assert all(one.site.key[0] == plan.plan_id for one, _ in kept)
+    moved = {c.args[0] for c in sky.set_position.call_args_list}
+    assert not moved & {one.instance for one, _ in kept}
+    gone = {c.args[0] for c in sky.destroy.call_args_list}
+    assert not gone & {one.instance for one, _ in kept}
+    for one, old in kept:
+        assert first_poses[one.instance] == (old.lat, old.msl_m, old.lon)
 
     lens.update(wave, None, s, 0.0, t)
-    sky.destroy.assert_called_once_with(instance)
+    assert not lens.lenses
+    assert {c.args[0] for c in sky.destroy.call_args_list} >= set(instances) & {one.instance for one, _ in kept}
 
 
 def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily():
@@ -848,13 +856,50 @@ def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily():
     sky = Mock(ground_m=ground)
     sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
     sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
+    created = iter(range(100))
+    sky.create.side_effect = lambda obj, refs: f"inst{next(created)}"
     lens = lt.Lenticular(sky, "lenticular.obj")
     rates = []
     for t in range(0, 20):
         lens.update(wave, None, s, 3.0, float(t))
-        rates.append(lens.rate)
+        rates.append([one.rate for one in lens.lenses])
     fill, rest = int(lt.FILL_S), int(lt.REST_S)
-    assert rates == [lt.FILL_RATE] * fill + [0.0] * rest + [1.0] * (20 - fill - rest)
-    # One call per change of rate, all at the same pose.
-    assert [c.args[4] for c in sky.set_position.call_args_list] == [(lt.FILL_RATE, 1.0), (0.0, 1.0), (1.0, 1.0)]
-    assert len({c.args[1:4] for c in sky.set_position.call_args_list}) == 1
+    count = len(rates[0])
+    assert count >= 2
+    assert rates == [[r] * count for r in [lt.FILL_RATE] * fill + [0.0] * rest + [1.0] * (20 - fill - rest)]
+    # One call per change of rate for each lens, each always at its own pose.
+    calls = sky.set_position.call_args_list
+    for one in lens.lenses:
+        mine = [c for c in calls if c.args[0] == one.instance]
+        assert [c.args[4] for c in mine] == [(lt.FILL_RATE, 1.0), (0.0, 1.0), (1.0, 1.0)]
+        assert len({c.args[1:4] for c in mine}) == 1
+
+
+def test_one_lens_a_band_on_bishops_terrain():
+    """Juan Luis, 2026-12-13, after his VR flight on the lens: "solo va a salir una lenticular?",
+    then "Sí, una por banda". Each band near the glider gets one lens, over its strongest mark."""
+    from xp_gliding.adapter.lenticular import BAND_SHARE, MAX_LENSES, sites_for
+    wave = wt.TerrainWave()
+    lat, lon = 37.35, -118.45
+    surveyed(wave, lat, lon, grid_ground("bishop"))
+    found = sites_for(wave, None, lat, lon, 3.0)
+    assert 2 <= len(found) <= MAX_LENSES and all(i is None for i, _ in found)
+    sites = [site for _, site in found]
+    downs = sorted(sum(a * b for a, b in zip(wave.frame.to_enu(site.lat, site.lon), (wave.down_e, wave.down_n)))
+                   for site in sites)
+    assert all(b - a >= BAND_SHARE * wave.wavelength_m for a, b in zip(downs, downs[1:]))
+    # The first is the strongest band's, as the single lens was.
+    from xp_gliding.adapter.lenticular import site_for
+    assert sites[0] == site_for(wave, None, lat, lon, 3.0)
+    # Every band mark is within half a wavelength of a lens's band: no band left without one.
+    level = sites[0].msl_m
+    shift = 0.25 * wave.wavelength_m
+    for _, me, mn, _ in wv.felt_marks(wave, None, lat, lon, level, 3.0):
+        down = me * wave.down_e + mn * wave.down_n + shift
+        assert min(abs(down - d) for d in downs) < BAND_SHARE * wave.wavelength_m
+    # Kept as they are, in their order, as the glider moves along the ridge.
+    lat2, lon2 = wave.frame.to_latlon(*(c + 3000.0 * a for c, a in zip(wave.frame.to_enu(lat, lon),
+                                                                        (wave.axis_e, wave.axis_n))))
+    again = sites_for(wave, None, lat2, lon2, 3.0, sites)
+    assert [i for i, _ in again][:len(sites)] == list(range(len(sites)))
+    assert [site for _, site in again][:len(sites)] == sites

@@ -775,27 +775,28 @@ def lens_flight(pi, xp, data):
 def test_lens_is_fixed_above_the_wave_with_markers_and_thermals_off(plugin):
     pi, xp, data = plugin
     lens_flight(pi, xp, data)
-    assert len(xp.instances) == 1 and dataref(xp, "wave/marks") == 0
-    instance, = xp.instances
-    obj, pos, values, _ = xp.instances[instance]
-    assert xp.objects[obj].endswith("assets/wave/lenticular.obj") and instance in xp.shifted
+    # One lens on each of the fixed ridge's three marked bands.
+    assert len(xp.instances) == 3 and dataref(xp, "wave/lenses") == 3 and dataref(xp, "wave/marks") == 0
     from xp_gliding.adapter.lenticular import FILL_RATE
-    assert values == (FILL_RATE, 1.0) and pos[1] == 3300.0 and pos[4] == pytest.approx(69.5, abs=0.1)
+    poses = {}
+    for instance, (obj, pos, values, _) in xp.instances.items():
+        assert xp.objects[obj].endswith("assets/wave/lenticular.obj") and instance in xp.shifted
+        assert values == (FILL_RATE, 1.0) and pos[1] == 3300.0 and pos[4] == pytest.approx(69.5, abs=0.1)
+        poses[instance] = pos
     wave = pi.injector.wave
-    site = pi.lens.site
-    x, _ = wave.position(site.lat, site.lon)
-    assert x == pytest.approx(wave.band_x(0) + wave.wavelength_m / 4)
+    xs = sorted(wave.position(site.lat, site.lon)[0] for site in pi.lens.sites)
+    assert xs == pytest.approx([wave.band_x(band) + wave.wavelength_m / 4 for band in range(3)])
     data["sim/flightmodel/position/elevation"] += 200.0
     data["sim/flightmodel/position/latitude"] += 0.02
     pi.next_lens = 0.0
     frame(pi, data)
-    assert xp.instances[instance][1] == pos
+    assert {instance: xp.instances[instance][1] for instance in poses} == poses
     dataref(xp, "wave_lens", 0)
-    assert not xp.instances and dataref(xp, "wave/active") == 1
+    assert not xp.instances and dataref(xp, "wave/lenses") == 0 and dataref(xp, "wave/active") == 1
     dataref(xp, "wave_lens", 1)
     for _ in range(3):
         frame(pi, data)
-    assert len(xp.instances) == 1
+    assert len(xp.instances) == 3
     dataref(xp, "wave_ms", 0.0)
     assert not xp.instances
 
@@ -811,7 +812,7 @@ def test_lens_needs_clearance_at_the_cloud_itself(plugin, height):
 def test_lens_goes_in_calm_air_and_leaves_x_planes_sky_alone(plugin):
     pi, xp, data = plugin
     lens_flight(pi, xp, data)
-    assert len(xp.instances) == 1
+    assert len(xp.instances) == 3
     data["sim/weather/aircraft/wind_speed_kts"] = [0.0] * 13
     pi.next_lean = 0.0
     frame(pi, data)

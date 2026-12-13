@@ -367,6 +367,7 @@ DATAREFS = (
     ("wave/x_m", "injector", "wave_x_m", "f", 0),
     ("wave/s_m", "injector", "wave_s_m", "f", 0),
     ("wave/marks", "markers", "status.bands", "i", 0),  # band marks shown (training markers)
+    ("wave/lenses", "lens", "count", "i", 0),  # lenticular clouds standing, one a band
     # The wave over the terrain: its ground's strips, reference level and crest, and its survey: the
     # probes left, the plans probed, the last and slowest frame's survey (microseconds).
     ("wave/strips", "injector", "terrain_wave.strip_count", "i", 0),
@@ -2482,7 +2483,7 @@ class PythonInterface:
             self.markers.clear_wave()
         # Independent of the thermal and marker switches. Leave X-Plane's sky alone.
         lens = active and st.wave_lens and not st.xpsky_level and st.wave_ms > 0.0
-        if self.lens.site is not None and not (lens and self.injector.wave.active and self.injector.wave.trapped):
+        if self.lens.lenses and not (lens and self.injector.wave.active and self.injector.wave.trapped):
             self.lens.clear()
         # The thermals and the wave's band marks on the view from above.
         thermals_seen = markers and self.injector.field is not None
