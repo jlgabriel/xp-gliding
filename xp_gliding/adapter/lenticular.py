@@ -9,10 +9,17 @@ import math
 from typing import NamedTuple
 
 from ..engine.wave import felt_marks
+from ..engine.wave_terrain import STRIP_SPACING_M, TerrainWave
 from .clouds import DATAREFS
 
 REACH_M = 32000.0  # inside the object's 40 km LOD
 CLEARANCE_M = 500.0
+# A new survey moves its strip grid with the pilot. Allow half a strip of
+# change along the ridge, with tighter limits across the wave and in height.
+MATCH_ALONG_M = 0.5 * STRIP_SPACING_M + 250.0
+MATCH_DOWNWIND_M = 850.0
+MATCH_HEIGHT_M = 150.0
+MATCH_HEADING_DEG = 8.0
 
 
 class Site(NamedTuple):
@@ -39,20 +46,38 @@ def site_for(wave, handover, lat, lon, peak_ms, previous=None):
             distance = math.hypot(x - e, y - n)
             if distance > REACH_M:
                 continue
-            yield Site(key, *wave.frame.to_latlon(x, y), level, heading), lift, distance
+            yield Site(key, *wave.frame.to_latlon(x, y), level, heading), lift, distance, x, y
 
     if previous is not None:
+        pe, pn = wave.frame.to_enu(previous.lat, previous.lon)
         # Search around the cloud, so flying along a ridge doesn't drag the lens
         # along with the moving window of training marks.
-        for site, _, _ in candidates((previous.lat, previous.lon)):
-            if site.key == previous.key:
-                # Small shifts during weather updates must not empty a 20 s emitter.
-                pe, pn = wave.frame.to_enu(previous.lat, previous.lon)
-                se, sn = wave.frame.to_enu(site.lat, site.lon)
-                if (site.heading == previous.heading and abs(site.msl_m - previous.msl_m) < 25
-                        and math.hypot(se - pe, sn - pn) < 100):
+        nearby = (previous.lat, previous.lon)
+        in_range = math.hypot(pe - e, pn - n) <= REACH_M
+        if isinstance(wave, TerrainWave):
+            if in_range:
+                # The new plan's marks can be absent until the old air has
+                # blended out. Keep the old site while that happens.
+                if wave.previous is not None:
                     return previous
-                return site
+                turn = abs((heading - previous.heading + 180.0) % 360.0 - 180.0)
+                if turn <= MATCH_HEADING_DEG and abs(level - previous.msl_m) <= MATCH_HEIGHT_M:
+                    matches = []
+                    for site, _, _, x, y in candidates(nearby):
+                        de, dn = x - pe, y - pn
+                        down = (de * wave.down_e + dn * wave.down_n) / MATCH_DOWNWIND_M
+                        along = (de * wave.axis_e + dn * wave.axis_n) / MATCH_ALONG_M
+                        if abs(down) <= 1.0 and abs(along) <= 1.0:
+                            matches.append((down * down + along * along, site.key))
+                    if matches:
+                        return previous._replace(key=min(matches)[1])
+        else:
+            for site, _, _, x, y in candidates(nearby):
+                if site.key == previous.key:
+                    if (in_range and heading == previous.heading and abs(level - previous.msl_m) < 25
+                            and math.hypot(x - pe, y - pn) < 100):
+                        return previous
+                    return site
     best = max(candidates((lat, lon)), key=lambda item: (item[1], -item[2]), default=None)
     return best[0] if best else None
 
@@ -75,19 +100,22 @@ class Lenticular:
             self.obj = obj
 
     def update(self, wave, handover, s, peak_ms):
-        """At most once a second. Replacing an instance also removes its old, windless particles."""
+        """At most once a second. A moved emitter leaves its old particles to expire in place."""
         if self.failed:
             return
         target = site_for(wave, handover, s.lat, s.lon, peak_ms, self.site)
         if target is None:
             self.clear()
             return
-        if target != self.site:
-            self.clear()
+        # Only the pose matters to X-Plane. A fresh survey also changes the
+        # band key when the cloud itself has stayed in exactly the same place.
+        moved = self.site is None or target[1:] != self.site[1:]
+        if moved:
             ground = self.sky.ground_m(target.lat, target.lon)
             if ground is None or target.msl_m - ground < CLEARANCE_M:
+                self.clear()
                 return
-            self.site = target
+        self.site = target
         if self.obj is None and not self.loading:
             self.loading = True
             self.sky.load_file_async(self.path, self._loaded)
@@ -98,6 +126,8 @@ class Lenticular:
                 self.log("could not create lenticular instance")
                 return
             self.sky.auto_shift(self.instance)
+            moved = True
+        if self.instance is not None and moved:
             xyz = self.sky.world_to_local(target.lat, target.lon, target.msl_m)
             self.sky.set_position(self.instance, *xyz, (1.0, 1.0), heading=target.heading)
 

@@ -782,3 +782,48 @@ def test_lens_downwind_of_a_felt_band_on_bishops_terrain():
     assert site_for(wave, None, lat, lon, 0.0) is None
     wave.set_air(None, *WEST, True)  # uniform wind in standard air
     assert wave.kind == "rising" and site_for(wave, None, lat, lon, 3.0, lens) is None
+
+
+def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from xp_gliding.adapter.lenticular import Lenticular
+
+    ground = grid_ground("bishop")
+    wave = wt.TerrainWave()
+    s = SimpleNamespace(lat=37.35, lon=-118.45)
+    angle, speed = math.radians(70.0), 30.0 * wv.KT_TO_MS
+    winds = (WEST[0], [speed * math.sin(angle)] * len(WEST[0]), [speed * math.cos(angle)] * len(WEST[0]))
+    old_plan = surveyed(wave, s.lat, s.lon, ground, winds)
+    old_crest = wave.crest_msl_m
+    sky = Mock(ground_m=ground)
+    sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
+    sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
+    lens = Lenticular(sky, "lenticular.obj")
+    lens.update(wave, None, s, 3.0)
+    old_site, instance = lens.site, lens.instance
+    assert old_site.key[0] == old_plan.plan_id
+
+    s.lat, s.lon = wave.frame.to_latlon(-8300.0 * wave.axis_e, -8300.0 * wave.axis_n)
+    plan = wave.wants_plan(s.lat, s.lon, 1250.0, *winds)
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.set_terrain(plan, survey.strips)
+    assert wave.crest_msl_m != old_crest and wave.previous is not None
+    for _ in range(int(wt.HANDOVER_S)):
+        lens.update(wave, None, s, 3.0)
+        assert lens.site == old_site
+        wave.advance(1.0)
+    wave.advance(0.001)
+    lens.update(wave, None, s, 3.0)
+    assert lens.site == old_site._replace(key=lens.site.key)
+    assert lens.site.key[0] == plan.plan_id
+    assert lens.instance is instance
+    sky.create.assert_called_once()
+    sky.set_position.assert_called_once()
+    sky.destroy.assert_not_called()
+
+    lens.update(wave, None, s, 0.0)
+    sky.destroy.assert_called_once_with(instance)

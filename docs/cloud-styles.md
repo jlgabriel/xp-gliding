@@ -41,11 +41,13 @@ For a first flight near Bishop (KBIH), choose *Normal flight*, set wind from 250
 
 The lens has its own switch, independent of cumulus and thermal settings. It needs a trapped wave and stays out of *X-Plane's sky*. The plugin assumes a moist layer at the higher of the wave's lower-layer top and 500 m above the crest. Once a second it looks for a band at that height, using the same lift threshold and transitions as the marks. The centre goes a quarter wavelength downwind of peak climb, an estimate of maximum displacement. This is approximate over complex terrain. The centre needs loaded ground and 500 m clearance. Only the centre is checked.
 
-One lens is kept within 32 km. Its short-lived particles have zero drag so the wind should leave them in place. A change of terrain plan or weather can remove it and start another. There is no moisture calculation, precipitation or change to the air the glider flies through. Check the shape, wind drift, draw order against cumulus and frame times in the simulator.
+One lens is kept within 32 km. It extends about 6 km along the ridge and 2 km across the wind, with a brighter top and grey base. Its short-lived particles have zero drag, so the wind leaves them where they formed.
 
-![Side views from the particle generator, VR Sierra above and the lens below, at different scales](images/sierra-lens.png)
+On a new terrain plan the cloud holds its old position while the two waves blend. If the new survey finds the same band nearby, the cloud stays in place. If it selects another site, the same emitter starts feeding there as the old particles thin out. There is no moisture calculation, precipitation or change to the air the glider flies through.
 
-These are offline previews at different scales. Rebuild the assets and preview from the repository root with `python tools/make_sierra.py --preview docs/images/sierra-lens.png`.
+![Particle generator previews of VR Sierra and the lens from the side, end and above](images/sierra-lens.png)
+
+The three lens views use the same scale. Compare them with the simulator from the same height, from the end and above and below the cloud. Repeat the flight along the ridge across the 8 km terrain replan, and check frame times and draw order against cumulus. Rebuild the assets and the offline preview with `python tools/make_sierra.py --preview docs/images/sierra-lens.png` from the repository root.
 
 ## What a style holds
 

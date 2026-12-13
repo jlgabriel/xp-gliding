@@ -1,5 +1,5 @@
 """Build the VR Sierra cumulus and the wave's lens. Run python tools/make_sierra.py
-with --preview FILE for a side view of both at steady feed. GPL-3.0-or-later.
+with --preview FILE for offline views at steady feed. GPL-3.0-or-later.
 """
 
 import argparse
@@ -50,48 +50,80 @@ def sierra(seed=SEED):
 
 
 def lens():
-    """A smooth lens about 2400 m across. X along the ridge, Z across it.
-    Chords taper in both depth and thickness. A slight arch lifts the centre.
-    """
+    """A lens about 6 km long, 2 km wide and 450 m thick."""
     layers = []
-    for i in range(-6, 7):
-        chord = math.sqrt(1 - (i / 6.5) ** 2)
-        x, y = i * 170, 80 * chord - cloud.EMITTER_Y_M
-        dy, dz = 85 * chord, 480 * chord
-        box = (x - 85, x + 85, y - dy, y + dy, -dz, dz)
-        layers.append(cloud.Layer(f"lens_{i + 6}", round(52 * chord ** 2), vr.SOFT_CELLS,
-                                  220 + 95 * chord, (0.9, 1.1), box, (0.97, 0.98, 1.0), 0.58))
+    # X-Plane gives each emitter independent offsets on the three axes. Tile
+    # the elliptical footprint with small overlapping boxes, then taper the
+    # height, sprite size and opacity towards the rim in both directions.
+    for upper in (False, True):
+        for i in range(-5, 6):
+            x = 515.0 * i
+            chord = math.sqrt(1.0 - (x / 2950.0) ** 2)
+            # Alternate the samples across the flow so that the small boxes
+            # don't project as rows of puffs when seen from above.
+            cross = (-0.72, -0.24, 0.24, 0.72) if i % 2 else (-0.8, -0.4, 0.0, 0.4, 0.8)
+            for part in cross:
+                z = part * 940.0 * chord
+                thickness = (chord * chord * (1.0 - part * part)) ** 0.78
+                y = (135.0 if upper else -100.0) * thickness - cloud.EMITTER_Y_M
+                dx, dy, dz = 233.0, 28.0 * thickness, 145.0 * chord
+                box = (x - dx, x + dx, y - dy, y + dy, z - dz, z + dz)
+                size = 370.0 + 300.0 * math.sqrt(thickness)
+                count = round(5.0 + 2.0 * thickness)
+                alpha = 0.22 + 0.39 * thickness
+                tint = (1.0, 1.0, 1.0) if upper else (0.81, 0.84, 0.89)
+                layers.append(cloud.Layer(f"lens_{len(layers)}", count, (0, 1), size, (0.96, 1.04),
+                                          box, tint, alpha))
     return layers
+
+
+def lens_texture():
+    """A radial opacity falloff with no flat disc to pick out individual puffs."""
+    x, y = cloud._grid(vr.CELL_PX)
+    alpha = np.clip(1.0 - (x * x + y * y) / 0.94 ** 2, 0.0, 1.0) ** 2.0
+    cell = np.dstack((np.ones((vr.CELL_PX, vr.CELL_PX, 3)), alpha))
+    return np.tile(cell, (cloud.CELLS, cloud.CELLS, 1))
 
 
 def outputs():
     files = {}
     for folder, name, layers, texture, drag, ttl in (
             (SIERRA, "cumulus", sierra(), "vr-grain", 1.0, cloud.TTL_S),
-            (LENS, "lenticular", lens(), "vr-smooth", 0.0, 20.0)):
+            (LENS, "lenticular", lens(), None, 0.0, 20.0)):
         rows = [(0.0, 0.0), (1.0, 1.0), (cloud.RATE_TOP, cloud.RATE_TOP)]
         emitters = cloud.emitter(name, rows, 0, 1, [cloud.RATE_DATAREF, cloud.SCALE_DATAREF],
                                  layers, rotation=vr.ROTATION_DEG, ttl_s=ttl)
         pss = cloud.system(name, cloud.particles(layers, drag=drag), emitters)
         files[folder / f"{name}.pss"] = pss.encode("ascii")
         files[folder / f"{name}.obj"] = cloud.object_text(name, name, layers).encode("ascii")
-        files[folder / f"{name}.png"] = (ASSETS / "clouds" / texture / "cumulus.png").read_bytes()
+        files[folder / f"{name}.png"] = (
+            (ASSETS / "clouds" / texture / "cumulus.png").read_bytes() if texture else
+            cloud.png_bytes(Image.fromarray((lens_texture() * 255 + 0.5).astype(np.uint8), "RGBA"))
+        )
     files[SIERRA / "style.txt"] = b"name: VR Sierra (trial)\nlicense: GPL-3.0-or-later\n"
     return files
 
 
 def preview(path):
+    sierra_parts = vr._particles(np.random.default_rng(SEED), sierra())
+    lens_parts = vr._particles(np.random.default_rng(SEED), lens())
+    atlas = lens_texture()
+    # Render three orthogonal views of the lens at the same scale.
+    views = [
+        vr._render(vr.texture(3), sierra_parts, "side"),
+        vr._render(atlas, [(x, z, y, *rest) for x, y, z, *rest in lens_parts], "below", 6800, 1000),
+        vr._render(atlas, [(z, x, y, *rest) for x, y, z, *rest in lens_parts], "below", 6800, 1000),
+        vr._render(atlas, lens_parts, "below", 6800, 2600),
+    ]
     rows = []
-    for layers, step, width, height in ((sierra(), 3, 1400, 700), (lens(), 1, 2800, 1050)):
-        parts = vr._particles(np.random.default_rng(SEED), layers)
-        if step == 1:
-            parts = [(x, y + 340, *rest) for x, y, *rest in parts]
-        side = vr._render(vr.texture(step), parts, "side", width, height)
-        row = Image.fromarray((side * 255 + 0.5).astype(np.uint8))
-        rows.append(row.resize((700, int(700 * height / width)), Image.Resampling.LANCZOS))
-    sheet = Image.new("RGB", (700, sum(row.height for row in rows) + 2), "white")
-    sheet.paste(rows[0])
-    sheet.paste(rows[1], (0, rows[0].height + 2))
+    for pixels in views:
+        row = Image.fromarray((pixels * 255 + 0.5).astype(np.uint8))
+        rows.append(row.resize((700, round(700 * row.height / row.width)), Image.Resampling.LANCZOS))
+    sheet = Image.new("RGB", (700, sum(row.height for row in rows) + 2 * (len(rows) - 1)), "white")
+    top = 0
+    for row in rows:
+        sheet.paste(row, (0, top))
+        top += row.height + 2
     sheet.save(path)
 
 
