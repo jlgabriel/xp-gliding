@@ -2,7 +2,7 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.9.4 — 2026-12-13
 
 - ***Lenticular cloud (trial)* puts a lens over every band near you, not only the strongest.** Each band of a trapped wave within reach (about 30 km along the wind) gets its own lens, over its strongest stretch, up to four; at Bishop that is usually three, one behind the other downwind of the Sierra. Each stays put as you fly, as the single lens did, and a band that comes into reach gets one in a couple of seconds.
 - ***Read X-Plane's weather* checks the weather for the kind of flight you are in.** In a normal flight it said *To change: no cumulus layer: set one*, which is what *X-Plane's sky* needs, not a normal flight, where the plugin draws its own clouds and X-Plane's cumulus mark no thermal. It now says *Fits a normal flight*, or asks only for no rain and none of X-Plane's cumulus, and adds when the weather would also suit X-Plane's sky. In X-Plane's sky nothing changes.
