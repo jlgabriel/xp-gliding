@@ -67,6 +67,8 @@ Commands (also in the menu):
                                (not in the menu)
   xp_gliding/clouds/style/next  the next cloud style, as the Cloud style submenu would choose
                                it: for a key, to compare styles (not in the menu)
+  xp_gliding/maccready/up, down  the MacCready setting 0.5 m/s (about 1 kt) up or down, 0 to 5 m/s,
+                               for the HUD's speed to fly (the Instrument submenu's MacCready too)
 
 Our tug pilot (`tug.py`, the Tow route submenu, X-Plane's own tug when it says so), the tug's wake
 softened on tow (`wake.py`) and our winch driver run in one flight loop of their own, before the flight model, apart from the rest: an
@@ -90,7 +92,7 @@ import xp
 from .. import __version__
 from .aircraft import DEFAULT_GEOMETRY, read_acf_geometry
 from .computer import Computer
-from .config import (COMPUTERS, DAYS, INSTRUMENTS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
+from .config import (COMPUTERS, DAYS, INSTRUMENTS, LIMITS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
 from .core import (MAX_KICK_GAP_S, AircraftState, Injection, Injector, NativeThermalGuard, SimRate,
                    wind_layers)
@@ -109,7 +111,7 @@ from ..engine import overview as sky_overview
 from .radar import CloudRadar
 from .clouds import CumulusClouds
 from .lenticular import Lenticular
-from .hud import Hud
+from .hud import MC_STEP_MS, Hud
 from .markers import RING_HEIGHTS_M, TrainingMarkers
 from .tow import TowRope
 from .tug import ROUTE_CHOICES, TugControl
@@ -288,6 +290,9 @@ DATAREFS = (
     ("hud/netto_ms", "hud", "vario.netto_ms", "f", 0),
     ("hud/average_ms", "hud", "vario.average_ms", "f", 0),
     ("hud/thermal_ms", "hud", "thermal.average_ms", "f", 0),  # since circling began (THM)
+    ("maccready_ms", "settings", "maccready_ms", "f", 1),
+    ("hud/stf_kmh", "hud", "stf.kmh", "f", 0),  # the speed to fly (IAS); 0 while not given
+    ("hud/stf_command", "hud", "stf.command", "i", 0),  # +1, +2 faster, -1, -2 slower, 0 on it
     ("hud/aid_valid", "hud", "aid.valid", "i", 0),
     ("hud/aid_core_az_deg", "hud", "aid.core_az_deg", "f", 0),
     ("hud/aid_amp_ms", "hud", "aid.amp_ms", "f", 0),
@@ -910,6 +915,12 @@ class PythonInterface:
             xp.registerCommandHandler(cmd, self.on_instrument_toggle, 1, name)
         self.next_style_cmd = xp.createCommand("xp_gliding/clouds/style/next", "XP-Gliding: next cloud style")
         xp.registerCommandHandler(self.next_style_cmd, self.on_next_style, 1, None)
+        self.maccready_cmds = (
+            (xp.createCommand("xp_gliding/maccready/up", "XP-Gliding: MacCready up (0.5 m/s, about 1 kt)"), 1),
+            (xp.createCommand("xp_gliding/maccready/down", "XP-Gliding: MacCready down (0.5 m/s, about 1 kt)"), -1),
+        )
+        for cmd, step in self.maccready_cmds:
+            xp.registerCommandHandler(cmd, self.on_maccready, 1, step)
         self.build_menu()
         self.refresh_menu()
 
@@ -1021,6 +1032,8 @@ class PythonInterface:
                 xp.enableMenuItem(menu, item, 0)
         xp.appendMenuSeparator(menu)
         chooser(menu, "hud_units")
+        chooser(menu, "speed_units")
+        chooser(menu, "maccready_ms")
         self.audio_item = (menu, xp.appendMenuItemWithCommand(menu, AUDIO_LABEL, self.audio_cmd))
 
         _, menu = submenu(top, AEROTOW_TITLE)
@@ -1064,6 +1077,8 @@ class PythonInterface:
         xp.unregisterCommandHandler(self.sky_view_cmd, self.on_sky_view, 1, None)
         xp.unregisterCommandHandler(self.write_thermals_cmd, self.on_write_thermals, 1, None)
         xp.unregisterCommandHandler(self.next_style_cmd, self.on_next_style, 1, None)
+        for cmd, step in self.maccready_cmds:
+            xp.unregisterCommandHandler(cmd, self.on_maccready, 1, step)
         for menu in reversed(self.menus):  # each submenu before the menu it is in
             xp.destroyMenu(menu)
         xp.removeMenuItem(xp.findPluginsMenu(), self.menu_item)
@@ -1284,6 +1299,20 @@ class PythonInterface:
                 self.save()
             except Exception:
                 print(f"{TAG} error choosing the next cloud style, ignored:\n" + traceback.format_exc())
+        return 1
+
+    def on_maccready(self, commandRef, phase, refcon):
+        """The MacCready setting a step up or down, kept within its limits and on the menu's steps;
+        saved as a menu choice."""
+        if phase == xp.CommandBegin:
+            try:
+                low, high = LIMITS["maccready_ms"]
+                steps = round(self.settings.maccready_ms / MC_STEP_MS) + refcon
+                self.settings.maccready_ms = min(max(steps * MC_STEP_MS, low), high)
+                self.refresh_menu()
+                self.save()
+            except Exception:
+                print(f"{TAG} error changing the MacCready setting, ignored:\n" + traceback.format_exc())
         return 1
 
     # --- aircraft -----------------------------------------------------------

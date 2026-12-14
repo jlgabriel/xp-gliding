@@ -96,7 +96,7 @@ from ..nav.glide import GlideRatio, height_over, required_ld, vmg
 from ..nav.snapshot import snapshot_json, track, wind_from
 from ..nav.task import Progress, Task, find_task, task_key
 from ..nav.track import Track
-from .config import COMPUTER_SCREENS
+from .config import COMPUTER_SCREENS, speed_unit
 
 PERIOD_S = 0.1  # as the HUD's sampling
 SNAPSHOT_EVERY = 2  # ticks: 5 Hz
@@ -676,7 +676,7 @@ class Computer:
         values = {
             "t": t, "local_s": getf(self._local),
             "valid": vario.valid and not hud.failed,
-            "units": st.hud_units,
+            "units": st.hud_units, "speed_units": speed_unit(st),
             "view": st.computer_view,
             "layout": st.computer_layout, "screen": st.computer_screen, "keys": self._keys,
             "poll_hz": self.poll_hz,

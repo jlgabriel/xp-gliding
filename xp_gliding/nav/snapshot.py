@@ -37,7 +37,8 @@ FIELDS = {
     "vmg_ms": 2,  # the ground speed made good towards the target's route, null without a task
 }
 FLAGS = ("valid", "thm_valid", "thm_active", "circling", "aid_valid")
-TEXTS = ("units", "view", "layout", "screen")  # layout: which computer; screen: the Glide Computer's
+TEXTS = ("units", "view", "layout", "screen",  # layout: which computer; screen: the Glide Computer's
+         "speed_units")  # "kmh" or "kt": the speeds' unit, which may differ from the units'
 INTS = ("poll_hz", "track_n", "track_epoch",  # track_*: the track's points and epoch (nav/track.py)
         "task_rev", "tasks_rev")  # change when the task loaded, or the list of tasks, is new
 OBJECTS = ("nav",)  # nav: the point flown to and what is left (nav/task.py, Progress.nav), or null

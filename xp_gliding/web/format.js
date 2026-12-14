@@ -1,6 +1,8 @@
 // XP-Gliding Flight Computer: numbers to text, in the pilot's units. The snapshot is SI and degrees
 // true (nav/snapshot.py); only this file knows units. Metric: m/s, m, km/h, km. Aviation: knots,
-// feet, knots, nautical miles. The wind is in knots with both, as on the HUD and in X-Plane's weather settings.
+// feet, knots, nautical miles. The speeds may have a unit of their own (the snapshot's speed_units,
+// "kmh" or "kt", to match the glider's airspeed indicator). The wind is in knots with both, as on the
+// HUD and in X-Plane's weather settings.
 // Classic script, Chromium 117. License: GPL-3.0-or-later.
 "use strict";
 
@@ -20,8 +22,22 @@ xpg.format = (function () {
                heightStep: 10, perSpeed: KT_PER_MS, perDistance: 1 / 1852}
   };
 
-  function units(name) {
-    return UNITS[name] || UNITS.metric;
+  var SPEEDS = {kmh: {speed: "km/h", perSpeed: KMH_PER_MS}, kt: {speed: "kt", perSpeed: KT_PER_MS}};
+  var mixed = {};  // the units with the other speed, made once each
+
+  function units(name, speedName) {
+    var base = UNITS[name] || UNITS.metric;
+    var sp = SPEEDS[speedName];
+    if (!sp || sp.speed === base.speed) return base;
+    var key = (UNITS[name] ? name : "metric") + "/" + speedName;
+    if (!mixed[key]) {
+      var u = {};
+      for (var k in base) u[k] = base[k];
+      u.speed = sp.speed;
+      u.perSpeed = sp.perSpeed;
+      mixed[key] = u;
+    }
+    return mixed[key];
   }
 
   function known(v) {

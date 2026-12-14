@@ -54,9 +54,9 @@ xpg.flight = (function () {
 
   function draw(s) {
     if (!els) find();
-    var u = f.units(s.units);
-    if (shownUnits !== s.units) {
-      shownUnits = s.units;
+    var u = f.units(s.units, s.speed_units);
+    if (shownUnits !== u) {
+      shownUnits = u;
       labelUnits(u);
     }
     document.body.classList.toggle("stale", !s.valid);

@@ -68,8 +68,16 @@ A small panel on the left of the screen. The vario readings and the centring arr
 | `AVG` | The average climb over the last 30 s, m/s or knots |
 | `THM` | The average climb since you began circling in this thermal, after 10 s of circling. A few straight seconds to move the circle stay in the same thermal. After 20 s straight it turns grey and keeps the last thermal's figure until the next |
 | `TOP` | Height up to the nearest thermal's cloud, m, or feet to the nearest 10 with aviation units. It can jump when the nearest cloud changes. In X-Plane's sky, up to the thermals' top, at X-Plane's cumulus base |
+| `MC` | The MacCready setting: the climb you expect in the next thermal, m/s, or knots with aviation units. Set it in *Instruments → MacCready*, or with keys bound to `xp_gliding/maccready/up` and `down` |
+| `STF`, and its arrows | The speed to fly for that setting, in IAS, km/h or knots as *Instruments → Speed unit* says: [MacCready's speed](#speed-to-fly) between thermals, slower where the air rises and faster where it sinks. Cyan arrows beside it point down to fly faster and up to fly slower, two when you are more than 15 km/h (8 kt) off it, none within 5 km/h (3 kt). `STF --` while circling, and in gliders without a polar, as for `NET` |
 | `WIND` | The wind at the glider, in knots with either units, with an arrow pointing where it goes, relative to the nose |
 | Centring arrow | Which way the core lies, when the lift changes enough around the circle to tell. It is most useful 60–100 m off centre, and says little closer in |
+
+### Speed to fly
+
+Between thermals, how fast you fly decides how far and how fast you get. MacCready's answer: the stronger the next climb you expect, the faster you fly; faster still through sinking air, and slower through rising air, where the glider gains what it can. Following `STF` through lift and sink is *dolphin flying*: pull up and slow down in the lift, push and speed up in the sink. Along a line of good clouds you may go a long way without circling.
+
+Set `MC` to the climb you expect from the next thermal: low when the day is weak or you are low and need to stay up (0 gives the speed of the best glide in still air), higher on a strong day with height to spare. The arrows follow the air you are in, smoothed over a couple of seconds so that a gust does not swing them. The speed comes from the glider's measured polar, the ASK 21's up to 170 km/h and the ASG29's up to 165 km/h, so it never asks for more than that. In the ASK 21, MC 1 asks about 127 km/h in still air and MC 3 about 145.
 
 ## The Flight Computer
 
@@ -259,6 +267,8 @@ Smooth lift in bands in the lee of a ridge, with the wind across it, flown strai
 | --- | --- | --- |
 | Soaring HUD, Flight Computer, Glide Computer, None | The instrument shown, at most one: the *Soaring HUD* is the default. Each command turns its instrument on or off, and turning one on turns the others off. Both computers are greyed out without X-Plane 12.4.4 and XPPython3 4.8.0 | `xp_gliding/hud/toggle`, `xp_gliding/computer/toggle`, `xp_gliding/glide_computer/toggle` |
 | Units | For both instruments: metric (m/s, m and km/h, the default) or aviation (knots, feet and nautical miles). The wind is in knots with both | |
+| Speed unit | The speeds' unit in both instruments (the HUD's `STF`, and `IAS`, `GS`, `VMG` and `tSpd` on the computers): as *Units* says (the default), or km/h or knots whatever *Units* is, to read as your glider's airspeed indicator does: the ASK 21's is in km/h, the ASG29's in knots | |
+| MacCready | The setting for the HUD's [speed to fly](#speed-to-fly), 0 to 5 m/s (0 to 10 kt); 1 m/s at first. The commands step it 0.5 m/s, about 1 kt, for keys or buttons; it is saved | `xp_gliding/maccready/up`, `xp_gliding/maccready/down` |
 | X-Plane's audio vario | X-Plane's own audio vario on or off: the same switch as the AUDIO on the ASK 21's panel, for gliders without one. The tick follows the panel's switch. X-Plane's setting, not saved by the plugin | `xp_gliding/audio_vario/toggle` |
 
 **Aerotow ›**

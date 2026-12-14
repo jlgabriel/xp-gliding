@@ -9,7 +9,7 @@ Works with force injection: our lift is real energy for the aircraft, so the
 total energy rate reads it like moving air, and X-Plane's own total-energy gauge
 agrees with it (within 0.03 m/s over 20 s, wings level; measured 2026-11-03).
 
-- `Polar`: the still-air sink of an aircraft, measured by the test pilot.
+- `polar_for`: the still-air polar of an aircraft (`nav/polar.py`), measured by the test pilot.
 - `Vario`: total-energy rate, netto, and the true average over a time window.
 - `CentringAid`: which way the core lies, from netto against heading over the
   last turn, the way a pilot reads it from the vario.
@@ -22,6 +22,8 @@ differences noisy.
 """
 
 import math
+
+from ..nav.polar import ASG29_B21, ASK21_LAMINAR, Polar  # noqa: F401 (the polars live in nav/)
 
 G = 9.80665
 SAMPLE_PERIOD_S = 0.1
@@ -39,58 +41,6 @@ def height_to_top(zi_m, agl_m, top_ratio=THERMAL_TOP_RATIO):
     """
     return zi_m * top_ratio - agl_m
 
-
-class Polar:
-    """Still-air sink against IAS, bank and mass, from a level-flight table at sea level.
-
-    Turning, the load factor n adds induced sink: k (v_ref / IAS) (n^2 - 1),
-    the parabolic polar's term. Mass scales the polar by sqrt(m / m_ref), in
-    both speed and sink; density by TAS / IAS.
-    """
-
-    __slots__ = ("table", "mass_kg", "turn_k_ms", "turn_v_kmh")
-
-    def __init__(self, table, mass_kg, turn_k_ms, turn_v_kmh):
-        self.table = table
-        self.mass_kg = mass_kg
-        self.turn_k_ms = turn_k_ms
-        self.turn_v_kmh = turn_v_kmh
-
-    def _level(self, ias_kmh):
-        pts = self.table
-        if ias_kmh <= pts[0][0]:
-            return pts[0][1]
-        for (v0, s0), (v1, s1) in zip(pts, pts[1:]):
-            if ias_kmh <= v1:
-                return s0 + (s1 - s0) * (ias_kmh - v0) / (v1 - v0)
-        return pts[-1][1]
-
-    def sink(self, ias_kmh, tas_ms, bank_deg, mass_kg):
-        """Still-air sink (m/s, positive down), or 0 with no meaningful airspeed."""
-        if ias_kmh < 20.0 or mass_kg <= 0.0:
-            return 0.0
-        scale = math.sqrt(mass_kg / self.mass_kg)
-        v = ias_kmh / scale
-        cos_bank = max(math.cos(math.radians(bank_deg)), 0.26)  # 75 degrees at most
-        sink_sl = self._level(v) + self.turn_k_ms * (self.turn_v_kmh / v) * (cos_bank ** -2 - 1.0)
-        return sink_sl * scale * tas_ms / (ias_kmh / 3.6)
-
-
-# The Laminar ASK 21 at 541 kg: level flight measured by the test pilot over KHOB in calm
-# air (2026-11-02, X-Plane 12.4.3), the turn term fitted to the logged circles of 2026-11-03.
-ASK21_LAMINAR = Polar(((77.0, 0.86), (80.0, 0.86), (90.0, 0.86), (100.0, 0.90),
-                       (120.0, 1.11), (140.0, 1.50)), 541.0, 0.85, 90.0)
-
-
-# The ASG29 (B21, rhb, Windsocks; our XP12 conversion, plain and NG) at 399 kg dry: level flight
-# measured by the test pilot over KHOB in calm air (2026-11-21, X-Plane 12.4.3, after its drag was
-# tuned; the same within 0.003 m/s on 2026-11-24 in X-Plane 12.4.4), flaps as B21's checklist sets
-# them for each speed (5T, 4/A, 3, 2, 1), so with other flaps netto reads the difference. With 200 kg
-# of water it flies within 0.04 m/s of this table scaled by the mass. The turn term fits within
-# 0.04 m/s three calm circles at flap 5T by the test pilot (X-Plane 12.4.4): 40 degrees at 549 kg
-# 98 km/h and at 399 kg 84 km/h (2026-12-07), 45 degrees at 549 kg 103 km/h (2026-12-06).
-ASG29_B21 = Polar(((75.3, 0.541), (85.2, 0.514), (95.3, 0.528), (110.4, 0.621),
-                   (130.8, 0.834), (149.1, 1.148), (165.0, 1.587)), 399.2, 0.66, 90.0)
 
 ASG29_FILES = ("asg29_b21.acf", "asg29_b21_ng.acf")
 XP12_ACF = 1200  # the original ASG29 B21 for X-Plane 11 has the same file name and drags more
@@ -362,3 +312,47 @@ class ThermalAverage:
                 self.valid = True
         elif self.active and t - self._last_t > self.LEAVE_S:
             self._left()
+
+
+STF_TAU_S = 2.0  # the netto the speed to fly follows is smoothed this much more than the vario's
+STF_NEAR_KMH = 5.0  # within this of the speed to fly, no arrow
+STF_FAR_KMH = 15.0  # beyond it, two
+
+
+class SpeedToFly:
+    """MacCready's speed to fly while cruising, and which way to change speed to reach it.
+
+    The speed comes from the polar, the MacCready setting and the netto (`Polar.speed_to_fly`): slower
+    in rising air, faster in sinking air, which is dolphin flying. The netto is smoothed over
+    STF_TAU_S on top of the vario's own filter, as a speed-command vario damps its needle: the pilot
+    follows it with the stick, and one that twitched with every gust would make him porpoise.
+    `command` is +1 or +2 to fly faster (push), -1 or -2 slower (pull), 0 within STF_NEAR_KMH.
+    Not given while circling, where the speed is the turn's, nor without a polar.
+    """
+
+    __slots__ = ("valid", "kmh", "command", "_netto", "_t")
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.valid = False
+        self.kmh = 0.0
+        self.command = 0
+        self._netto = 0.0
+        self._t = None
+
+    def update(self, t, polar, mc_ms, netto_ms, ias_kmh, tas_ms, mass_kg, circling):
+        if polar is None or circling or ias_kmh < 20.0:
+            self.reset()
+            return
+        if self._t is None or t <= self._t or t - self._t > MAX_GAP_S:
+            self._netto = netto_ms
+        else:
+            self._netto += min((t - self._t) / STF_TAU_S, 1.0) * (netto_ms - self._netto)
+        self._t = t
+        self.kmh = polar.speed_to_fly(mc_ms, self._netto, mass_kg, tas_ms / (ias_kmh / 3.6))
+        self.valid = True
+        off = self.kmh - ias_kmh
+        size = 0 if abs(off) < STF_NEAR_KMH else 1 if abs(off) < STF_FAR_KMH else 2
+        self.command = size if off > 0.0 else -size

@@ -146,7 +146,7 @@ def test_the_instrument_submenu_keeps_at_most_one_on_and_is_saved(plugin):
     pi, xp, data = plugin
     assert [name for name, _ in xp.menus["Instruments"]["items"]] == ["Soaring HUD", "Flight Computer",
                                                                       "Glide Computer", "None", "-", "Units",
-                                                                      "X-Plane's audio vario"]
+                                                                      "Speed unit", "MacCready", "X-Plane's audio vario"]
     assert ticked(xp) == ["Soaring HUD"]  # a fresh install shows the HUD, as before
     choose(xp, "Flight Computer")
     assert (pi.settings.hud_enabled, pi.settings.computer_enabled) == (False, True)
@@ -241,11 +241,17 @@ def test_the_hud_is_hidden_and_its_instruments_run_for_the_computer(plugin):
     assert state["te_ms"] == pytest.approx(dataref(xp, "hud/te_ms"), abs=0.01)
     assert state["avg_ms"] == pytest.approx(dataref(xp, "hud/average_ms"), abs=0.01)
     assert state["valid"] is True and state["units"] == "metric" and state["poll_hz"] == 5
+    assert state["speed_units"] == "kmh"  # the units' own, until another is chosen
     assert state["track_deg"] == pytest.approx(0.0) and state["gs_ms"] == pytest.approx(25.0)
     assert state["local_s"] == data["sim/time/local_time_sec"]  # for the clock
     assert state["ias_ms"] == pytest.approx(48.6 * 0.514444, abs=0.01)
     assert state["top_m"] is not None
     assert dataref(xp, "computer/requests") == 1
+    pi.settings.speed_units = "kt"
+    for _ in range(sys.modules["xp_gliding.adapter.computer"].SNAPSHOT_EVERY):
+        tick(pi)  # the state is made every few ticks
+    assert json.loads(call(window, "xpg_state"))["speed_units"] == "kt"
+    pi.settings.speed_units = "units"
     # Back to the HUD: the window goes, the HUD shows again.
     choose(xp, "Soaring HUD")
     tick(pi)

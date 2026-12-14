@@ -2267,7 +2267,8 @@ MENU_TREE = {
                       "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)", "Lenticular cloud (trial)", "-",
                       "Wave: none chosen"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
-    "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "X-Plane's audio vario"],
+    "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "Speed unit", "MacCready",
+                    "X-Plane's audio vario"],
     "Aerotow": ["Tow route", "Tow release height", "Tug's wake on the glider", "Our tow rope"],
     "Winch": ["Our winch driver", "Winch cable length", "Cable break practice"],
 }
@@ -2318,6 +2319,10 @@ MENU_SUBMENUS = (
     ("Winch cable length", "winch_cable_m", (("X-Plane's own", 0.0), ("800 m", 800.0), ("1000 m", 1000.0),
                                              ("1200 m", 1200.0), ("1500 m", 1500.0))),
     ("Units", "hud_units", (("Metric: m/s, m and km/h", "metric"), ("Aviation: knots, feet and nm", "aviation"))),
+    ("Speed unit", "speed_units", (("As the units: km/h or knots", "units"), ("km/h", "kmh"), ("Knots", "kt"))),
+    ("MacCready", "maccready_ms", (("0 m/s (0 kt)", 0.0), ("0.5 m/s (1 kt)", 0.5), ("1 m/s (2 kt)", 1.0),
+                                   ("1.5 m/s (3 kt)", 1.5), ("2 m/s (4 kt)", 2.0), ("2.5 m/s (5 kt)", 2.5),
+                                   ("3 m/s (6 kt)", 3.0), ("4 m/s (8 kt)", 4.0), ("5 m/s (10 kt)", 5.0))),
 )
 
 
@@ -2574,6 +2579,71 @@ def test_the_hud_in_aviation_units_gives_knots_and_feet(plugin):
     pi.settings.hud_units = "imperial"
     hud_samples(pi, xp, data, count=1)
     assert hud._top_text.endswith(" m")
+
+
+def test_the_maccready_commands_step_it_within_its_limits_and_save_it(plugin):
+    pi, xp, data = plugin
+    up, down = (cmd for cmd, _ in pi.maccready_cmds)
+    assert pi.settings.maccready_ms == 1.0
+    for _ in range(3):
+        handler, refcon = xp.handlers[up]
+        handler(up, xp.CommandBegin, refcon)
+    assert pi.settings.maccready_ms == 2.5 and saved(pi)["maccready_ms"] == 2.5
+    assert "2.5 m/s (5 kt)" in checked(xp, "MacCready")
+    for _ in range(20):
+        handler(up, 2, refcon)  # the release (xp.CommandEnd) does nothing
+        handler(up, xp.CommandBegin, refcon)
+    assert pi.settings.maccready_ms == 5.0
+    handler, refcon = xp.handlers[down]
+    for _ in range(20):
+        handler(down, xp.CommandBegin, refcon)
+    assert pi.settings.maccready_ms == 0.0
+    # A value off the steps, from config.json, goes to the nearest step and on.
+    pi.settings.maccready_ms = 1.3
+    handler(down, xp.CommandBegin, refcon)
+    assert pi.settings.maccready_ms == 1.0
+
+
+def test_the_hud_gives_the_maccready_and_the_speed_to_fly_while_cruising(plugin):
+    pi, xp, data = plugin
+    hud = pi.hud
+    data["acf_path"] = "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf"
+    pi.load_aircraft()
+    hud_samples(pi, xp, data)
+    target = hud.vario.polar.speed_to_fly(1.0, hud.stf._netto, data["sim/flightmodel/weight/m_total"],
+                                          data["sim/flightmodel/position/true_airspeed"]
+                                          / (data["sim/flightmodel/position/indicated_airspeed"] * 1.852 / 3.6))
+    assert hud._mc_text == "MC 1.0"
+    assert hud._stf_text == f"STF {target:.0f}"
+    assert dataref(xp, "hud/stf_kmh") == pytest.approx(target)
+    pi.settings.hud_units = "aviation"
+    pi.settings.maccready_ms = 1.5
+    hud_samples(pi, xp, data, count=1)
+    assert hud._mc_text == "MC 3"  # 2.9 kt
+    assert hud._stf_text == f"STF {hud.stf.kmh / 1.852:.0f}"
+    # The speed in km/h with aviation units, as the ASK 21's airspeed indicator reads, and in knots
+    # with metric ones; the climb keeps the units'.
+    pi.settings.speed_units = "kmh"
+    hud_samples(pi, xp, data, count=1)
+    assert hud._stf_text == f"STF {hud.stf.kmh:.0f}" and hud._mc_text == "MC 3"
+    pi.settings.hud_units, pi.settings.speed_units = "metric", "kt"
+    hud_samples(pi, xp, data, count=1)
+    assert hud._stf_text == f"STF {hud.stf.kmh / 1.852:.0f}" and hud._mc_text == "MC 1.5"
+    # Without a polar there is no speed to fly, as there is no netto.
+    data["acf_path"] = "Aircraft/Some/Other.acf"
+    pi.load_aircraft()
+    hud_samples(pi, xp, data, count=3)
+    assert hud._stf_text == "STF --" and dataref(xp, "hud/stf_command") == 0
+
+
+def test_the_speed_to_fly_arrows_point_down_to_fly_faster(plugin):
+    hud = sys.modules["xp_gliding.adapter.hud"]
+    assert hud.stf_arrows(0) == []
+    (_, faster), = hud.stf_arrows(1)
+    tip, left, right = faster
+    assert tip[1] < left[1] == right[1]  # tip down: push
+    slower = hud.stf_arrows(-2)
+    assert len(slower) == 2 and all(p[0][1] > p[1][1] for _, p in slower)
 
 
 def test_feet_on_the_hud_are_rounded_to_ten_and_never_minus_zero(plugin):

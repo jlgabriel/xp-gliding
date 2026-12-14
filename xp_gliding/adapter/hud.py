@@ -25,6 +25,11 @@ everything is worked out in SI, and the datarefs stay in m/s.
 AVG is the climb over the last 30 s; THM the climb since the glider began circling in this thermal,
 greyed once it has left, until the next (`vario.ThermalAverage`).
 TOP is how far the clouds are, up from the glider: to the nearest one drawn, or to the sky's level.
+MC is the MacCready setting (`maccready_ms`, from the menu or the `xp_gliding/maccready/up` and
+`down` commands), in m/s or knots; STF the speed to fly for it while cruising, in km/h or knots as
+*Speed unit* says (`config.speed_unit`: the units' own, or one chosen to match the glider's ASI), with
+arrows beside it that point down to fly faster and up to fly slower (`vario.SpeedToFly`). Only
+gliders with a polar have it, as netto.
 Plugins > XP-Gliding > Instrument chooses it, or the Flight Computer, or neither; the command
 `xp_gliding/hud/toggle` toggles it.
 
@@ -40,15 +45,19 @@ import traceback
 import xp
 
 from ..engine.field import sky_named
-from .vario import SAMPLE_PERIOD_S, CentringAid, ThermalAverage, Vario, height_to_top, polar_for
+from .config import speed_unit
+from .vario import (SAMPLE_PERIOD_S, CentringAid, SpeedToFly, ThermalAverage, Vario, height_to_top,
+                    polar_for)
 
-WIDTH, HEIGHT = 170, 300
+WIDTH, HEIGHT = 170, 340
 MARGIN_LEFT, MARGIN_BOTTOM = 20, 300  # clear of the ASK 21's panel in the default view
 TAPE_BOTTOM, TAPE_TOP = 12, HEIGHT - 12
 TAPE_X = 8
 AID_X, AID_Y, AID_RADIUS = 118, 52, 34
 WIND_X, WIND_Y, WIND_RADIUS = 118, 122, 18  # the arrow, between the text and the centring aid
 WIND_CALM_MS = 0.5  # below this there is no direction to show
+STF_X = 152  # the speed to fly's arrows, right of its line
+STF_LINE = 5  # its line among the small ones, from 0 at the top
 KT_PER_MS = 1.0 / 0.514444
 # Half-swing of the lift around a circle. On logged orbits of the test pilot it is 0.8-0.9 m/s
 # even within 30 m of the core, where the direction means nothing, and 1.8 m/s or more once
@@ -65,21 +74,23 @@ TE_Y = HEIGHT - 44  # the big number's baseline
 TEXT_Y = HEIGHT - 70  # the first small line's
 LINE_PX = 20
 KT_TO_KMH = 1.852
+MC_STEP_MS = 0.5  # the commands' step: about 1 kt
 FT_PER_M = 1.0 / 0.3048
 
 
 class Units:
     """How the HUD shows a rate and a height: the tape's span and marks, the text's units."""
 
-    __slots__ = ("per_ms", "tape", "major", "per_m", "height_step", "height_label")
+    __slots__ = ("per_ms", "tape", "major", "per_m", "height_step", "height_label", "mc_format")
 
-    def __init__(self, per_ms, tape, major, per_m, height_step, height_label):
+    def __init__(self, per_ms, tape, major, per_m, height_step, height_label, mc_format):
         self.per_ms = per_ms  # a rate shown, per m/s
         self.tape = tape  # the tape goes from -tape to +tape, a mark at each whole unit
         self.major = major  # a longer mark every so many
         self.per_m = per_m  # a height shown, per m
         self.height_step = height_step  # TOP is rounded to this
         self.height_label = height_label
+        self.mc_format = mc_format  # the MacCready setting, in the rate's unit
 
     def height_text(self, height_m):
         step = self.height_step
@@ -89,8 +100,8 @@ class Units:
 # Knots: 10 kt is 5.1 m/s, so the tape spans about what it does in m/s. Feet are rounded to 10,
 # since the last digit would turn over with every 30 cm of height.
 UNITS = {
-    "metric": Units(1.0, 5, 5, 1.0, 1, "m"),
-    "aviation": Units(KT_PER_MS, 10, 5, FT_PER_M, 10, "ft"),
+    "metric": Units(1.0, 5, 5, 1.0, 1, "m", "MC {:.1f}"),
+    "aviation": Units(KT_PER_MS, 10, 5, FT_PER_M, 10, "ft", "MC {:.0f}"),
 }
 
 SCRIM = (0.0, 0.0, 0.0, 0.45)
@@ -132,6 +143,7 @@ class Hud:
         self.vario = Vario()
         self.aid = CentringAid(lag_s=self.vario.tau_s)
         self.thermal = ThermalAverage()
+        self.stf = SpeedToFly()
         self.eligible = False
         self.also_wanted = False  # the Flight Computer wants the instruments, the HUD shown or not
         self.top_m = None  # TOP, up from the glider to the clouds (m), for the Flight Computer
@@ -150,6 +162,7 @@ class Hud:
         self._wind_arrow = None
         self._te_text = self._netto_text = self._average_text = self._top_text = ""
         self._wind_text = ""
+        self._mc_text = self._stf_text = ""
         self._thermal_text = "THM --"
         self._thermal_color = WHITE
         self.top_msl_m = None  # where the clouds are, from the plugin's slow path
@@ -204,6 +217,7 @@ class Hud:
         self.vario.reset()
         self.aid.reset()
         self.thermal.reset()
+        self.stf.reset()
 
     def _load_drawing(self):
         """The window and what draws in it: Panel Graphics where X-Plane and XPPython3 have it,
@@ -311,8 +325,8 @@ class Hud:
         psi = getf(self._psi)
         vario = self.vario
         msl_m = xp.getDatad(self._elevation)
-        if not vario.update(t, msl_m, getf(self._tas),
-                            getf(self._ias) * KT_TO_KMH, bank, getf(self._mass)):
+        tas, ias, mass = getf(self._tas), getf(self._ias) * KT_TO_KMH, getf(self._mass)
+        if not vario.update(t, msl_m, tas, ias, bank, mass):
             if not vario.valid:  # it started over (a gap, or a jump the vario saw itself): so does the thermal
                 self.thermal.reset()
                 if vario.jumps != self._vario_jumps:
@@ -325,6 +339,9 @@ class Hud:
         self.aid.update(t, psi, bank, vario.netto_ms)
         thermal = self.thermal
         thermal.update(t, vario.energy_m, self.aid.turning)
+        mc_ms = self.settings.maccready_ms
+        stf = self.stf
+        stf.update(t, vario.polar, mc_ms, vario.netto_ms, ias, tas, mass, self.aid.turning)
         self._samples += 1
         if self._samples >= SOLVE_EVERY:
             self._samples = 0
@@ -348,6 +365,9 @@ class Hud:
             top_m = height_to_top(self.zi_m, getf(self._agl), sky_named(self.sky_name).cloud_base_zzi)
         self.top_m = top_m
         self._top_text = "TOP " + units.height_text(top_m)
+        self._mc_text = units.mc_format.format(mc_ms * per_ms)
+        per_kmh = 1.0 / KT_TO_KMH if speed_unit(self.settings) == "kt" else 1.0
+        self._stf_text = f"STF {stf.kmh * per_kmh:.0f}" if stf.valid else "STF --"
         wind_x, wind_z = getf(self._wind_x), getf(self._wind_z)
         self._wind_arrow = wind_arrow(wind_x, wind_z, psi)
         if self._wind_arrow is None:
@@ -427,11 +447,27 @@ def mark_triangles(hud):
         dx, dy = hud._arrow
         marks.append((CYAN, [(AID_X + dx, AID_Y + dy), (AID_X - dy * 0.25, AID_Y + dx * 0.25),
                              (AID_X + dy * 0.25, AID_Y - dx * 0.25)]))
+    marks += stf_arrows(hud.stf.command)
     if hud._wind_arrow is not None:
         dx, dy = hud._wind_arrow
         marks.append((WHITE, [(WIND_X + dx, WIND_Y + dy),
                               (WIND_X + 0.3 * dx - 0.4 * dy, WIND_Y + 0.3 * dy + 0.4 * dx),
                               (WIND_X + 0.3 * dx + 0.4 * dy, WIND_Y + 0.3 * dy - 0.4 * dx)]))
+    return marks
+
+
+def stf_arrows(command):
+    """The speed to fly's arrows beside its line: down to fly faster, up to fly slower, one or two."""
+    if not command:
+        return []
+    y0 = TEXT_Y - STF_LINE * LINE_PX + 4  # the middle of the line's capitals
+    half, tall, gap = 7, 6, 8
+    sign = 1 if command < 0 else -1  # +1: the tip up, to fly slower
+    centres = (y0,) if abs(command) == 1 else (y0 - gap / 2, y0 + gap / 2)
+    marks = []
+    for y in centres:
+        tip, base = y + sign * tall / 2, y - sign * tall / 2
+        marks.append((CYAN, [(STF_X, tip), (STF_X - half, base), (STF_X + half, base)]))
     return marks
 
 
@@ -447,6 +483,7 @@ def text_lines(hud):
     """The small lines of text, top down, each LINE_PX under the last: (colour, text)."""
     return ((GREEN, hud._netto_text), (WHITE, hud._average_text),
             (hud._thermal_color, hud._thermal_text), (WHITE, hud._top_text),
+            (WHITE, hud._mc_text), (CYAN, hud._stf_text),  # the speed to fly's line is STF_LINE
             (WHITE, hud._wind_text))  # the wind just above its arrow
 
 

@@ -93,6 +93,14 @@ DEFAULTS = {
     # The instruments' units, the HUD's and the Flight Computer's: a name in UNIT_NAMES. Metric: m/s,
     # m, km/h and km; aviation: knots, feet and nautical miles. The wind is in knots with both.
     "hud_units": "metric",
+    # The speeds' unit, in both instruments: "units" follows hud_units (km/h with metric, knots with
+    # aviation); "kmh" or "kt" whatever hud_units is, to read as the glider's airspeed indicator does
+    # (the ASK 21's is in km/h, the ASG29's in knots; Juan Luis, 2026-12-14).
+    "speed_units": "units",
+    # The MacCready setting (m/s): the climb the pilot expects in the next thermal, from which the
+    # HUD gives the speed to fly between thermals (nav/polar.py). Set in the menu or by the
+    # xp_gliding/maccready/up and down commands; 1 m/s (2 kt) to begin with.
+    "maccready_ms": 1.0,
     # The Flight Computer (adapter/computer.py), the other instrument: a browser window with the strip
     # and its views. Off by default; the menu's Instrument submenu keeps at most one of the two on.
     "computer_enabled": False,
@@ -140,6 +148,7 @@ LIMITS = {
     "tow_release_m": (100.0, 3000.0),
     "tow_wake_share": (0.0, 1.0),
     "roll_gain": (0.0, 10.0),
+    "maccready_ms": (0.0, 5.0),
     "wave_ms": (0.0, 6.0),
     "winch_cable_m": (0.0, 3000.0),
     "xpsky_level": (0, 3),
@@ -148,12 +157,14 @@ LIMITS = {
 
 # The settings that take one of a few names. Another name is left out.
 UNIT_NAMES = ("metric", "aviation")
+SPEED_UNIT_NAMES = ("units", "kmh", "kt")
 COMPUTER_VIEWS = ("map", "flight", "task")  # THERMAL joins with its stage
 COMPUTER_LAYOUTS = ("flight", "glide")
 COMPUTER_SCREENS = ("glide", "info", "thermal")
 # Kept here as names, as the tug's adapter's ROUTE_CHOICES: the settings import nothing of X-Plane's.
 TOW_ROUTES = ("xplane", "straight", "left_circuit", "right_circuit", "out_left", "out_right", "random")
-NAMES = {"sky": tuple(SKIES), "marker_ring": tuple(RING_HEIGHTS_M), "hud_units": UNIT_NAMES, "computer_view": COMPUTER_VIEWS,
+NAMES = {"sky": tuple(SKIES), "marker_ring": tuple(RING_HEIGHTS_M), "hud_units": UNIT_NAMES,
+         "speed_units": SPEED_UNIT_NAMES, "computer_view": COMPUTER_VIEWS,
          "computer_layout": COMPUTER_LAYOUTS, "computer_screen": COMPUTER_SCREENS, "tow_route": TOW_ROUTES}
 WINDOW_LIMIT = 100000  # no coordinate of a saved window is further out than this (pop-out windows go to 100000)
 
@@ -168,6 +179,13 @@ DAYS = (
     ("Weak and low", {"sky": "wide_carriers", "wstar_ms": 2.0, "zi_m": 1500.0, "blue_day": False}),
     ("Blue: no clouds to read", {"sky": "wide_carriers", "wstar_ms": 3.0, "zi_m": 2000.0, "blue_day": True}),
 )
+
+
+def speed_unit(settings):
+    """The speeds' unit in the instruments, "kmh" or "kt": the speed unit chosen, else the units'."""
+    if settings.speed_units in ("kmh", "kt"):
+        return settings.speed_units
+    return "kt" if settings.hud_units == "aviation" else "kmh"
 
 
 def day_index(settings):
@@ -227,6 +245,13 @@ MENU_CHOICES = (
         ("Metric: m/s, m and km/h", "metric"),
         ("Aviation: knots, feet and nm", "aviation"),
     )),
+    ("Speed unit", "speed_units", (
+        ("As the units: km/h or knots", "units"),
+        ("km/h", "kmh"),
+        ("Knots", "kt"),
+    )),
+    ("MacCready", "maccready_ms", tuple((f"{mc:g} m/s ({mc / 0.514444:.0f} kt)", mc)
+                                        for mc in (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0))),
 )
 
 # The Instrument submenu: which instrument is shown, at most one (`instrument_of`). Not a setting:

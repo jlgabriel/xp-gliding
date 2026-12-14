@@ -146,7 +146,7 @@ xpg.glide = (function () {
 
   function draw(s) {
     if (!els) find();
-    var u = f.units(s.units);
+    var u = f.units(s.units, s.speed_units);
     setText(els.clock, f.clock(s.local_s));
     var t = target(s);
     // The task flown: FINISHED in green in place of TO:, while the target is still the finish.
