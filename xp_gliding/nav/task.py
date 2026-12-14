@@ -550,6 +550,32 @@ class Progress:
                 "dist_m": round(distance_m(lat, lon, first.lat, first.lon) + along, 1),
                 "bearing_deg": round(bearing_deg(lat, lon, first.lat, first.lon), 1), "legs": legs}
 
+    def route(self, lat, lon):
+        """The legs from here to the target, as `target` follows them: [(metres, initial course in
+        degrees true), ...], for the arrival height (`nav/glide.py`, `arrival`)."""
+        task = self.task
+        index = self.target_index()
+        if index == TAKEOFF:
+            w = task.takeoff
+            return [(distance_m(lat, lon, w.lat, w.lon), bearing_deg(lat, lon, w.lat, w.lon))]
+        first = task.points[self.active]
+        legs = [(distance_m(lat, lon, first.lat, first.lon), bearing_deg(lat, lon, first.lat, first.lon))]
+        for i in range(self.active, index):
+            a, b = task.points[i], task.points[i + 1]
+            legs.append((task.legs_m[i], bearing_deg(a.lat, a.lon, b.lat, b.lon)))
+        return legs
+
+    def target_floor(self):
+        """The height the target is to be reached at, above sea level: its elevation, or its zone's
+        minimum if that is higher (PLN soaring tasks); None if the file gives neither."""
+        index = self.target_index()
+        if index == TAKEOFF:
+            return self.task.takeoff.elev_m
+        elev, low = self.task.points[index].elev_m, self.task.zones[index].min_m
+        if elev is None or low is None:
+            return low if elev is None else elev
+        return max(elev, low)
+
     def nav(self, lat, lon, t=None, msl=None):
         """The snapshot's `nav`: the point flown to, bearing and distance to it, and what is left; the
         target; whether the start is armed (the glider in the start's zone, not started); the

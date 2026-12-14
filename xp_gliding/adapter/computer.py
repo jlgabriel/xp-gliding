@@ -92,7 +92,7 @@ import traceback
 import xp
 
 from ..nav import taskfiles
-from ..nav.glide import GlideRatio, height_over, required_ld, vmg
+from ..nav.glide import GlideRatio, arrival, height_over, required_ld, vmg
 from ..nav.snapshot import snapshot_json, track, wind_from
 from ..nav.task import Progress, Task, find_task, task_key
 from ..nav.track import Track
@@ -191,6 +191,8 @@ class Computer:
         self.target_dist_m = 0.0
         self.glide = GlideRatio()  # E
         self.ld = 0.0  # E for the test pilot, 0 when not shown
+        self.ddh_m = 0.0  # DDH and TTG for the test pilot, 0 when not shown
+        self.ttg_s = 0.0
         self._keys = []  # [number, command] of the page's last commands
         self._key_number = 0
         self._title = None
@@ -221,6 +223,7 @@ class Computer:
         self._psi = ref("sim/flightmodel/position/psi")
         self._ias = ref("sim/flightmodel/position/indicated_airspeed")
         self._tas = ref("sim/flightmodel/position/true_airspeed")
+        self._mass = ref("sim/flightmodel/weight/m_total")
         self._time = ref("sim/time/total_running_time_sec")
         self._local = ref("sim/time/local_time_sec")
         self._paused = ref("sim/time/paused")
@@ -656,6 +659,9 @@ class Computer:
         msl = xp.getDatad(self._elevation)
         thermal_gain = thermal.gain_m if thermal.valid else None
         target_vmg = None
+        ias_ms, tas_ms = getf(self._ias) * KT_TO_MS, getf(self._tas)
+        polar, mc_ms = vario.polar, st.maccready_ms
+        ddh = ttg = None
         # With a task, a place that is not a number is skipped, as the progress skips it: the last
         # nav stands (None before the first) and VMG is unknown, rather than a distance from nowhere
         # or an error that stops the computer. The next place read right is used as usual.
@@ -668,11 +674,21 @@ class Computer:
             target["dh_m"] = None if dh is None else round(dh, 1)
             target["req_ld"] = None if req is None else round(req, 1)
             target_vmg = vmg(gs_ms, track_deg, target["bearing_deg"])
+            if polar is not None:
+                # DDH and TTG: the polar at the glider's mass and the air's density now, the
+                # wind now along the whole route. Without a polar, both unknown.
+                ddh, ttg = arrival(polar, mc_ms, height_over(msl, self.progress.target_floor()),
+                                   self.progress.route(lat, lon), wind_deg, wind_ms, getf(self._mass),
+                                   tas_ms / ias_ms if ias_ms > 10.0 else 1.0)
+            target["ddh_m"] = None if ddh is None else round(ddh, 1)
+            target["ttg_s"] = None if ttg is None else round(ttg, 1)
             self.target_index, self.target_dist_m = target["index"], target["dist_m"]
         elif self.progress is None:
             self.target_index, self.target_dist_m = -2, 0.0
         ld = self.glide.ld
         self.ld = ld or 0.0
+        self.ddh_m, self.ttg_s = ddh or 0.0, ttg or 0.0
+        stf = hud.stf  # the HUD's speed to fly, never a second copy
         values = {
             "t": t, "local_s": getf(self._local),
             "valid": vario.valid and not hud.failed,
@@ -683,12 +699,14 @@ class Computer:
             "lat": lat, "lon": lon,
             "msl_m": msl, "agl_m": getf(self._agl),
             "track_deg": track_deg, "heading_deg": getf(self._psi), "gs_ms": gs_ms,
-            "ias_ms": getf(self._ias) * KT_TO_MS, "tas_ms": getf(self._tas),
+            "ias_ms": ias_ms, "tas_ms": tas_ms,
             "te_ms": vario.te_ms, "netto_ms": vario.netto_ms if vario.has_netto else None,
             "avg_ms": vario.average_ms,
             "thm_ms": thermal.average_ms, "thm_valid": thermal.valid, "thm_active": thermal.active,
             "thm_gain_m": thermal_gain, "thm4_ms": thermal.recent_ms,
             "ld": ld, "vmg_ms": target_vmg,
+            "has_polar": polar is not None, "mc_ms": mc_ms,
+            "stf_ms": stf.kmh / 3.6 if stf.valid else None, "stf_cmd": stf.command if stf.valid else 0,
             "circling": aid.turning,
             "aid_valid": aid.valid, "aid_core_az_deg": aid.core_az_deg, "aid_amp_ms": aid.amp_ms,
             "wind_from_deg": wind_deg, "wind_ms": wind_ms,

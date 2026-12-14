@@ -152,6 +152,10 @@ body[data-view="task"] #tabs [data-view="task"] {
 .netto { color: var(--green); }
 .avg { color: var(--text); }
 .thm.left { color: var(--grey); }
+/* The speed to fly in the HUD's cyan, its arrows beside the unit. */
+#stf, .stf-arrows { color: #33d6ff; }
+.stf-arrows { font-size: var(--unit, 10px); align-self: center; letter-spacing: -0.1em; padding-left: 0.2em; }
+#stf-mc { color: var(--text); margin-left: 0.5em; }
 .stale .value { color: var(--dim); }
 
 #strip {
@@ -161,8 +165,9 @@ body[data-view="task"] #tabs [data-view="task"] {
   min-height: 0;
 }
 
-/* FLIGHT: seven cells, the wind two columns wide. Two columns while tall and narrow (4 rows),
-   three about square (3 rows), four once wide (2 rows). Rows share the height, never overflow. */
+/* FLIGHT: eight cells. Two columns while tall and narrow (5 rows, the speed to fly and the wind
+   two columns wide), three about square (3 rows, the wind two wide), four once wide (2 rows).
+   Rows share the height, never overflow. */
 #flight {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -172,16 +177,18 @@ body[data-view="task"] #tabs [data-view="task"] {
   min-height: 0;
 }
 
-.wind { grid-column: span 2; }
+.wind, #flight .stf { grid-column: span 2; }
 
 @media (min-aspect-ratio: 3/4) {
   body { grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 3fr) auto; }
   #flight { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #flight .stf { grid-column: auto; }
 }
 
 @media (min-aspect-ratio: 8/5) {
   body { grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 2fr) auto; }
   #flight { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .wind { grid-column: auto; }
 }
 
 .vario .reading { align-items: stretch; }
@@ -639,6 +646,20 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
 .gs-bar i { right: 1px; height: 3px; width: 7px; margin-top: -1.5px; }
 .gs-bar i.major { width: 12px; height: 4px; margin-top: -2px; }
 
+/* DDH: red, hollow at the bar's end when beyond it. */
+.gs-bar .mark {
+  position: absolute;
+  right: 0;
+  width: 14px;
+  height: 8px;
+  margin-top: -4px;
+  background: #ff2d2d;
+  border: 1px solid #000;
+  box-sizing: border-box;
+}
+
+.gs-bar .mark.out { background: transparent; border: 2px solid #ff2d2d; }
+
 /* Bottom left the wind, bottom right the map's width: black on the map, as Condor's, with a light
    edge so they read on dark ground. */
 #map .corner {
@@ -654,6 +675,11 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
 }
 
 #map .corner svg { fill: #000; filter: drop-shadow(0 0 1.5px #fff); }
+
+/* Above the map's width: MC, and the speed to fly with its arrows in red (down: faster). */
+#map .corner-stf { flex-direction: column; align-items: flex-end; gap: 0; }
+#map .corner-stf div { display: flex; align-items: center; gap: 4px; }
+#map .corner-stf b { color: #ff2d2d; font-size: 16px; letter-spacing: -2px; }
 
 /* A turn point's centre: a yellow cross on a dark edge. */
 .tp-cross { background: none; border: none; }

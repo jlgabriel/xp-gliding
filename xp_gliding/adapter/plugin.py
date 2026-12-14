@@ -319,6 +319,8 @@ DATAREFS = (
     ("computer/target_index", "computer", "target_index", "i", 0),  # the Glide Computer's target: -1 the takeoff, -2 no task
     ("computer/target_dist_m", "computer", "target_dist_m", "f", 0),  # to it along the route
     ("computer/ld", "computer", "ld", "f", 0),  # E, the glide ratio achieved; 0 when not shown
+    ("computer/ddh_m", "computer", "ddh_m", "f", 0),  # the target's arrival height; 0 when not shown
+    ("computer/ttg_s", "computer", "ttg_s", "f", 0),  # the time to it; 0 when not shown
     ("computer/auto_thermal", "computer", "auto_thermal", "i", 0),  # THERMAL shown by itself while circling
     ("seed", "settings", "seed", "i", 1),
     ("wstar_ms", "settings", "wstar_ms", "f", 1),

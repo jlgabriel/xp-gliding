@@ -7,8 +7,8 @@
 //
 // Dis, DH, DDH, ReqE, VMG and TTG are worked out for the target (the header's "TO:"), which the
 // pilot browses along the task with the arrows or X-Plane commands; Python does all of it
-// (nav/task.py, nav/glide.py) and the page formats. DDH and TTG need the polar and a MacCready,
-// which come later: "--" until then, and tDelta has no meaning without an AAT task.
+// (nav/task.py, nav/glide.py) and the page formats. DDH and TTG need the glider's polar and use the
+// HUD's MacCready: "--" on a glider without one. tDelta has no meaning without an AAT task.
 // Text goes in with textContent only. Classic script, Chromium 117. License: GPL-3.0-or-later.
 "use strict";
 
@@ -49,7 +49,8 @@ xpg.glide = (function () {
   // snapshot its text and a class for its colour.
   var DIS = {label: "Dis", unit: "distance", text: function (s, u) { var t = target(s); return f.distance(t && t.dist_m, u); }};
   var DH = {label: "DH", unit: "height", text: function (s, u) { var t = target(s); return f.height(t && t.dh_m, u, false); }};
-  var DDH = {label: "DDH", unit: "height", text: function () { return NONE; }};
+  // DDH with its sign: below zero the target is out of reach on this glide.
+  var DDH = {label: "DDH", unit: "height", text: function (s, u) { var t = target(s); return f.height(t && t.ddh_m, u, true); }};
   var READINGS = {
     glide: [
       DIS, DH,
@@ -62,7 +63,7 @@ xpg.glide = (function () {
       {label: "tTime", time: function (s) { return s.nav && s.nav.task_s; }},
       {label: "tSpd", unit: "speed", text: function (s, u) { return f.speed(s.nav && s.nav.task_speed_ms, u); }},
       {label: "hAGL", unit: "height", text: function (s, u) { return f.height(s.agl_m, u, false); }},
-      {label: "TTG", time: function () { return null; }},
+      {label: "TTG", time: function (s) { var t = target(s); return t && t.ttg_s; }},
       {label: "GS", unit: "speed", text: function (s, u) { return f.speed(s.gs_ms, u); }},
       {label: "tDelta", time: function () { return null; }}
     ],

@@ -13,7 +13,7 @@ xpg.flight = (function () {
 
   function find() {
     var ids = ["clock", "strip-te", "strip-avg", "strip-alt", "te-bar", "netto", "thm", "agl", "ias", "gs", "top",
-               "wind", "wind-arrow"];
+               "wind", "wind-arrow", "stf", "stf-mc", "stf-arrows"];
     els = {};
     ids.forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -71,6 +71,10 @@ xpg.flight = (function () {
     set("agl", f.height(s.agl_m, u, false));
     set("ias", f.speed(s.ias_ms, u));
     set("gs", f.speed(s.gs_ms, u));
+    // The HUD's speed to fly and MacCready: "--" without a polar, and the speed while circling.
+    set("stf-mc", s.has_polar ? "MC " + f.maccready(s.mc_ms, u) : "");
+    set("stf", f.speed(s.stf_ms, u));
+    set("stf-arrows", f.stfArrows(s.stf_cmd));
     set("top", f.height(s.top_m, u, true));
     set("wind", f.wind(s.wind_from_deg, s.wind_ms));
     windArrow(s);

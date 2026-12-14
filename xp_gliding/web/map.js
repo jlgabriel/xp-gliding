@@ -22,8 +22,10 @@
 // taken; yellow tags T, S, 1..n, F by the names, a yellow cross on each point; a thin black line
 // from the glider to the way to fly; a heading tape along the top (blue ticks, the bearing to the
 // way to fly a red mark, centred when flying straight at it) and a glide-slope bar down the right
-// edge (its mark waits for the polar and MacCready); the wind bottom left as "from/speed", the
-// map's width bottom right. GLIDE and INFO keep their own zoom; THERMAL always opens close in, about
+// edge (DDH a red mark, above the middle when the glider is below the glide, hollow at the end
+// beyond BAR_STEPS; none without a polar); the wind bottom left as "from/speed", the map's width
+// bottom right, and above it the MacCready setting and the HUD's speed to fly with its arrows
+// (down: faster), on the right so that a short map does not put them over the height legend. GLIDE and INFO keep their own zoom; THERMAL always opens close in, about
 // THERMAL_WIDTH_M across whatever the window's size, and a zoom there is not kept. The tiles can be
 // turned off (the map's display, a command).
 //
@@ -115,14 +117,17 @@ xpg.map = (function () {
   var TAPE_SPAN_DEG = 50;  // the heading tape shows this much each side of the track (Condor's span: to verify)
   var TAPE_STEP_DEG = 10;
   var BAR_TICKS = 10;
+  // The glide-slope bar: DDH per tick, in the pilot's height unit (Condor's scale: to verify); five
+  // ticks each side of the middle.
+  var BAR_STEPS = {metric: 100, aviation: 300 * 0.3048};
   var layout = "flight";
   var zoomKey = "map";  // whose zoom the map keeps: the Flight Computer's map, or a screen
   var tilesOn = true;
   var lastTask = null;  // the task as given, to draw again when the layout changes
   var zoneState = "";  // the Glide Computer's zones as last coloured
-  var tapeMark = null, tapeEl = null, barEl = null;
-  var tapeAt = null;
-  var cornerWind = null, cornerWidth = null;
+  var tapeMark = null, tapeEl = null, barEl = null, barMark = null;
+  var tapeAt = null, barAt = null;
+  var cornerWind = null, cornerWidth = null, cornerStf = null;
   var takeoffAt = null;  // [lat, lon] of the task's takeoff, or null
 
   function escapeText(text) {
@@ -234,6 +239,12 @@ xpg.map = (function () {
           '<path d="M0,-8 L4,1 L1,1 L1,8 L-1,8 L-1,1 L-4,1 Z"/></svg>';
       }
       el.appendChild(document.createElement("span"));
+      if (this.options.kind === "corner-stf") {
+        el.firstChild.className = "mc";
+        var line = el.appendChild(document.createElement("div"));
+        line.appendChild(document.createElement("span"));
+        line.appendChild(document.createElement("b"));
+      }
       L.DomEvent.disableClickPropagation(el);
       return el;
     }
@@ -253,6 +264,14 @@ xpg.map = (function () {
     arrow.style.visibility = calm ? "hidden" : "visible";
     var d = f.known(s.wind_from_deg) ? ("00" + (Math.round(s.wind_from_deg) % 360 || 360)).slice(-3) : "";
     setText(el.lastChild, !f.known(s.wind_ms) ? "--" : calm ? "calm" : d + "/" + (s.wind_ms / 0.514444).toFixed(0) + " kt");
+    // MC and the speed to fly: the HUD's, with its arrows, only for a glider with a polar.
+    var stf = cornerStf.getContainer();
+    stf.style.display = s.has_polar ? "" : "none";
+    if (!s.has_polar) return;
+    var u = f.units(s.units, s.speed_units);
+    setText(stf.firstChild, "MC " + f.maccready(s.mc_ms, u));
+    setText(stf.lastChild.firstChild, "STF " + f.speed(s.stf_ms, u));
+    setText(stf.lastChild.lastChild, f.stfArrows(s.stf_cmd));
   }
 
   // The map's width across its middle, in the pilot's distance unit.
@@ -279,6 +298,28 @@ xpg.map = (function () {
       var t = L.DomUtil.create("i", k === BAR_TICKS / 2 ? "major" : "", barEl);
       t.style.top = (100 * k / BAR_TICKS) + "%";
     }
+    barMark = L.DomUtil.create("b", "mark", barEl);
+    barMark.style.display = "none";
+  }
+
+  // DDH on the glide-slope bar: below the glide (DDH under zero) the mark is above the middle, as
+  // Condor draws it; held at the end, hollow, beyond the bar's reach.
+  function drawBar(s) {
+    var f = xpg.format;
+    var t = s.nav && s.nav.target;
+    var ddh = t && !(s.nav.finished && t.role === "finish") ? t.ddh_m : null;
+    var at = null;
+    if (f.known(ddh)) {
+      var span = (BAR_STEPS[s.units] || BAR_STEPS.metric) * BAR_TICKS / 2;
+      var share = Math.max(-1, Math.min(1, ddh / span));
+      at = (50 + 50 * share).toFixed(1) + (Math.abs(ddh) > span ? "o" : "");
+    }
+    if (at === barAt) return;
+    barAt = at;
+    barMark.style.display = at === null ? "none" : "";
+    if (at === null) return;
+    barMark.classList.toggle("out", at.slice(-1) === "o");
+    barMark.style.top = parseFloat(at) + "%";
   }
 
   function drawTape(s) {
@@ -392,6 +433,7 @@ xpg.map = (function () {
     new Wind().addTo(map);
     cornerWind = new Corner({position: "bottomleft", kind: "corner-wind"}).addTo(map);
     cornerWidth = new Corner({position: "bottomright", kind: "corner-width"}).addTo(map);
+    cornerStf = new Corner({position: "bottomright", kind: "corner-stf"}).addTo(map);  // above the width
     makeTape(map.getContainer());
     setFollow(true);
     map.on("dragstart", function () { setFollow(false); });
@@ -408,7 +450,7 @@ xpg.map = (function () {
     if (name === layout) return;
     layout = name;
     zoneState = "";
-    tapeAt = undefined;
+    tapeAt = barAt = undefined;
     if (map) setTask(lastTask, false);
     colourBy();
   }
@@ -472,6 +514,7 @@ xpg.map = (function () {
     if (layout === "glide") {
       drawCorners(s);
       drawTape(s);
+      drawBar(s);
     }
     var f = xpg.format;
     if (!f.known(s.lat) || !f.known(s.lon)) {

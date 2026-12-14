@@ -435,6 +435,39 @@ def test_browsing_back_reaches_the_takeoff():
     assert p.target_index() == 0
 
 
+def test_the_route_runs_through_the_points_to_the_target():
+    task = with_takeoff()
+    p = Progress(task)
+    p.step(1)  # flying to T1, 4 km short of it
+    here = at(HOME, 0.0, 6000.0)
+    legs = p.route(*here)
+    assert len(legs) == 1
+    assert legs[0][0] == pytest.approx(4000.0, abs=0.5) and legs[0][1] == pytest.approx(0.0, abs=0.05)
+    p.browse(2)  # the finish: to T1, then T1 to T2 east, then T2 home to the south-west
+    legs = p.route(*here)
+    assert [round(c) for _, c in legs] == [0, 90, round(bearing_deg(*at((task.points[2].lat, task.points[2].lon), 0, 0), *HOME))]
+    assert sum(d for d, _ in legs) == pytest.approx(p.nav(*here)["target"]["dist_m"], abs=0.3)
+    p.browse(-9)  # the takeoff: straight there
+    legs = p.route(*here)
+    assert len(legs) == 1 and legs[0][0] == pytest.approx(9000.0, abs=1.0)
+    assert legs[0][1] == pytest.approx(180.0, abs=0.05)
+    assert p.target_floor() == 500.0
+
+
+def test_the_target_floor_is_its_elevation_or_its_zone_minimum():
+    task = triangle()
+    p = Progress(task)
+    assert p.target_floor() == 600.0
+    task.zones[0].min_m = 900.0  # a PLN zone's minimum above the ground: arrive over it
+    assert p.target_floor() == 900.0
+    task.zones[0].min_m = 400.0  # one under the ground: the ground
+    assert p.target_floor() == 600.0
+    task.points[0] = cup.Waypoint("S", *HOME, None)
+    assert p.target_floor() == 400.0
+    task.zones[0].min_m = None
+    assert p.target_floor() is None
+
+
 def test_a_target_reached_by_flying_goes_back_to_following():
     task = triangle()
     p = Progress(task)

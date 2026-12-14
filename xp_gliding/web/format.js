@@ -86,6 +86,18 @@ xpg.format = (function () {
     return degrees(fromDeg) + " " + (ms * KT_PER_MS).toFixed(0);
   }
 
+  // The MacCready setting: tenths of m/s in metric, whole knots in aviation, as on the HUD.
+  function maccready(ms, u) {
+    if (!known(ms)) return NONE;
+    var v = ms * u.perClimb;
+    return u.climb === "kt" ? v.toFixed(0) : v.toFixed(1);
+  }
+
+  // The speed to fly's arrows, as the HUD's: down to fly faster, up slower, two when far off.
+  function stfArrows(cmd) {
+    return cmd >= 2 ? "\u25BC\u25BC" : cmd === 1 ? "\u25BC" : cmd <= -2 ? "\u25B2\u25B2" : cmd === -1 ? "\u25B2" : "";
+  }
+
   // The simulator's local time of day, from seconds since midnight: "14:05".
   function clock(s) {
     if (!known(s)) return "--:--";
@@ -104,5 +116,5 @@ xpg.format = (function () {
   }
 
   return {units: units, known: known, climb: climb, height: height, speed: speed, distance: distance,
-          degrees: degrees, wind: wind, clock: clock, limits: limits};
+          degrees: degrees, wind: wind, clock: clock, limits: limits, maccready: maccready, stfArrows: stfArrows};
 })();

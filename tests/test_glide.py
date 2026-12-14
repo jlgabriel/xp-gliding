@@ -1,9 +1,14 @@
-"""The Glide Computer's glide readings without a polar (nav/glide.py): E, DH, ReqE and VMG."""
+"""The Glide Computer's glide readings (nav/glide.py): E, DH, ReqE and VMG, and with a polar and a
+MacCready, DDH and TTG."""
+
+import math
 
 import pytest
 
 from xp_gliding.nav.geodesy import destination
-from xp_gliding.nav.glide import MAX_LD, WINDOW_S, GlideRatio, height_over, required_ld, vmg
+from xp_gliding.nav.glide import (MAX_LD, WINDOW_S, GlideRatio, arrival, height_over, leg_speed,
+                                  required_ld, vmg)
+from xp_gliding.nav.polar import ASG29_B21, ASK21_LAMINAR, Polar
 
 HOME = (-33.40, -70.60)
 
@@ -89,3 +94,113 @@ def test_e_starts_over_after_a_gap_in_its_samples():
             assert e.ld is None  # not enough of the new glide yet
     assert e.ld == pytest.approx(20.0, rel=1e-3)
     assert e._samples[-1][0] - e._samples[0][0] < WINDOW_S
+
+
+# --- DDH and TTG -----------------------------------------------------------------------------
+# A polar made for hand calculation: sink(u) = 0.5 + 0.01 (u - 20)^2 (u in m/s, at sea level), least
+# sink 0.5 m/s at 20 m/s. Its cubic fits the parabola exactly. At MacCready m, a headwind h and no
+# crosswind, the best speed makes (sink + m) / (u - h) least: sink'(u) (u - h) = sink(u) + m, which
+# with y = u - 20 is 0.01 y^2 + 0.02 (20 - h) y - (0.5 + m) = 0.
+PARABOLA = Polar(tuple((u * 3.6, 0.5 + 0.01 * (u - 20.0) ** 2) for u in (20, 22.5, 25, 27.5, 30, 35, 40, 45, 50)),
+                 500.0, 0.85, 90.0)
+
+
+def by_hand(mc, head, dist):
+    """(speed m/s, sink m/s, height needed m, time s) for one leg, from the quadratic above."""
+    b = 0.02 * (20.0 - head)
+    y = (-b + math.sqrt(b * b + 4 * 0.01 * (0.5 + mc))) / (2 * 0.01)
+    u = 20.0 + y
+    sink = 0.5 + 0.01 * y * y
+    return u, sink, dist * sink / (u - head), dist / (u - head)
+
+
+def test_the_parabola_by_hand_in_still_air():
+    u, sink, need, time_s = by_hand(0.0, 0.0, 10000.0)
+    assert u == pytest.approx(math.sqrt(450.0), abs=1e-9)  # the tangent from the origin
+    assert need == pytest.approx(242.6, abs=0.1) and time_s == pytest.approx(471.4, abs=0.1)
+    ias, ground, s = leg_speed(PARABOLA, 0.0, 0.0, 0.0, 500.0, 1.0)
+    assert ias / 3.6 == pytest.approx(u, abs=0.003) and ground == pytest.approx(u, abs=0.003)
+    assert s == pytest.approx(sink, abs=1e-4)
+    ddh, ttg = arrival(PARABOLA, 0.0, 500.0, [(10000.0, 45.0)], None, 0.0, 500.0, 1.0)
+    assert ddh == pytest.approx(500.0 - need, abs=0.05) and ttg == pytest.approx(time_s, abs=0.05)
+
+
+@pytest.mark.parametrize("mc", [0.0, 1.0, 2.5])
+@pytest.mark.parametrize("head", [-8.0, -5.0, 0.0, 5.0, 8.0])
+def test_ddh_and_ttg_against_the_hand_calculation(mc, head):
+    """A head wind (wind from the course) or a tail wind (from behind), 10 km, 1000 m over the target."""
+    _, _, need, time_s = by_hand(mc, head, 10000.0)
+    course = 30.0
+    wind_from = course if head >= 0.0 else course + 180.0
+    ddh, ttg = arrival(PARABOLA, mc, 1000.0, [(10000.0, course)], wind_from, abs(head), 500.0, 1.0)
+    assert ddh == pytest.approx(1000.0 - need, abs=0.05)
+    assert ttg == pytest.approx(time_s, abs=0.05)  # DDH above zero: no climb added
+
+
+def test_numbers_by_hand_for_the_notes():
+    """The worked examples the pilot guide's reader can redo: 10 km, MC 0, 5 m/s of wind."""
+    assert by_hand(0.0, 5.0, 10000.0)[2] == pytest.approx(316.6, abs=0.1)  # into the wind
+    assert by_hand(0.0, -5.0, 10000.0)[2] == pytest.approx(196.2, abs=0.1)  # with it
+    assert by_hand(1.0, 0.0, 10000.0)[2] == pytest.approx(264.0, abs=0.1)  # MC 1, still air
+
+
+def test_ttg_adds_the_climb_still_needed_at_mc():
+    _, _, need, time_s = by_hand(1.0, 0.0, 10000.0)
+    ddh, ttg = arrival(PARABOLA, 1.0, 200.0, [(10000.0, 0.0)], None, 0.0, 500.0, 1.0)
+    assert ddh == pytest.approx(200.0 - need, abs=0.05) and ddh < 0.0
+    assert ttg == pytest.approx(time_s + (need - 200.0) / 1.0, abs=0.05)
+    _, _, need0, time0 = by_hand(0.0, 0.0, 10000.0)
+    ddh, ttg = arrival(PARABOLA, 0.0, 200.0, [(10000.0, 0.0)], None, 0.0, 500.0, 1.0)
+    assert ddh < 0.0 and ttg == pytest.approx(time0, abs=0.05)  # MC 0: no climb to count on
+
+
+def test_legs_each_take_their_own_wind():
+    """Out into a 5 m/s wind from the north and back with it: each leg by hand, summed."""
+    legs = [(8000.0, 0.0), (8000.0, 180.0)]
+    _, _, n1, t1 = by_hand(1.0, 5.0, 8000.0)
+    _, _, n2, t2 = by_hand(1.0, -5.0, 8000.0)
+    ddh, ttg = arrival(PARABOLA, 1.0, 1000.0, legs, 0.0, 5.0, 500.0, 1.0)
+    assert ddh == pytest.approx(1000.0 - n1 - n2, abs=0.1)
+    assert ttg == pytest.approx(t1 + t2, abs=0.1)
+
+
+def test_a_crosswind_costs_against_a_search_over_every_speed():
+    best = min(((0.5 + 0.01 * (u - 20) ** 2) / math.sqrt(u * u - 36.0), u)
+               for u in (20.0 + i * 0.0005 for i in range(60001)))
+    ias, ground, sink = leg_speed(PARABOLA, 0.0, 0.0, 6.0, 500.0, 1.0)
+    assert ias / 3.6 == pytest.approx(best[1], abs=0.005)
+    assert sink / ground == pytest.approx(best[0], rel=1e-6)
+    assert ground < ias / 3.6  # crabbed
+
+
+@pytest.mark.parametrize("polar", [ASK21_LAMINAR, ASG29_B21])
+@pytest.mark.parametrize("mc", [0.0, 1.0, 2.0, 3.0, 5.0])
+def test_in_still_air_the_leg_speed_is_the_speed_to_fly(polar, mc):
+    for mass, ratio in ((None, 1.0), (polar.mass_kg * 1.2, 1.15)):
+        ias, ground, _ = leg_speed(polar, mc, 0.0, 0.0, mass, ratio)
+        assert ias == pytest.approx(polar.speed_to_fly(mc, 0.0, mass, ratio), abs=0.05)
+        assert ground == pytest.approx(ias / 3.6 * ratio, rel=1e-9)
+
+
+def test_a_wind_too_strong_leaves_ddh_and_ttg_unknown():
+    assert leg_speed(ASK21_LAMINAR, 1.0, 60.0, 0.0, 541.0, 1.0) is None
+    assert arrival(ASK21_LAMINAR, 1.0, 500.0, [(5000.0, 90.0)], 90.0, 60.0, 541.0, 1.0) == (None, None)
+    # Strong but not too strong: the fastest speed of the table, which still makes headway
+    ias, ground, _ = leg_speed(ASK21_LAMINAR, 0.0, 45.0, 0.0, 541.0, 1.0)
+    assert ias == pytest.approx(170.0, abs=0.1) and ground > 0.0
+
+
+def test_no_polar_no_ddh_and_unknown_dh_only_ttg():
+    assert arrival(None, 1.0, 500.0, [(5000.0, 0.0)], None, 0.0, 541.0, 1.0) == (None, None)
+    ddh, ttg = arrival(ASK21_LAMINAR, 1.0, None, [(5000.0, 0.0)], None, 0.0, 541.0, 1.0)
+    assert ddh is None and ttg > 0.0
+    assert arrival(ASK21_LAMINAR, 1.0, 500.0, [], None, 0.0, 541.0, 1.0) == (None, None)
+
+
+def test_the_ask21_by_its_table_in_still_air():
+    """The real polar: at MC 0 about 110 km/h and 1.0 m/s, 10 km cost about 325 m (glide ratio 31)."""
+    ddh, ttg = arrival(ASK21_LAMINAR, 0.0, 1000.0, [(10000.0, 0.0)], None, 0.0, 541.0, 1.0)
+    ias, _, sink = leg_speed(ASK21_LAMINAR, 0.0, 0.0, 0.0, 541.0, 1.0)
+    assert ddh == pytest.approx(1000.0 - 10000.0 * sink / (ias / 3.6), abs=0.01)
+    assert 1000.0 - ddh == pytest.approx(10000.0 / 31.0, rel=0.03)
+    assert ttg == pytest.approx(10000.0 / (ias / 3.6), abs=0.01)

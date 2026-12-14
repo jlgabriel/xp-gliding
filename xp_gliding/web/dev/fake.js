@@ -112,7 +112,9 @@
             max_m: lim.max_m == null ? null : lim.max_m, min_m: lim.min_m == null ? null : lim.min_m, height: height,
             target: {index: ti, name: pts[ti].name, role: pts[ti].role, label: tag, elev_m: pts[ti].elev_m,
                      dist_m: tdist, bearing_deg: bearing(here, at(active)), legs: ti - active + 1,
-                     dh_m: dh, req_ld: dh > 0 ? tdist / dh : null}};
+                     dh_m: dh, req_ld: dh > 0 ? tdist / dh : null,
+                     // A stand-in for nav/glide.py: a glide ratio of 30 and MC 1 to climb what is missing
+                     ddh_m: dh - tdist / 30, ttg_s: tdist / 33 + Math.max(0, tdist / 30 - dh)}};
   }
 
   function snapshot() {
@@ -132,6 +134,11 @@
     var n = nav(p);
     var gs = 24 + 5 * Math.cos(turn * Math.PI / 180);
     var track = (turn + 8) % 360;
+    // The speed swings 85-128 km/h against a speed to fly of 126: the arrows go from two to none.
+    var ias = 23.5 + 6 * (1 + Math.sin(t / 4));
+    var stf = p.circling ? null : 35.0;
+    var off = stf === null ? 0 : (stf - ias) * 3.6;
+    var cmd = Math.abs(off) < 5 ? 0 : Math.abs(off) < 15 ? 1 : 2;
     return {
       layout: layout, screen: screen, keys: [],
       ld: p.circling ? null : 24, thm_gain_m: t > 8 ? 230 : null, thm4_ms: t > 60 ? 1.6 : null,
@@ -139,7 +146,8 @@
       t: t, local_s: 13 * 3600 + 42 * 60 + t, valid: t > 1.5, units: Math.floor(t / 20) % 2 ? "aviation" : "metric", view: startView, poll_hz: 5,
       lat: p.lat, lon: p.lon, msl_m: p.msl, agl_m: p.msl - 600,
       track_deg: (turn + 8) % 360, heading_deg: turn, gs_ms: 24 + 5 * Math.cos(turn * Math.PI / 180),
-      ias_ms: 23.5, tas_ms: 25.0,
+      ias_ms: ias, tas_ms: ias * 1.06,
+      has_polar: true, mc_ms: 1.0, stf_ms: stf, stf_cmd: off < 0 ? -cmd : cmd,
       te_ms: te, netto_ms: te + 0.9, avg_ms: 1.7, thm_ms: 1.8, thm_valid: t > 8, thm_active: true,
       circling: p.circling, aid_valid: false, aid_core_az_deg: null, aid_amp_ms: null,
       wind_from_deg: 240, wind_ms: WIND_MS, top_m: 650 - 1.8 * t,

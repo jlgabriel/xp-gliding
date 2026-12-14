@@ -35,13 +35,18 @@ FIELDS = {
     "thm4_ms": 2,  # the climb of the last four thermals left, null before the first
     "ld": 1,  # E, the glide ratio achieved (nav/glide.py), null while it means nothing
     "vmg_ms": 2,  # the ground speed made good towards the target's route, null without a task
+    "mc_ms": 2,  # the MacCready setting, one for all instruments
+    "stf_ms": 2,  # the HUD's speed to fly (IAS), null while it gives none (circling, no polar)
 }
-FLAGS = ("valid", "thm_valid", "thm_active", "circling", "aid_valid")
+FLAGS = ("valid", "thm_valid", "thm_active", "circling", "aid_valid",
+         "has_polar")  # the aircraft has a measured polar: DDH, TTG and the speed to fly can be known
 TEXTS = ("units", "view", "layout", "screen",  # layout: which computer; screen: the Glide Computer's
          "speed_units")  # "kmh" or "kt": the speeds' unit, which may differ from the units'
 INTS = ("poll_hz", "track_n", "track_epoch",  # track_*: the track's points and epoch (nav/track.py)
+        "stf_cmd",  # the HUD's arrows: +1, +2 faster, -1, -2 slower, 0 on the speed (or none)
         "task_rev", "tasks_rev")  # change when the task loaded, or the list of tasks, is new
-OBJECTS = ("nav",)  # nav: the point flown to and what is left (nav/task.py, Progress.nav), or null
+OBJECTS = ("nav",)  # nav: the point flown to and what is left (nav/task.py, Progress.nav), or null;
+# its target gains here dh_m, req_ld, ddh_m and ttg_s (nav/glide.py)
 LISTS = ("keys",)  # keys: the page's last commands, [number, name], done once each by the page
 
 

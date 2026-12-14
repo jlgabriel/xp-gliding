@@ -1088,6 +1088,75 @@ def test_the_glide_readings_with_a_task(plugin, tmp_path):
     assert state_of(window)["nav"]["target"]["label"] == "1"
 
 
+def test_ddh_and_ttg_with_the_polar_and_the_hud_maccready(plugin, tmp_path):
+    from xp_gliding.nav.glide import arrival
+    from xp_gliding.nav.polar import ASK21_LAMINAR
+    pi, xp, data = plugin
+    write_tasks(tmp_path)
+    choose(xp, "Glide Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    call(window, "xpg_do", load_request(tmp_path, 0))
+    tick(pi)
+    data["sim/flightmodel/position/elevation"] = 1400.0
+    press(xp, "target_next"), press(xp, "target_next")  # the finish, through the turn point
+    fly(pi, data, 1.0)
+    state = state_of(window)
+    target = state["nav"]["target"]
+    assert state["has_polar"] is True and state["mc_ms"] == 1.0  # the HUD's setting
+    ratio = 28.0 / (48.6 * 0.514444)
+    ddh, ttg = arrival(ASK21_LAMINAR, 1.0, 400.0, [(target["dist_m"] - 4000.0, 0.0), (2000.0, 0.0), (2000.0, 0.0)],
+                       None, 0.0, 541.0, ratio)
+    assert target["ddh_m"] == pytest.approx(ddh, abs=1.0) and target["ttg_s"] == pytest.approx(ttg, abs=1.0)
+    assert 0.0 < target["ddh_m"] < 400.0
+    assert dataref(xp, "computer/ddh_m") == pytest.approx(target["ddh_m"], abs=0.1)
+    assert dataref(xp, "computer/ttg_s") == pytest.approx(target["ttg_s"], abs=0.1)
+    # A headwind (from the north, the way it flies) costs height; MC up costs more and shortens the glide
+    data["sim/weather/aircraft/wind_now_z_msc"] = 8.0  # the air going south
+    tick(pi), tick(pi)
+    windy = state_of(window)["nav"]["target"]
+    assert windy["ddh_m"] < target["ddh_m"] - 20.0 and windy["ttg_s"] > target["ttg_s"]
+    data["sim/weather/aircraft/wind_now_z_msc"] = 0.0
+    pi.settings.maccready_ms = 3.0
+    tick(pi), tick(pi)
+    fast = state_of(window)
+    assert fast["mc_ms"] == 3.0
+    assert fast["nav"]["target"]["ddh_m"] < target["ddh_m"] and fast["nav"]["target"]["ttg_s"] < target["ttg_s"]
+
+
+def test_no_polar_no_ddh_ttg_or_speed_to_fly(plugin, tmp_path):
+    pi, xp, data = plugin
+    write_tasks(tmp_path)
+    choose(xp, "Glide Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    call(window, "xpg_do", load_request(tmp_path, 0))
+    pi.hud.vario.polar = None  # an aircraft with no measured polar
+    data["sim/flightmodel/position/elevation"] = 1400.0
+    fly(pi, data, 1.0)
+    state = state_of(window)
+    assert state["has_polar"] is False and state["stf_ms"] is None and state["stf_cmd"] == 0
+    target = state["nav"]["target"]
+    assert target["ddh_m"] is None and target["ttg_s"] is None and target["dh_m"] is not None
+    assert dataref(xp, "computer/ddh_m") == 0.0
+
+
+def test_the_speed_to_fly_is_the_huds(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Flight Computer")
+    for _ in range(30):
+        data["sim/time/total_running_time_sec"] += 0.1
+        data["sim/flightmodel/position/elevation"] -= 0.1
+        tick(pi)
+        pi.hud.tick()
+    wid, window = the_window(xp)
+    state = state_of(window)
+    stf = pi.hud.stf
+    assert stf.valid and state["stf_ms"] == pytest.approx(stf.kmh / 3.6, abs=0.01)
+    assert state["stf_cmd"] == stf.command == dataref(xp, "hud/stf_command") != 0  # 90 km/h at MC 1: faster
+    assert state["stf_ms"] * 3.6 == pytest.approx(dataref(xp, "hud/stf_kmh"), abs=0.05)
+
+
 def test_e_and_the_task_time_while_flying(plugin, tmp_path):
     pi, xp, data = plugin
     write_tasks(tmp_path)
