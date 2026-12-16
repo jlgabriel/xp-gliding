@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.9.4. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.10. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky, or fly under X-
 
 ## Installing
 
-1. Download `xp-gliding-2.9.4.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.10.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -59,7 +59,7 @@ This is the sky of a normal flight, with the plugin's own clouds. Under X-Plane'
 
 A small panel on the left of the screen. The vario readings and the centring arrow use only what a real glider could sense, not the plugin's knowledge of where the thermals are.
 
-![The soaring HUD in a climb: +2.7 large in amber, NET +3.9 in green, AVG +0.6, THM +0.5, TOP +476 m, WIND calm, the tape on the left and the centring arrow at the bottom](images/hud.png)
+![The soaring HUD in a straight glide: the total energy rate, −1.2, large in amber, NET 0.0 in green, AVG, THM --, TOP, MC 1.0, STF 126 in cyan with one arrow pointing down, to fly a little faster, WIND calm, the tape on the left and, at the bottom, the circle where the centring arrow shows while you turn](images/hud.png)
 
 | Item | What it shows |
 | --- | --- |
@@ -77,13 +77,13 @@ A small panel on the left of the screen. The vario readings and the centring arr
 
 Between thermals, how fast you fly decides how far and how fast you get. MacCready's answer: the stronger the next climb you expect, the faster you fly; faster still through sinking air, and slower through rising air, where the glider gains what it can. Following `STF` through lift and sink is *dolphin flying*: pull up and slow down in the lift, push and speed up in the sink. Along a line of good clouds you may go a long way without circling.
 
-Set `MC` to the climb you expect from the next thermal: low when the day is weak or you are low and need to stay up (0 gives the speed of the best glide in still air), higher on a strong day with height to spare. The arrows follow the air you are in, smoothed over a couple of seconds so that a gust does not swing them. The speed comes from the glider's measured polar, the ASK 21's up to 170 km/h and the ASG29's up to 165 km/h, so it never asks for more than that. In the ASK 21, MC 1 asks about 127 km/h in still air and MC 3 about 145.
+Set `MC` to the climb you expect from the next thermal: low when the day is weak or you are low and need to stay up (0 gives the speed of the best glide in still air), higher on a strong day with height to spare. The arrows follow the air you are in, smoothed over a couple of seconds so that a gust does not swing them. The speed comes from the glider's measured polar, the ASK 21's up to 170 km/h and the ASG29's up to 175 km/h (more with water in the wings, in proportion to the polar), so it never asks for more than that. In the ASG29, set the flaps for the speed you fly: its polar takes them as its checklist does. In the ASK 21, MC 1 asks about 127 km/h in still air and MC 3 about 145.
 
-Both computers show the same `MC` and `STF`, with the same arrows: the Flight Computer in its FLIGHT view, the Glide Computer on its map. The Glide Computer also uses the setting for its final glide, `DDH` and `TTG`. One setting serves all of them.
+Both computers show the same `MC` and `STF`, with the same arrows: the Flight Computer in its FLIGHT view, the Glide Computer on its map. The Glide Computer also uses the setting for its final glide, `DDH` and `TTG`. One setting serves all of them. The ASG29's own computer, on its panel, has a MacCready knob and a speed to fly of its own: turning that knob does not change this setting, nor the other way round.
 
 ## The Flight Computer
 
-The other instrument, in place of the HUD: a window of its own that you can move and resize, with the same readings as the HUD, larger, and room for more to come. Choose it in *Plugins → XP-Gliding → Instruments*. It needs X-Plane 12.4.4 and XPPython3 4.8.0 or later, since its window is X-Plane's built-in browser; with anything earlier the menu greys it out and the HUD stays.
+The other instrument, in place of the HUD: a window of its own that you can move and resize, with the same readings as the HUD, larger, and room for more to come. Choose it in *Plugins → XP-Gliding → Instruments*. It needs X-Plane 12.4.4 and XPPython3 4.8.0 or later, since its window is X-Plane's built-in browser; with anything earlier the menu greys it out and the HUD stays. In VR the window goes into the headset, and back to its place on the monitor when VR ends; the Glide Computer's does the same.
 
 ![The Flight Computer in X-Plane: its window in the top left corner, the map showing the circles just flown, while the ASK 21 climbs at +1.5 m/s in a banked turn over Santiago, with cumulus over the foothills beyond, on the first leg of a task](images/flight-computer.jpg)
 
@@ -117,7 +117,7 @@ The readings the strip does not show:
 | `TOP` | Height up to the nearest thermal's cloud, as on the HUD; `--` with *Thermals* off |
 | `WIND` | Where the wind comes from and its speed in knots, with an arrow pointing where it goes, relative to the nose |
 
-![The FLIGHT view in a climb: total energy +0.4 m/s, NETTO +2.4 in green, THM +0.3, AGL 996 m, IAS 92 km/h, GS 104 km/h, TOP +226 m and WIND calm](images/flight-computer-flight.png)
+![The FLIGHT view in a straight glide: total energy −1.2 m/s, NETTO 0.0 in green, THM --, AGL 1226 m, IAS 121 km/h, STF 126 km/h in cyan for MC 1.0 with an arrow pointing down, to fly a little faster, GS 132 km/h, TOP −58 m and WIND calm](images/flight-computer-flight.png)
 
 The numbers grow and shrink with the window, so a small window in a corner still reads well.
 
@@ -166,7 +166,7 @@ The header shows the screen, `TO:` and the target, and the simulator's local tim
 | INFO | `tTime`, `tSpd`, `hAGL` / `TTG`, `GS`, `tDelta` |
 | THERMAL | `Dis`, `DH`, `TAve` / `T4Ave`, `DDH`, `TGain` |
 
-![Left, GLIDE with the target moved ahead to the second turn point: TO: 2 Cerro San Cristobal, Dis 16.3 km through the first turn point, DH 479 m, E 28, VMG 107 km/h, ReqE 34 and DDH --; the thin black line runs from the glider north towards Cerro Manquehue, the way to fly, the heading tape's red mark sits in the middle at the top, and the map is 9.4 km wide. Right, INFO on the same glide, the target back at 1 Cerro Manquehue: tTime 14:57, tSpd 15 km/h, hAGL 723 m, GS 108 km/h, TTG and tDelta --](images/glide-computer-glide-info.png)
+![Left, GLIDE with the target moved ahead to the second turn point: TO: 2 Cerro San Cristobal, Dis 19.8 km through the first turn point, DH 985 m, E 31, VMG 132 km/h, ReqE 20 and DDH +312 m; the thin black line runs from the glider north towards Cerro Manquehue, the way to fly, the heading tape's red mark sits in the middle at the top, the glide-slope bar's red mark below the middle on the right, height to spare, MC 1.0 and STF 126 with its arrow above the map's width, 9.4 km. Right, INFO on the same glide, the target back at 1 Cerro Manquehue, a summit out of reach from here at that setting, with the bar's mark above the middle: tTime 00:33, tSpd 132 km/h, hAGL 1197 m, TTG 06:35, GS 132 km/h and tDelta --](images/glide-computer-glide-info.png)
 
 | Reading | What it shows |
 | --- | --- |
@@ -398,7 +398,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **A far cloud can appear in front of a near one at times,** mostly between clouds far away. A cloud you have just come near can look denser for a few minutes.
 - **In a normal flight X-Plane's own cumulus mark none of these thermals.** The two can share a sky, but to read it, leave X-Plane's off, or choose X-Plane's sky.
 - **X-Plane's sky is new.** Its widths, strengths and number of thermals per cloud are first guesses, flown by hand in a few weathers with one cumulus layer. Two layers, storms and long cross-country flights have not been tried. Under a low base, about 1200 m above the ground, the thermals have been hard to stay in by hand low down. X-Plane's small single puffs carry no thermal, and only where X-Plane's cloud map can be read do its clouds have one.
-- **The Laminar ASK 21 is the reference.** Other gliders get the lift, and no netto on the HUD, except the ASG29 B21 for X-Plane 12, whose polar was measured with the flaps its checklist sets for each speed: with other flaps its netto reads the difference. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.
+- **The Laminar ASK 21 is the reference.** Other gliders get the lift, but no netto, speed to fly, `DDH` or `TTG`, except the ASG29 B21 for X-Plane 12 and its NG, whose polars were measured with the flaps their checklist sets for each speed: with other flaps these readings are off by the difference. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.
 - **A glider flies as well as its own flight model allows.** The Laminar ASK 21 sinks about 2.1 m/s circling at 45°, measured by a scripted autopilot in X-Plane 12.4.3, so steep turns cost a lot of climb.
 - **Lift is a push on the aircraft, not moving air,** since a plugin has no way to move X-Plane's air at a point. A climbing turn tends to overbank a little, and a glider's own netto instrument may read wrong. Its total energy vario reads right.
 - **The rope's pull is X-Plane's.** The plugin flies the tug and draws the rope, but the rope and its pull on the glider are X-Plane's, and the rope is drawn from where X-Plane pulls. A tug whose aircraft file sets no tow hook pulls from its middle, and the rope comes out of its belly: Laminar's PA-18 and Cessna 172 set one at the tail, the Cirrus SR22 does not. In a replay X-Plane's own straight line shows instead, and X-Plane flies the tug.

@@ -23,7 +23,7 @@ differences noisy.
 
 import math
 
-from ..nav.polar import ASG29_B21, ASK21_LAMINAR, Polar  # noqa: F401 (the polars live in nav/)
+from ..nav.polar import ASG29_B21, ASG29_B21_NG, ASK21_LAMINAR, Polar  # noqa: F401 (the polars live in nav/)
 
 G = 9.80665
 SAMPLE_PERIOD_S = 0.1
@@ -42,7 +42,7 @@ def height_to_top(zi_m, agl_m, top_ratio=THERMAL_TOP_RATIO):
     return zi_m * top_ratio - agl_m
 
 
-ASG29_FILES = ("asg29_b21.acf", "asg29_b21_ng.acf")
+ASG29_FILES = {"asg29_b21.acf": ASG29_B21, "asg29_b21_ng.acf": ASG29_B21_NG}
 XP12_ACF = 1200  # the original ASG29 B21 for X-Plane 11 has the same file name and drags more
 
 
@@ -60,13 +60,14 @@ def polar_for(aircraft_path):
     """The measured polar of this aircraft, or None: without one there is no netto.
 
     The ASG29 is known by its file name, wherever it is installed, and only in X-Plane 12's format:
-    the polar is of the flight model our conversion tuned, not the X-Plane 11 original's.
+    the polars are of the flight models our conversion tuned, not the X-Plane 11 original's.
     """
     path = aircraft_path.replace("\\", "/").lower()
     if "laminar research/schleicher ask 21/" in path:
         return ASK21_LAMINAR
-    if path.rsplit("/", 1)[-1] in ASG29_FILES and acf_version(aircraft_path) >= XP12_ACF:
-        return ASG29_B21
+    asg29 = ASG29_FILES.get(path.rsplit("/", 1)[-1])
+    if asg29 is not None and acf_version(aircraft_path) >= XP12_ACF:
+        return asg29
     return None
 
 

@@ -74,8 +74,8 @@ def bring_to_front():
     user32 = ctypes.windll.user32
     _, hwnd = lab.client_rect(xplane_pid())
     user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    user32.keybd_event(0x12, 0, 0, 0)  # Alt down and up
-    user32.keybd_event(0x12, 0, 2, 0)
+    user32.keybd_event(0xE8, 0, 0, 0)  # Alt down and up
+    user32.keybd_event(0xE8, 0, 2, 0)
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.5)
     if user32.GetForegroundWindow() != hwnd:

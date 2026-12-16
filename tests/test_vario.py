@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from xp_gliding.adapter.vario import (ASG29_B21, ASK21_LAMINAR, G, SAMPLE_PERIOD_S, CentringAid,
+from xp_gliding.adapter.vario import (ASG29_B21, ASG29_B21_NG, ASK21_LAMINAR, G, SAMPLE_PERIOD_S, CentringAid,
                                       ThermalAverage, Vario, acf_version, height_to_top, polar_for)
 from xp_gliding.engine import updraft
 
@@ -55,7 +55,7 @@ def write_acf(folder, name, version, eol="\n"):
 
 def test_the_asg29_is_known_by_its_file_name_in_xp12_format_only(tmp_path):
     assert polar_for(write_acf(tmp_path, "ASG29_B21.acf", 1200)) is ASG29_B21
-    assert polar_for(write_acf(tmp_path, "ASG29_B21_NG.acf", 1200)) is ASG29_B21
+    assert polar_for(write_acf(tmp_path, "ASG29_B21_NG.acf", 1200)) is ASG29_B21_NG
     # The X-Plane 11 original: same name, the flight model before our drag tuning.
     assert polar_for(write_acf(tmp_path, "ASG29_B21.acf", 1100, "\r\n")) is None
     assert polar_for(str(tmp_path / "missing" / "ASG29_B21.acf")) is None
@@ -64,16 +64,29 @@ def test_the_asg29_is_known_by_its_file_name_in_xp12_format_only(tmp_path):
 
 def test_asg29_polar_reproduces_the_test_pilot():
     sink = ASG29_B21.sink
-    assert sink(95.3, 95.3 / 3.6, 0.0, 399.2) == pytest.approx(0.528)
-    assert sink(149.1, 149.1 / 3.6, 0.0, 399.2) == pytest.approx(1.148)
-    # 200 kg of water (599.2 kg), measured: within 0.04 m/s of the dry table scaled by the mass.
-    for ias, measured in ((130.8, 0.716), (149.8, 0.883), (110.6, 0.674)):
-        assert sink(ias, ias / 3.6, 0.0, 599.2) == pytest.approx(measured, abs=0.04)
+    assert sink(95.1, 95.1 / 3.6, 0.0, 399.2) == pytest.approx(0.548)
+    # Between two points of the table, flown with the rudder centred on 2026-11-24.
+    assert sink(161.6, 161.6 / 3.6, 0.0, 399.2) == pytest.approx(1.390, abs=0.02)
+    # 200 kg of water (599.2 kg), measured: within 0.06 m/s of the dry table scaled by the mass.
+    for ias, measured in ((130.8, 0.716), (149.8, 0.883), (110.6, 0.674), (194.2, 1.625)):
+        assert sink(ias, ias / 3.6, 0.0, 599.2) == pytest.approx(measured, abs=0.06)
     # Calm circles at flap 5T, TE at ~2230 m (2026-12-07) and ~2600 m MSL (2026-12-06), TAS in m/s.
     for ias, tas, bank, mass, measured in ((98.1, 30.41, 40.0, 549.0, 1.37),
                                            (83.7, 25.95, 39.6, 399.0, 1.16),
                                            (103.0, 32.54, 45.0, 549.0, 1.59)):
         assert sink(ias, tas, bank, mass) == pytest.approx(measured, abs=0.05)
+
+
+def test_the_ng_has_its_own_polar():
+    sink = ASG29_B21_NG.sink
+    # Flown on 2026-12-15 with the same flight model, not in the table.
+    for ias, measured in ((115.2, 0.669), (135.5, 0.895), (170.1, 1.534)):
+        assert sink(ias, ias / 3.6, 0.0, 399.2) == pytest.approx(measured, abs=0.02)
+    for ias, measured in ((127.4, 0.688), (162.5, 1.011), (195.8, 1.562)):  # with 200 kg of water
+        assert sink(ias, ias / 3.6, 0.0, 599.2) == pytest.approx(measured, abs=0.06)
+    # Calm circles at flap 5T (2026-12-16), as sink at sea level.
+    for ias, bank, measured in ((90.0, 28.0, 0.651), (89.8, 47.4, 1.063)):
+        assert sink(ias, ias / 3.6, bank, 399.2) == pytest.approx(measured, abs=0.03)
 
 
 def test_te_reads_the_energy_rate_and_ignores_stick_thermals():

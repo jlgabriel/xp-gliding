@@ -1,6 +1,6 @@
 # Flying mountain wave: a first flight
 
-This tutorial takes a pilot who has never flown wave through a first climb in XP-Gliding's mountain wave: setting up the day, reading the sky, finding the band and staying in it. It is for version 2.9.4. Everything in it was flown in X-Plane 12.4.4 in the Laminar ASK 21 over the Sierra Nevada at Bishop, California, on 13 December 2026, with the setup below: by hand, and once more by script for the pictures. The menu items it names are described in full in the [pilot guide](pilot-guide.md#the-menu), and the model behind the wave in [How it works](how-it-works.md#mountain-wave).
+This tutorial takes a pilot who has never flown wave through a first climb in XP-Gliding's mountain wave: setting up the day, reading the sky, finding the band and staying in it. It is for version 2.9.4 and later. Everything in it was flown in X-Plane 12.4.4 in the Laminar ASK 21 over the Sierra Nevada at Bishop, California, on 13 December 2026, with the setup below: by hand, and once more by script for the pictures. The menu items it names are described in full in the [pilot guide](pilot-guide.md#the-menu), and the model behind the wave in [How it works](how-it-works.md#mountain-wave).
 
 ![The view ahead from the cockpit of an ASK 21 at 12 400 ft, upwind of the Owens Valley: a long, smooth lenticular cloud straight ahead over the valley, a second, smaller one beyond it, and the White Mountains on the horizon](images/wave-approach.jpg)
 

@@ -268,8 +268,8 @@ COMPUTERS = {"computer": "flight", "glide": "glide"}  # instrument -> computer_l
 
 def instrument_of(settings):
     """The Instrument submenu's tick: "hud", "computer", "glide" or "none"; None when the HUD and a
-    computer are both on, which only config.json can do (both are then shown, and the submenu ticks
-    neither)."""
+    computer are both on, which only writing their datarefs can do (both are then shown, and the submenu
+    ticks neither) and only until X-Plane closes (`load_settings`)."""
     if settings.hud_enabled and settings.computer_enabled:
         return None
     if settings.hud_enabled:
@@ -425,4 +425,9 @@ def load_settings(path):
         return Settings(), f"defaults ({path} is not a JSON object)"
     settings = Settings()
     notes = settings.update(values)
+    if settings.hud_enabled and settings.computer_enabled:
+        # Left by a script that turned the HUD on by its dataref (2026-12-14) and saved with the next
+        # setting: the HUD then stayed over the pilot's view, in every session, with no tick in the menu.
+        settings.hud_enabled = False
+        notes = notes + ["the HUD and a computer both on: the computer stays"]
     return settings, f"read from {path}" + "".join(f"; {note}" for note in notes)

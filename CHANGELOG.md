@@ -2,8 +2,14 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.10 — 2026-12-16
 
+- **MacCready and speed to fly.** Set the climb you expect in the next thermal, and the HUD and both computers show the speed to fly for it between thermals: slower where the air rises, faster where it sinks. Arrows point down to fly faster and up to fly slower. The setting, 0 to 5 m/s, is in *Plugins → XP-Gliding → Instruments → MacCready*, or on keys bound to `xp_gliding/maccready/up` and `down`; it starts at 1 m/s and is saved. It needs a glider whose polar has been measured: the Laminar ASK 21, the ASG29 B21 for X-Plane 12 and the ASG29 B21 NG. See *Speed to fly* in the pilot guide.
+- **Final glide on the Glide Computer.** `DDH`, the height you would arrive with at the target, and `TTG`, the time to it, were `--` until now. They follow the task leg by leg at MacCready's speed, in the wind at the glider, and the glide-slope bar down the right edge shows `DDH` too. There is no safety margin in them, and hills on the way are not counted.
+- **The Flight Computer and the Glide Computer in VR.** Their window stayed on the monitor, grey, and never reached the headset. It now goes into the headset with VR, and back to its place on the monitor after it.
+- **The HUD no longer stays on with a computer.** With both on in the saved settings, the plugin started with the two of them, though the menu offers one instrument at a time. The computer now stays and the HUD goes.
+- **Truer netto at speed.** The ASK 21's polar now reaches 170 km/h; at that speed its netto read up to 2 m/s low. The ASG29's was flown again, up to 175 km/h, and the NG has one of its own, as it sinks less at high speed and in a turn.
+- **Speed unit.** *Instruments → Speed unit* sets km/h or knots for the speeds alone, so they read as your glider's airspeed indicator does: the ASK 21's is in km/h, the ASG29's in knots.
 - **A tutorial for flying mountain wave:** [Flying mountain wave: a first flight](docs/wave-tutorial.md) takes a pilot who has never flown wave from setting up the day at Bishop to a climb in the band: oxygen, reading the lenticulars, flying along the band nose into the wind, the common mistakes and leaving the wave safely.
 
 ## 2.9.4 — 2026-12-13

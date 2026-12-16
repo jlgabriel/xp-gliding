@@ -113,6 +113,8 @@ LOAD_WATCHDOG_S = 3.0
 # loads under its main menu (2026-11-19, a flight started through the web API), where
 # setWindowResizingLimits raised that it "is available only in XPLM300 and up".
 OPEN_RETRY_S = 5.0
+VR_CHECK_S = 5.0  # sent to the headset, this long until looking whether the window got there
+VR_TRIES = 3  # times it is sent there before it is left on the monitor
 TITLES = {"flight": "XP-Gliding Flight Computer", "glide": "XP-Gliding Glide Computer"}
 # (name, what X-Plane's keyboard settings show for it)
 COMMANDS = (
@@ -213,7 +215,11 @@ class Computer:
         self._seen_since = 0.0
         self._placed = None  # where the window was put or last saved: a place only a move changes
         self._popped_logged = False
+        self._vr_on = False  # the window was sent to the headset, and not yet brought back
+        self._vr_tries = 0
+        self._vr_check = None  # (when to look whether it got there, the bridge calls when sent)
         ref = xp.findDataRef
+        self._vr = ref("sim/graphics/VR/enabled")
         self._lat = ref("sim/flightmodel/position/latitude")
         self._lon = ref("sim/flightmodel/position/longitude")
         self._elevation = ref("sim/flightmodel/position/elevation")
@@ -342,7 +348,7 @@ class Computer:
             # taking it for the window and then giving it to X-Plane gives them back (V7).
             xp.takeKeyboardFocus(window)
             xp.takeKeyboardFocus(0)
-        if look:
+        if look and not self._follow_vr(window, now):
             if xp.windowIsPoppedOut(window):
                 self._keep_in(window)
             self._watch_geometry(window, now)
@@ -383,7 +389,42 @@ class Computer:
         self._seen_geometry = list(rect)
         self._seen_since = now
         self._placed = list(rect)
+        self._vr_on = False
+        self._vr_check = None
+        self._follow_vr(window, now)
         xp.windowSetURL(window, self.url)
+
+    def _follow_vr(self, window, now):
+        """Into the headset with VR and back to its place on the monitor after it: X-Plane leaves
+        a plugin's window on the monitor unless the plugin moves it. Moved once each way: sending
+        a window already in VR there again would put it back in front of the pilot. True in VR."""
+        on = bool(xp.getDatai(self._vr))
+        if on != self._vr_on:
+            self._vr_on = on
+            if on:
+                # The place seen before VR, even if not yet settled: what X-Plane gives now may
+                # no longer be the monitor's.
+                self._save_place(self._seen_geometry)
+                self._vr_tries = 0
+                self._send_to_vr(window, now)
+            else:
+                self._vr_check = None
+                xp.setWindowPositioningMode(window, xp.WindowPositionFree, -1)
+                xp.setWindowGeometry(window, *self._placed)
+        if self._vr_check is not None and now >= self._vr_check[0]:
+            calls = self.requests - self._vr_check[1]
+            self._vr_check = None
+            there = xp.windowIsInVR(window)
+            self.log(f"Flight Computer: {'in' if there else 'not in'} VR {VR_CHECK_S:.0f} s after try "
+                     f"{self._vr_tries} (page loaded: {'yes' if self.loaded else 'no'}, its calls since: {calls})")
+            if not there and self._vr_tries < VR_TRIES:
+                self._send_to_vr(window, now)
+        return on
+
+    def _send_to_vr(self, window, now):
+        self._vr_tries += 1
+        self._vr_check = (now + VR_CHECK_S, self.requests)
+        xp.setWindowPositioningMode(window, xp.WindowVR, -1)
 
     def _set_title(self, window):
         self._title = self.settings.computer_layout
@@ -430,14 +471,16 @@ class Computer:
             xp.destroyWindow(window)
 
     def _geometry(self, window):
-        """The window's place, or None while it is popped out into a window of its own."""
-        if xp.windowIsPoppedOut(window):
+        """The window's place, or None while it is in VR or popped out into a window of its own."""
+        if self._vr_on or xp.windowIsPoppedOut(window):
             return None
         return list(xp.getWindowGeometry(window))
 
     def _save_geometry(self, window):
         """Saved only once the pilot moved or resized it: the default place is not written."""
-        rect = self._geometry(window)
+        self._save_place(self._geometry(window))
+
+    def _save_place(self, rect):
         if rect is not None and rect != self._placed:
             self._placed = rect
             self.settings.computer_window = rect

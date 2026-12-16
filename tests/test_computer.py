@@ -61,9 +61,15 @@ def add_browser(xp):
     xp.getScreenBoundsGlobal = lambda: (0, 1440, 2560, 0)
     xp.takeKeyboardFocus = lambda wid: xp.calls_log.append(("focus", wid))
     xp.WindowPositionFree = "free"
+    xp.WindowVR = "vr"
+    xp.windowIsInVR = lambda wid: int(xp.windows[wid].get("vr", False))
 
     def set_mode(wid, mode, index=-1):
-        assert mode == "free"
+        assert mode in ("free", "vr")
+        xp.calls_log.append(("mode", wid, mode))
+        xp.windows[wid]["vr"] = mode == "vr"
+        if mode == "vr":
+            xp.windows[wid]["geometry"] = [-9000, 0, -8500, -400]  # no place on the monitor
         xp.windows[wid]["popped"] = 0
 
     def set_geometry(wid, left, top, right, bottom):
@@ -186,12 +192,12 @@ def test_each_instruments_command_turns_the_other_off(plugin):
     assert not pi.settings.computer_enabled and ticked(xp) == ["None"]
 
 
-def test_both_on_from_the_file_shows_both_and_ticks_neither(tmp_path, monkeypatch):
+def test_both_on_in_the_file_leaves_the_computer_alone(tmp_path, monkeypatch):
     pi, xp, data = start(tmp_path, monkeypatch, config={"hud_enabled": True, "computer_enabled": True})
     tick(pi)
     pi.hud.tick()
-    assert len(xp.windows) == 1 and pi.hud.window == "hud window"
-    assert ticked(xp) == []
+    assert len(xp.windows) == 1 and pi.hud.window is None
+    assert ticked(xp) == ["Flight Computer"]
     pi.XPluginDisable()
     pi.XPluginStop()
 
@@ -287,6 +293,67 @@ def test_the_close_box_closes_the_flight_computer_and_keeps_its_place(plugin):
     tick(pi)
     wid, window = the_window(xp)
     assert window["geometry"] == [300, 1200, 900, 700]  # where it was
+
+
+@pytest.mark.parametrize("label", ["Flight Computer", "Glide Computer"])
+def test_opened_in_vr_it_goes_to_the_headset(plugin, label, capsys):
+    pi, xp, data = plugin
+    data["sim/graphics/VR/enabled"] = 1
+    choose(xp, label)
+    tick(pi)
+    wid, window = the_window(xp)
+    assert xp.windowIsInVR(wid) and window["url"]
+    window["kw"]["browserLoadFinished"](wid, window["url"], None)
+    for _ in range(150):
+        call(window, "xpg_state")
+        tick(pi)
+    assert xp.calls_log.count(("mode", wid, "vr")) == 1  # never put back in front of the pilot
+    assert capsys.readouterr().out.count("in VR 5 s after try 1 (page loaded: yes") == 1
+    window["visible"] = 0  # its close box
+    for _ in range(5):
+        tick(pi)
+    assert not xp.windows and saved(pi)["computer_window"] == []  # VR's place is not the monitor's
+
+
+def test_into_vr_and_back_keeps_the_page_and_the_place_on_the_monitor(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    rect = [270, 1160, 840, 700]
+    window["geometry"] = list(rect)  # moved, and VR begins before the place has settled
+    for _ in range(5):
+        tick(pi)
+    assert saved(pi)["computer_window"] == []
+    data["sim/graphics/VR/enabled"] = 1
+    window["geometry"] = [0, 400, 480, 0]  # X-Plane's own rearranging for VR, if any
+    for _ in range(5):
+        tick(pi)
+    assert xp.windowIsInVR(wid) and saved(pi)["computer_window"] == rect
+    choose(xp, "Glide Computer")
+    for _ in range(20):
+        tick(pi)
+    assert state_of(window)["layout"] == "glide" and xp.windowIsInVR(wid)
+    data["sim/graphics/VR/enabled"] = 0
+    for _ in range(20):
+        tick(pi)
+    assert the_window(xp)[0] == wid and not xp.windowIsInVR(wid)
+    assert window["geometry"] == rect and window["refreshed"] == 0
+    assert saved(pi)["computer_window"] == rect
+    assert xp.calls_log.count(("mode", wid, "free")) == 1
+
+
+def test_not_taken_to_vr_it_is_tried_a_few_times_and_logged(plugin, capsys):
+    pi, xp, data = plugin
+    tries = []
+    xp.setWindowPositioningMode = lambda wid, mode, index: tries.append(mode)
+    data["sim/graphics/VR/enabled"] = 1
+    choose(xp, "Flight Computer")
+    for _ in range(300):
+        tick(pi)
+    assert tries == ["vr"] * 3
+    assert capsys.readouterr().out.count("not in VR 5 s after try") == 3
+    assert pi.computer.window_open and not pi.computer.failed
 
 
 def test_a_place_off_the_screen_is_not_used(plugin):

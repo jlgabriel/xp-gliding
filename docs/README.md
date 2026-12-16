@@ -1,6 +1,6 @@
 # XP-Gliding documentation
 
-XP-Gliding's current version is 2.9.4. This documentation is growing with it, and describes what is true today.
+XP-Gliding's current version is 2.10. This documentation is growing with it, and describes what is true today.
 
 ## Flying it
 

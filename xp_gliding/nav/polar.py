@@ -9,7 +9,7 @@ The table is straight lines between measured points, right for netto but wrong f
 a tangent to straight lines always touches a corner, so the speed would jump from one measured speed
 to the next. The speed to fly uses instead a cubic fitted to the table from its least sink on,
 sink(u) = d u^3 + a u^2 + b u + c (u the sea-level speed at the table's mass, m/s): within 0.02 m/s
-of every measured point of both polars, where the usual parabola misses the ASK 21's by up to 0.05
+of every measured point of the polars, where the usual parabola misses the ASK 21's by up to 0.05
 and moves its speed to fly by up to 6 km/h. MacCready's glide, the one that loses least height per
 metre while the climb ahead gives MC m/s, in air that rises at netto, minimises
 (sink(u) + MC - netto) / u: where sink'(u) u - sink(u) = MC - netto, that is
@@ -124,12 +124,23 @@ ASK21_LAMINAR = Polar(((77.0, 0.86), (80.0, 0.86), (90.0, 0.86), (100.0, 0.90),
                        (170.0, 2.80)), 541.0, 0.85, 90.0)
 
 
-# The ASG29 (B21, rhb, Windsocks; our XP12 conversion, plain and NG) at 399 kg dry: level flight
-# measured by the test pilot over KHOB in calm air (2026-11-21, X-Plane 12.4.3, after its drag was
-# tuned; the same within 0.003 m/s on 2026-11-24 in X-Plane 12.4.4), flaps as B21's checklist sets
-# them for each speed (5T, 4/A, 3, 2, 1), so with other flaps netto reads the difference. With 200 kg
-# of water it flies within 0.04 m/s of this table scaled by the mass. The turn term fits within
-# 0.04 m/s three calm circles at flap 5T by the test pilot (X-Plane 12.4.4): 40 degrees at 549 kg
-# 98 km/h and at 399 kg 84 km/h (2026-12-07), 45 degrees at 549 kg 103 km/h (2026-12-06).
-ASG29_B21 = Polar(((75.3, 0.541), (85.2, 0.514), (95.3, 0.528), (110.4, 0.621),
-                   (130.8, 0.834), (149.1, 1.148), (165.0, 1.587)), 399.2, 0.66, 90.0)
+# The ASG29 (B21, rhb, Windsocks; our XP12 conversion) at 399 kg dry: level flight measured by the test
+# pilot over KHOB at 2800 m in calm air (2026-12-16, X-Plane 12.4.4), 40 s to settle and 30 s measured,
+# flaps as B21's checklist sets them for each speed (5T, 4/A, 3, 2, 1), so with other flaps netto reads
+# the difference. The points at 75 and 175 km/h are of 2026-11-24. The rudder was held centred: with the
+# test pilot's yaw damper this glider snakes from about 165 km/h, which had put 0.1 m/s too much sink at
+# that speed in the table before this one. With 200 kg of water it flies within 0.06 m/s of this table
+# scaled by the mass. The turn term fits within 0.05 m/s three calm circles at flap 5T by the test pilot:
+# 40 degrees at 549 kg 98 km/h and at 399 kg 84 km/h (2026-12-07), 45 degrees at 549 kg 103 km/h (2026-12-06).
+ASG29_B21 = Polar(((75.3, 0.541), (85.0, 0.528), (95.1, 0.548), (105.0, 0.605),
+                   (130.6, 0.842), (150.9, 1.164), (165.5, 1.489), (175.2, 1.745)), 399.2, 0.66, 90.0)
+
+
+# The ASG29 NG 1.0, whose flaps, tailplane and drag are its own: the same flights, day and mass as the
+# plain one's. Up to 150 km/h it sinks within 0.02 m/s of it, faster a little less (0.07 at 165), and it
+# loses clearly less in a turn: the turn term is of two calm circles at flap 5T and 90 km/h, 28 degrees
+# (0.65 m/s at sea level) and 47 degrees (1.06). It starts at 85 km/h so that the speed to fly never asks
+# for less: at 75 km/h it sinks 0.496, near the stall with the flaps of a cruise. With 200 kg of water it
+# flies within 0.06 m/s of this table scaled by the mass, up to 196 km/h.
+ASG29_B21_NG = Polar(((85.0, 0.508), (95.0, 0.547), (110.2, 0.633), (128.1, 0.798), (140.6, 0.969),
+                      (150.5, 1.148), (165.5, 1.419), (174.8, 1.671)), 399.2, 0.45, 90.0)

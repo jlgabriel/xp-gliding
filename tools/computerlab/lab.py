@@ -289,8 +289,8 @@ def shot_os(title, path):
     hwnd = user32.FindWindowW(None, title)
     if not hwnd:
         raise SystemExit(f"no window titled {title!r}")
-    user32.keybd_event(0x12, 0, 0, 0)
-    user32.keybd_event(0x12, 0, 2, 0)
+    user32.keybd_event(0xE8, 0, 0, 0)
+    user32.keybd_event(0xE8, 0, 2, 0)
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.6)
     r = wintypes.RECT()

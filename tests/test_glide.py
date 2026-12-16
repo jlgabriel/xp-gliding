@@ -8,7 +8,7 @@ import pytest
 from xp_gliding.nav.geodesy import destination
 from xp_gliding.nav.glide import (MAX_LD, WINDOW_S, GlideRatio, arrival, height_over, leg_speed,
                                   required_ld, vmg)
-from xp_gliding.nav.polar import ASG29_B21, ASK21_LAMINAR, Polar
+from xp_gliding.nav.polar import ASG29_B21, ASG29_B21_NG, ASK21_LAMINAR, Polar
 
 HOME = (-33.40, -70.60)
 
@@ -173,7 +173,7 @@ def test_a_crosswind_costs_against_a_search_over_every_speed():
     assert ground < ias / 3.6  # crabbed
 
 
-@pytest.mark.parametrize("polar", [ASK21_LAMINAR, ASG29_B21])
+@pytest.mark.parametrize("polar", [ASK21_LAMINAR, ASG29_B21, ASG29_B21_NG])
 @pytest.mark.parametrize("mc", [0.0, 1.0, 2.0, 3.0, 5.0])
 def test_in_still_air_the_leg_speed_is_the_speed_to_fly(polar, mc):
     for mass, ratio in ((None, 1.0), (polar.mass_kg * 1.2, 1.15)):

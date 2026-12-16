@@ -5,9 +5,9 @@ import math
 import pytest
 
 from xp_gliding.adapter.vario import SpeedToFly
-from xp_gliding.nav.polar import ASG29_B21, ASK21_LAMINAR, Polar, fit_polynomial
+from xp_gliding.nav.polar import ASG29_B21, ASG29_B21_NG, ASK21_LAMINAR, Polar, fit_polynomial
 
-POLARS = (ASK21_LAMINAR, ASG29_B21)
+POLARS = (ASK21_LAMINAR, ASG29_B21, ASG29_B21_NG)
 
 
 def best_by_search(polar, mc_ms, netto_ms=0.0, mass_kg=None, tas_per_ias=1.0):
@@ -58,6 +58,12 @@ def test_the_speed_to_fly_stays_within_the_polar(polar):
     # Rising faster than the setting asks: the least sink. Sinking hard: the fastest measured speed.
     assert polar.speed_to_fly(1.0, netto_ms=3.0) == pytest.approx(polar.slowest_ms * 3.6)
     assert polar.speed_to_fly(5.0, netto_ms=-8.0) == pytest.approx(polar.fastest_ms * 3.6)
+
+
+@pytest.mark.parametrize("polar, vne_kmh, heaviest_kg", [(ASK21_LAMINAR, 280.0, 600.0), (ASG29_B21, 269.0, 600.0),
+                                                          (ASG29_B21_NG, 269.0, 600.0)])
+def test_the_speed_to_fly_stays_under_the_never_exceed_speed_at_any_mass(polar, vne_kmh, heaviest_kg):
+    assert polar.speed_to_fly(5.0, netto_ms=-8.0, mass_kg=heaviest_kg) < 0.85 * vne_kmh
 
 
 def test_the_least_sink_is_never_slower_than_the_table():
