@@ -121,7 +121,7 @@ def test_the_parabola_by_hand_in_still_air():
     ias, ground, s = leg_speed(PARABOLA, 0.0, 0.0, 0.0, 500.0, 1.0)
     assert ias / 3.6 == pytest.approx(u, abs=0.003) and ground == pytest.approx(u, abs=0.003)
     assert s == pytest.approx(sink, abs=1e-4)
-    ddh, ttg = arrival(PARABOLA, 0.0, 500.0, [(10000.0, 45.0)], None, 0.0, 500.0, 1.0)
+    ddh, ttg = arrival(PARABOLA, 0.0, 500.0, [(10000.0, 45.0)], None, 0.0, 500.0, 1.0)[:2]
     assert ddh == pytest.approx(500.0 - need, abs=0.05) and ttg == pytest.approx(time_s, abs=0.05)
 
 
@@ -132,7 +132,7 @@ def test_ddh_and_ttg_against_the_hand_calculation(mc, head):
     _, _, need, time_s = by_hand(mc, head, 10000.0)
     course = 30.0
     wind_from = course if head >= 0.0 else course + 180.0
-    ddh, ttg = arrival(PARABOLA, mc, 1000.0, [(10000.0, course)], wind_from, abs(head), 500.0, 1.0)
+    ddh, ttg = arrival(PARABOLA, mc, 1000.0, [(10000.0, course)], wind_from, abs(head), 500.0, 1.0)[:2]
     assert ddh == pytest.approx(1000.0 - need, abs=0.05)
     assert ttg == pytest.approx(time_s, abs=0.05)  # DDH above zero: no climb added
 
@@ -146,12 +146,41 @@ def test_numbers_by_hand_for_the_notes():
 
 def test_ttg_adds_the_climb_still_needed_at_mc():
     _, _, need, time_s = by_hand(1.0, 0.0, 10000.0)
-    ddh, ttg = arrival(PARABOLA, 1.0, 200.0, [(10000.0, 0.0)], None, 0.0, 500.0, 1.0)
+    ddh, ttg = arrival(PARABOLA, 1.0, 200.0, [(10000.0, 0.0)], None, 0.0, 500.0, 1.0)[:2]
     assert ddh == pytest.approx(200.0 - need, abs=0.05) and ddh < 0.0
     assert ttg == pytest.approx(time_s + (need - 200.0) / 1.0, abs=0.05)
-    _, _, need0, time0 = by_hand(0.0, 0.0, 10000.0)
-    ddh, ttg = arrival(PARABOLA, 0.0, 200.0, [(10000.0, 0.0)], None, 0.0, 500.0, 1.0)
-    assert ddh < 0.0 and ttg == pytest.approx(time0, abs=0.05)  # MC 0: no climb to count on
+    ddh, ttg = arrival(PARABOLA, 0.0, 200.0, [(10000.0, 0.0)], None, 0.0, 500.0, 1.0)[:2]
+    assert ddh < 0.0 and ttg is None  # MC 0: no climb to count on, so no time to arrive in
+
+
+def test_ttg_counts_the_climb_a_minimum_on_the_way_needs():
+    legs = [(4000.0, 0.0), (6000.0, 0.0)]
+    _, _, need1, _ = by_hand(1.0, 0.0, 4000.0)
+    _, _, need, time_s = by_hand(1.0, 0.0, 10000.0)
+
+    def fly(dh, spare, mc=1.0):
+        return arrival(PARABOLA, mc, dh, legs, None, 0.0, 500.0, 1.0, [spare])
+
+    short = fly(1000.0, -60.0)  # 60 m under the first point's minimum already, the target in reach
+    assert short.ddh_m == pytest.approx(1000.0 - need, abs=0.05)  # the glide's, without climbing
+    assert short.climb_m == pytest.approx(60.0 + need1, abs=0.05) and short.climb_leg == 0
+    assert short.ttg_s == pytest.approx(time_s + 60.0 + need1, abs=0.05)
+    assert short.spent_m == pytest.approx((need1, need), abs=0.05)
+    both = fly(0.0, -60.0)  # the target needs more: the climb for it serves the first point too
+    assert both.climb_leg == 1 and both.ttg_s == pytest.approx(time_s + need, abs=0.05)
+    for spare in (need1 + 1.0, None):  # over the minimum, or a point without one
+        free = fly(1000.0, spare)
+        assert free.climb_m == 0.0 and free.climb_leg is None and free.ttg_s == pytest.approx(time_s, abs=0.05)
+    assert fly(1000.0, -60.0, mc=0.0).ttg_s is None and fly(1000.0, -60.0, mc=0.0).ddh_m > 0.0
+    unknown = fly(None, -60.0)  # a target with no elevation: the point on the way still counts
+    assert unknown.ddh_m is None and unknown.ttg_s == pytest.approx(time_s + 60.0 + need1, abs=0.05)
+
+
+def test_the_first_legs_speed_is_the_first_flown_legs():
+    legs = [(0.0, 180.0), (8000.0, 0.0), (8000.0, 180.0)]  # over the point flown to, then into the wind
+    into, _, _ = leg_speed(PARABOLA, 1.0, 5.0, 0.0, 500.0, 1.0)
+    glide = arrival(PARABOLA, 1.0, 1000.0, legs, 0.0, 5.0, 500.0, 1.0)
+    assert glide.ias_kmh == pytest.approx(into, abs=1e-6) and glide.spent_m[0] == 0.0
 
 
 def test_legs_each_take_their_own_wind():
@@ -159,7 +188,7 @@ def test_legs_each_take_their_own_wind():
     legs = [(8000.0, 0.0), (8000.0, 180.0)]
     _, _, n1, t1 = by_hand(1.0, 5.0, 8000.0)
     _, _, n2, t2 = by_hand(1.0, -5.0, 8000.0)
-    ddh, ttg = arrival(PARABOLA, 1.0, 1000.0, legs, 0.0, 5.0, 500.0, 1.0)
+    ddh, ttg = arrival(PARABOLA, 1.0, 1000.0, legs, 0.0, 5.0, 500.0, 1.0)[:2]
     assert ddh == pytest.approx(1000.0 - n1 - n2, abs=0.1)
     assert ttg == pytest.approx(t1 + t2, abs=0.1)
 
@@ -184,22 +213,22 @@ def test_in_still_air_the_leg_speed_is_the_speed_to_fly(polar, mc):
 
 def test_a_wind_too_strong_leaves_ddh_and_ttg_unknown():
     assert leg_speed(ASK21_LAMINAR, 1.0, 60.0, 0.0, 541.0, 1.0) is None
-    assert arrival(ASK21_LAMINAR, 1.0, 500.0, [(5000.0, 90.0)], 90.0, 60.0, 541.0, 1.0) == (None, None)
+    assert arrival(ASK21_LAMINAR, 1.0, 500.0, [(5000.0, 90.0)], 90.0, 60.0, 541.0, 1.0)[:2] == (None, None)
     # Strong but not too strong: the fastest speed of the table, which still makes headway
     ias, ground, _ = leg_speed(ASK21_LAMINAR, 0.0, 45.0, 0.0, 541.0, 1.0)
     assert ias == pytest.approx(170.0, abs=0.1) and ground > 0.0
 
 
 def test_no_polar_no_ddh_and_unknown_dh_only_ttg():
-    assert arrival(None, 1.0, 500.0, [(5000.0, 0.0)], None, 0.0, 541.0, 1.0) == (None, None)
-    ddh, ttg = arrival(ASK21_LAMINAR, 1.0, None, [(5000.0, 0.0)], None, 0.0, 541.0, 1.0)
+    assert arrival(None, 1.0, 500.0, [(5000.0, 0.0)], None, 0.0, 541.0, 1.0)[:2] == (None, None)
+    ddh, ttg = arrival(ASK21_LAMINAR, 1.0, None, [(5000.0, 0.0)], None, 0.0, 541.0, 1.0)[:2]
     assert ddh is None and ttg > 0.0
-    assert arrival(ASK21_LAMINAR, 1.0, 500.0, [], None, 0.0, 541.0, 1.0) == (None, None)
+    assert arrival(ASK21_LAMINAR, 1.0, 500.0, [], None, 0.0, 541.0, 1.0)[:2] == (None, None)
 
 
 def test_the_ask21_by_its_table_in_still_air():
     """The real polar: at MC 0 about 110 km/h and 1.0 m/s, 10 km cost about 325 m (glide ratio 31)."""
-    ddh, ttg = arrival(ASK21_LAMINAR, 0.0, 1000.0, [(10000.0, 0.0)], None, 0.0, 541.0, 1.0)
+    ddh, ttg = arrival(ASK21_LAMINAR, 0.0, 1000.0, [(10000.0, 0.0)], None, 0.0, 541.0, 1.0)[:2]
     ias, _, sink = leg_speed(ASK21_LAMINAR, 0.0, 0.0, 0.0, 541.0, 1.0)
     assert ddh == pytest.approx(1000.0 - 10000.0 * sink / (ias / 3.6), abs=0.01)
     assert 1000.0 - ddh == pytest.approx(10000.0 / 31.0, rel=0.03)

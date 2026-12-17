@@ -558,6 +558,10 @@ body[data-layout="glide"] #status { grid-row: 4; }
 #g-to #g-limit { margin-left: 0.35em; font-size: 0.85em; }
 #g-to .to { color: var(--dim); margin-right: 0.35em; }
 #g-to.done .to { color: var(--green); }
+@media (max-width: 400px) {
+  #g-to.noted .to { display: none; }
+  #g-to.noted #g-limit { font-size: 0.8em; margin-left: 0; white-space: nowrap; }
+}
 #g-clock { flex: none; color: var(--text); }
 
 /* The yellow tags of Condor's map: T takeoff, S start, 1..n, F finish. */
@@ -678,6 +682,7 @@ body[data-layout="glide"] #map .leaflet-right { right: 14px; }
 
 /* Above the map's width: MC, and the speed to fly with its arrows in red (down: faster). */
 #map .corner-stf { flex-direction: column; align-items: flex-end; gap: 0; }
+#map .corner-stf .ddh-ias { font-size: 14px; }
 #map .corner-stf div { display: flex; align-items: center; gap: 4px; }
 #map .corner-stf b { color: #ff2d2d; font-size: 16px; letter-spacing: -2px; }
 

@@ -565,6 +565,13 @@ class Progress:
             legs.append((task.legs_m[i], bearing_deg(a.lat, a.lon, b.lat, b.lon)))
         return legs
 
+    def way_minimums(self):
+        """The minimum heights (above sea level) of the points on the way to the target, the target
+        itself left out (`target_floor`): one per leg of `route` but the last, None for a point
+        without one. Only what the task asks for: a point's elevation alone is no minimum."""
+        index = self.target_index()
+        return [] if index == TAKEOFF else [zone.min_m for zone in self.task.zones[self.active:index]]
+
     def target_floor(self):
         """The height the target is to be reached at, above sea level: its elevation, or its zone's
         minimum if that is higher (PLN soaring tasks); None if the file gives neither."""

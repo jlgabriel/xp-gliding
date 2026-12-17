@@ -145,6 +145,24 @@ xpg.glide = (function () {
     screen = null;
   }
 
+  // With the target further along the task: what its glide meets on the way. A point whose minimum
+  // height asks for a climb, which TTG counts (red); or a point the glide passes under, which is
+  // only worth knowing.
+  function drawWay(t, u) {
+    var needs = t && t.needs, under = t && t.under, text = "", title = "";
+    if (needs && Math.round(needs.m * u.perHeight / u.heightStep) > 0) {
+      text = needs.label + " needs " + f.height(needs.m, u, true) + " " + u.height;
+      title = "The climb still needed to pass point " + needs.label + " at its minimum height: TTG counts it";
+    } else if (under && Math.round(under.m * u.perHeight / u.heightStep) > 0) {
+      needs = null;
+      text = f.height(under.m, u, false) + " " + u.height + " under " + under.label;
+      title = "Without climbing, this glide passes point " + under.label + " below its elevation";
+    }
+    setText(els.limit, text);
+    els.limit.classList.toggle("out", !!(text && needs));
+    if (els.limit.title !== title) els.limit.title = title;
+  }
+
   function draw(s) {
     if (!els) find();
     var u = f.units(s.units, s.speed_units);
@@ -158,7 +176,10 @@ xpg.glide = (function () {
     els.tag.style.display = t ? "" : "none";
     setText(els.name, t ? t.name : NONE);
     // The height limits, while the target is the point flown to: they are its zone's.
-    xpg.task.drawLimit(els.limit, s.nav && t && t.index === s.nav.index ? s.nav : null, u, true);
+    if (s.nav && t && t.index === s.nav.index) xpg.task.drawLimit(els.limit, s.nav, u, true);
+    else drawWay(t, u);
+    // In a narrow window TO: gives its room to what the target itself does not say (app.css).
+    els.to.classList.toggle("noted", !done && els.limit.textContent !== "");
     var list = READINGS[screen] || READINGS.glide;
     for (var i = 0; i < els.cells.length; i++) {
       var r = list[i], c = els.cells[i];

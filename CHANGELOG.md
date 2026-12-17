@@ -2,6 +2,17 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.10.1 — 2026-12-17
+
+Fixes from an outside review of 2.10, for the final glide and for VR.
+
+- **`TTG` counts the climb to a minimum height on the way.** With the target moved ahead along a PLN task, a point on the way that must be passed above a minimum height was left out: `TTG` could say you would reach the finish sooner than the point before it. It now adds the most climb the route needs, at `MC`, and the header says which point needs it, as *1 needs +124 m* in red. With `MC` at 0 and a climb needed, `TTG` shows `--`. `DDH` is as before, the height you arrive with without climbing.
+- **The header says when the glide passes below a point on the way,** as *56 m under 1*: without climbing, you would pass point 1 that much below its elevation in the task's file. It is a warning only and adds nothing to `TTG`.
+- **GLIDE shows the speed `DDH` is worked out at,** as *DDH at 117 km/h* above `MC`. It can differ from `STF`: `STF` answers to the air you are in, and this one to the wind along the first leg, faster into a headwind. Fly `STF` against a strong headwind and you arrive lower than `DDH` says.
+- **No arrival at a finish already taken.** After FINISHED, `DDH` and `TTG` went on counting the way back to the finish. They now show `--`, and work as usual with the takeoff as the target.
+- **The computers in VR get over two faults.** If X-Plane refuses to move the window into or out of the headset, the plugin tries again, up to three times, where the computer stopped for the rest of the session. If the page stops asking for its readings after the move, it is reloaded once.
+- **A position that is not a number clears the readings worked out from it,** instead of leaving the last ones on the screen.
+
 ## 2.10 — 2026-12-16
 
 - **MacCready and speed to fly.** Set the climb you expect in the next thermal, and the HUD and both computers show the speed to fly for it between thermals: slower where the air rises, faster where it sinks. Arrows point down to fly faster and up to fly slower. The setting, 0 to 5 m/s, is in *Plugins → XP-Gliding → Instruments → MacCready*, or on keys bound to `xp_gliding/maccready/up` and `down`; it starts at 1 m/s and is saved. It needs a glider whose polar has been measured: the Laminar ASK 21, the ASG29 B21 for X-Plane 12 and the ASG29 B21 NG. See *Speed to fly* in the pilot guide.

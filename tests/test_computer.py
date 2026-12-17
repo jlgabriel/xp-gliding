@@ -356,6 +356,110 @@ def test_not_taken_to_vr_it_is_tried_a_few_times_and_logged(plugin, capsys):
     assert pi.computer.window_open and not pi.computer.failed
 
 
+def test_a_move_into_vr_that_raises_is_tried_again_and_stops_nothing(plugin, capsys):
+    pi, xp, data = plugin
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    rect = list(window["geometry"])
+    move, raised = xp.setWindowPositioningMode, []
+
+    def refuse(wid, mode, index=-1):
+        if len(raised) < 1:
+            raised.append(mode)
+            raise RuntimeError("not now")
+        move(wid, mode, index)
+
+    def on(seconds):
+        for _ in range(round(seconds / 0.1)):
+            call(window, "xpg_state")
+            tick(pi)
+
+    xp.setWindowPositioningMode = refuse
+    data["sim/graphics/VR/enabled"] = 1
+    on(1.0)
+    assert raised == ["vr"] and not xp.windowIsInVR(wid) and not pi.computer.failed
+    on(6.0)
+    assert xp.windowIsInVR(wid) and the_window(xp)[0] == wid
+    raised.clear()
+    data["sim/graphics/VR/enabled"] = 0
+    on(1.0)
+    assert raised == ["free"] and xp.windowIsInVR(wid)
+    on(6.0)
+    assert not xp.windowIsInVR(wid) and window["geometry"] == rect
+    assert saved(pi)["computer_window"] == []  # VR's place was never taken for the monitor's
+    assert window["refreshed"] == 0 and not pi.computer.failed
+    out = capsys.readouterr().out
+    assert "try 1 of 3 to move its window into VR failed" in out
+    assert "try 1 of 3 to move its window back from VR failed" in out
+
+
+def test_moves_that_always_raise_are_given_up_and_the_computer_goes_on(plugin, capsys):
+    pi, xp, data = plugin
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    tries = []
+
+    def refuse(wid, mode, index=-1):
+        tries.append(mode)
+        raise RuntimeError("never")
+
+    xp.setWindowPositioningMode = refuse
+    for enabled in (1, 0):
+        data["sim/graphics/VR/enabled"] = enabled
+        for _ in range(300):
+            tick(pi)
+    assert tries == ["vr"] * 3 + ["free"] * 3
+    assert the_window(xp)[0] == wid and not pi.computer.failed and saved(pi)["computer_window"] == []
+
+
+@pytest.mark.parametrize("into", [True, False])
+def test_a_page_that_stops_asking_after_a_vr_move_is_reloaded_once(plugin, capsys, into):
+    pi, xp, data = plugin
+    data["sim/graphics/VR/enabled"] = int(not into)
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    window["kw"]["browserLoadFinished"](wid, window["url"], None)
+    for _ in range(120):
+        call(window, "xpg_state")
+        tick(pi)
+    data["sim/graphics/VR/enabled"] = int(into)
+    tick(pi)
+    call(window, "xpg_do", {"cmd": "release_keys"})  # a call, but not for the readings
+    data["sim/time/paused"] = 1
+    for _ in range(200):
+        tick(pi)
+    assert window["refreshed"] == 0  # paused: not judged
+    data["sim/time/paused"] = 0
+    for _ in range(200):
+        tick(pi)
+    assert window["refreshed"] == 1
+    window["kw"]["browserLoadFinished"](wid, window["url"], None)
+    for _ in range(300):
+        tick(pi)
+    assert window["refreshed"] == 1  # once for the move, answered or not
+    assert capsys.readouterr().out.count("stopped asking for its readings") == 1
+
+
+def test_a_short_silence_after_a_vr_move_is_not_a_page_stopped(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    window["kw"]["browserLoadFinished"](wid, window["url"], None)
+    call(window, "xpg_state")
+    tick(pi)
+    data["sim/graphics/VR/enabled"] = 1
+    for _ in range(70):  # 7 s: one look without a call
+        tick(pi)
+    for _ in range(200):
+        call(window, "xpg_state")
+        tick(pi)
+    assert window["refreshed"] == 0
+
+
 def test_a_place_off_the_screen_is_not_used(plugin):
     pi, xp, data = plugin
     pi.settings.computer_window = [5000, 1200, 5400, 800]  # a monitor that is gone
@@ -699,9 +803,9 @@ def write_tasks(tmp_path, name="short.cup"):
 
 def load_request(tmp_path, index, file="short.cup"):
     """The page's load_task for task `index` of `file`, with its key as the list gives it."""
-    from xp_gliding.nav import cup
+    from xp_gliding.nav import taskfiles
     from xp_gliding.nav.task import task_key
-    found = cup.load(str(tmp_path / "Output" / "xp-gliding" / "tasks" / file))
+    found = taskfiles.load(str(tmp_path / "Output" / "xp-gliding" / "tasks" / file))
     return {"cmd": "load_task", "file": file, "index": index, "key": task_key(found.tasks[index])}
 
 
@@ -1038,9 +1142,14 @@ def test_a_place_that_is_not_a_number_is_skipped_by_the_task_readings(plugin, tm
     state = state_of(window)
     assert not pi.computer.failed and xp.windows
     assert state["nav"]["dist_m"] <= before and state["vmg_ms"] is None  # never 20 015 km
+    target = state["nav"]["target"]  # still named, with nothing predicted from the last place
+    assert target["name"] == "Start" and target["label"] == "S"
+    assert all(target[k] is None for k in ("dh_m", "req_ld", "ddh_m", "ttg_s", "glide_ias_ms"))
+    assert dataref(xp, "computer/ddh_m") == dataref(xp, "computer/ttg_s") == 0.0
     data["sim/flightmodel/position/longitude"] = lon
     fly(pi, data, 0.4)
     state = state_of(window)
+    assert state["nav"]["target"]["ddh_m"] is not None and state["nav"]["target"]["ttg_s"] > 0.0
     assert state["nav"]["dist_m"] < before and state["vmg_ms"] == pytest.approx(25.0, abs=0.5)
 
 
@@ -1173,7 +1282,7 @@ def test_ddh_and_ttg_with_the_polar_and_the_hud_maccready(plugin, tmp_path):
     assert state["has_polar"] is True and state["mc_ms"] == 1.0  # the HUD's setting
     ratio = 28.0 / (48.6 * 0.514444)
     ddh, ttg = arrival(ASK21_LAMINAR, 1.0, 400.0, [(target["dist_m"] - 4000.0, 0.0), (2000.0, 0.0), (2000.0, 0.0)],
-                       None, 0.0, 541.0, ratio)
+                       None, 0.0, 541.0, ratio)[:2]
     assert target["ddh_m"] == pytest.approx(ddh, abs=1.0) and target["ttg_s"] == pytest.approx(ttg, abs=1.0)
     assert 0.0 < target["ddh_m"] < 400.0
     assert dataref(xp, "computer/ddh_m") == pytest.approx(target["ddh_m"], abs=0.1)
@@ -1189,6 +1298,93 @@ def test_ddh_and_ttg_with_the_polar_and_the_hud_maccready(plugin, tmp_path):
     fast = state_of(window)
     assert fast["mc_ms"] == 3.0
     assert fast["nav"]["target"]["ddh_m"] < target["ddh_m"] and fast["nav"]["target"]["ttg_s"] < target["ttg_s"]
+
+
+def load_first(pi, xp, tmp_path, file):
+    choose(xp, "Glide Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    call(window, "xpg_do", load_request(tmp_path, 0, file))
+    tick(pi)
+    return window
+
+
+def target_now(pi, window):
+    tick(pi), tick(pi)
+    return state_of(window)["nav"]["target"]
+
+
+def test_ttg_counts_the_climb_to_a_minimum_height_on_the_way(plugin, tmp_path):
+    """The case of the review of 2.10: at 1400 m, WP 1 to be passed at 4800 ft (1463 m) or more."""
+    pi, xp, data = plugin
+    plan = write_plan(tmp_path) / "ssc.pln"
+    plan.write_text(plan.read_text(encoding="utf-8").replace("WP 1+3000|4000x1000", "WP 1+3000/4800x1000"),
+                    encoding="utf-8")
+    window = load_first(pi, xp, tmp_path, "ssc.pln")
+    data["sim/flightmodel/position/elevation"] = 1400.0
+    fly(pi, data, 20.0)
+    first = target_now(pi, window)
+    nav = state_of(window)["nav"]
+    assert nav["index"] == 1 and nav["min_m"] == 1463.0 and first["index"] == 1
+    assert first["ddh_m"] == pytest.approx(-124.2, abs=0.5) and first["ttg_s"] == pytest.approx(170.3, abs=0.5)
+    assert "needs" not in first
+    press(xp, "target_next")
+    finish = target_now(pi, window)
+    assert state_of(window)["nav"]["index"] == 1 and finish["index"] == 2
+    assert finish["ddh_m"] == pytest.approx(356.5, abs=0.5)  # the glide's, as before
+    assert finish["ttg_s"] == pytest.approx(221.5, abs=0.5) and finish["ttg_s"] > first["ttg_s"]
+    assert finish["needs"] == {"label": "1", "m": pytest.approx(-first["ddh_m"], abs=0.2)}
+    pi.settings.maccready_ms = 0.0
+    assert target_now(pi, window)["ttg_s"] is None  # no climb to count on
+
+
+def test_a_point_passed_below_its_elevation_is_told_and_costs_no_time(plugin, tmp_path):
+    pi, xp, data = plugin
+    write_tasks(tmp_path)  # every point at 1000 m
+    window = load_first(pi, xp, tmp_path, "short.cup")
+    pi.settings.maccready_ms = 0.0
+    data["sim/flightmodel/position/elevation"] = 1400.0
+    fly(pi, data, 1.0)
+    press(xp, "target_next")
+    high = target_now(pi, window)
+    assert "under" not in high and "needs" not in high
+    points = pi.computer.task.points
+    points[1].elev_m = 500.0  # the target, low in the valley
+    data["sim/flightmodel/position/elevation"] = 1002.0
+    low = target_now(pi, window)
+    assert low["under"]["label"] == "S" and 0.0 < low["under"]["m"] < 30.0
+    assert low["ddh_m"] > 0.0 and low["ttg_s"] == pytest.approx(high["ttg_s"], abs=1.0)
+
+
+def test_the_speed_ddh_is_worked_out_at(plugin, tmp_path):
+    pi, xp, data = plugin
+    write_tasks(tmp_path)
+    window = load_first(pi, xp, tmp_path, "short.cup")
+    data["sim/flightmodel/position/elevation"] = 1400.0
+    fly(pi, data, 1.0)
+    polar = pi.hud.vario.polar
+    calm = target_now(pi, window)["glide_ias_ms"]
+    assert calm * 3.6 == pytest.approx(polar.speed_to_fly(1.0, 0.0, 541.0, 28.0 / (48.6 * 0.514444)), abs=0.1)
+    data["sim/weather/aircraft/wind_now_z_msc"] = 12.0  # against it: faster than the speed to fly
+    assert target_now(pi, window)["glide_ias_ms"] > calm + 1.0
+
+
+def test_the_task_flown_has_no_arrival_left_to_predict(plugin, tmp_path):
+    pi, xp, data = plugin
+    write_tasks(tmp_path)
+    window = load_first(pi, xp, tmp_path, "short.cup")
+    data["sim/flightmodel/position/elevation"] = 1400.0
+    fly(pi, data, 1.0)
+    assert target_now(pi, window)["ttg_s"] > 0.0
+    for _ in range(3):
+        call(window, "xpg_do", {"cmd": "next_point"})
+    target = target_now(pi, window)
+    assert state_of(window)["nav"]["finished"] and target["role"] == "finish"
+    assert target["ddh_m"] is None and target["ttg_s"] is None and "glide_ias_ms" not in target
+    assert target["dist_m"] > 0.0 and dataref(xp, "computer/ttg_s") == 0.0
+    press(xp, "target_prev")  # on to the landing: the takeoff keeps its arrival
+    home = target_now(pi, window)
+    assert home["role"] == "takeoff" and home["ddh_m"] is not None and home["ttg_s"] > 0.0
 
 
 def test_no_polar_no_ddh_ttg_or_speed_to_fly(plugin, tmp_path):

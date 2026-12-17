@@ -240,7 +240,8 @@ xpg.map = (function () {
       }
       el.appendChild(document.createElement("span"));
       if (this.options.kind === "corner-stf") {
-        el.firstChild.className = "mc";
+        el.firstChild.className = "ddh-ias";
+        el.appendChild(document.createElement("span"));
         var line = el.appendChild(document.createElement("div"));
         line.appendChild(document.createElement("span"));
         line.appendChild(document.createElement("b"));
@@ -269,9 +270,13 @@ xpg.map = (function () {
     stf.style.display = s.has_polar ? "" : "none";
     if (!s.has_polar) return;
     var u = f.units(s.units, s.speed_units);
-    setText(stf.firstChild, "MC " + f.maccready(s.mc_ms, u));
-    setText(stf.lastChild.firstChild, "STF " + f.speed(s.stf_ms, u));
-    setText(stf.lastChild.lastChild, f.stfArrows(s.stf_cmd));
+    var t = s.nav && s.nav.target;
+    // On GLIDE, the speed DDH is worked out at on the first leg: the wind's, where STF is the air's.
+    var ias = s.screen === "glide" && t ? t.glide_ias_ms : null;
+    setText(stf.children[0], f.known(ias) ? "DDH at " + f.speed(ias, u) + " " + u.speed : "");
+    setText(stf.children[1], "MC " + f.maccready(s.mc_ms, u));
+    setText(stf.children[2].firstChild, "STF " + f.speed(s.stf_ms, u));
+    setText(stf.children[2].lastChild, f.stfArrows(s.stf_cmd));
   }
 
   // The map's width across its middle, in the pilot's distance unit.

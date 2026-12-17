@@ -13,9 +13,10 @@ the target, and the speed made good towards it.
   target at or above the glider. No polar, no wind: the geometry alone.
 - VMG (`vmg`): the ground speed's part along the bearing to the route's first point.
 - DDH and TTG (`arrival`): the height left over the target on arrival and the time to it, along the
-  route's legs, each flown at MacCready's speed for that leg in the wind (`leg_speed`); with too
-  little height and a MacCready set, TTG adds the climb still needed at MC. These need the glider's
-  polar (`nav/polar.py`).
+  route's legs, each flown at MacCready's speed for that leg in the wind (`leg_speed`). TTG adds,
+  at MC, the most climb the route needs: for the target, or for a point on the way with a minimum
+  height; it is unknown when a climb is needed and MC is 0. These need the glider's polar
+  (`nav/polar.py`).
 
 The final glide's arithmetic, per leg of length d on a course with a headwind component h and a
 crosswind component x (the wind now at the glider, taken as the same along the whole route):
@@ -26,11 +27,18 @@ the glide which, counting the climb at MC that pays for the height spent, arrive
 air that is `Polar.speed_to_fly`'s speed. The leg then needs d w / g of height and takes d / g.
 The air is taken as neither rising nor sinking on the way, as final glide computers do.
 
+The climb the route needs: gliding from height H, the glider is at H - P_i over the route's point i,
+P_i being the height the legs up to it spend. A point with a minimum M_i is short by M_i + P_i - H.
+Height gained before a point is still there at the next ones, so the route needs the largest
+shortfall, not their sum. It is taken as climbed before the point that needs it: whether there is
+lift there, terrain and maximum heights are not looked at, and each leg goes to its zone's centre.
+
 Pure Python: no `xp`, nothing of the engine.
 """
 
 import math
 from collections import deque
+from typing import NamedTuple, Optional
 
 from .geodesy import distance_m
 from .track import JUMP_SPEED_MS
@@ -155,28 +163,45 @@ def leg_speed(polar, mc_ms, head_ms, cross_ms, mass_kg, tas_per_ias):
     return u * 3.6 * scale, ground, sink
 
 
-def arrival(polar, mc_ms, dh_m, legs, wind_from_deg, wind_ms, mass_kg, tas_per_ias):
-    """(DDH m, TTG s) for the route `legs`, [(metres, course degrees true), ...] from the glider to the
-    target, with DH dh_m now. Either is None when unknown: no polar, a leg no speed makes headway on;
-    DDH also without DH. TTG is the time gliding the legs, plus, when DDH is below zero and MC above,
-    the time to climb what is missing at MC."""
+class Arrival(NamedTuple):
+    """What `arrival` works out; a value is None when unknown."""
+
+    ddh_m: Optional[float] = None  # height left over the target, without climbing
+    ttg_s: Optional[float] = None  # time to it, with the climb the route needs
+    climb_m: float = 0.0  # the most climb the route needs, 0 without
+    climb_leg: Optional[int] = None  # the leg whose end needs it, None without
+    ias_kmh: Optional[float] = None  # the speed the first leg is worked out at
+    spent_m: tuple = ()  # the height spent from here to each leg's end
+
+
+def arrival(polar, mc_ms, dh_m, legs, wind_from_deg, wind_ms, mass_kg, tas_per_ias, spare_m=()):
+    """The final glide (`Arrival`) along the route `legs`, [(metres, course degrees true), ...] from the
+    glider to the target, with DH dh_m now. `spare_m` has, for each point on the way (each leg's end
+    but the last), the glider's height now above the minimum it is to be passed at, None without one.
+    All unknown without a polar or with a leg no speed makes headway on; DDH also without DH. TTG is
+    the time gliding the legs plus the climb the route needs at MC; unknown if MC is 0 and it needs one."""
     if polar is None or not legs:
-        return None, None
+        return Arrival()
     wind = wind_ms if wind_ms is not None and math.isfinite(wind_ms) and wind_from_deg is not None else 0.0
-    need = time_s = 0.0
-    for dist, course in legs:
-        if dist <= 0.0:
-            continue
-        rel = math.radians(wind_from_deg - course) if wind else 0.0
-        leg = leg_speed(polar, mc_ms, wind * math.cos(rel), wind * math.sin(rel), mass_kg, tas_per_ias)
-        if leg is None:
-            return None, None
-        _, ground, sink = leg
-        need += dist * sink / ground
-        time_s += dist / ground
-    if dh_m is None:
-        return None, time_s
-    ddh = dh_m - need
-    if ddh < 0.0 and mc_ms > 0.0:
-        time_s += -ddh / mc_ms
-    return ddh, time_s
+    need = time_s = climb = 0.0
+    climb_leg = ias = None
+    spent = []
+    last = len(legs) - 1
+    for i, (dist, course) in enumerate(legs):
+        if dist > 0.0:
+            rel = math.radians(wind_from_deg - course) if wind else 0.0
+            leg = leg_speed(polar, mc_ms, wind * math.cos(rel), wind * math.sin(rel), mass_kg, tas_per_ias)
+            if leg is None:
+                return Arrival()
+            speed, ground, sink = leg
+            if ias is None:
+                ias = speed
+            need += dist * sink / ground
+            time_s += dist / ground
+        spent.append(need)
+        spare = dh_m if i == last else spare_m[i] if i < len(spare_m) else None
+        if spare is not None and need - spare > climb:
+            climb, climb_leg = need - spare, i
+    if climb > 0.0:
+        time_s = time_s + climb / mc_ms if mc_ms > 0.0 else None
+    return Arrival(None if dh_m is None else dh_m - need, time_s, climb, climb_leg, ias, tuple(spent))

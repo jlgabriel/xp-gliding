@@ -94,7 +94,7 @@ import xp
 from ..nav import taskfiles
 from ..nav.glide import GlideRatio, arrival, height_over, required_ld, vmg
 from ..nav.snapshot import snapshot_json, track, wind_from
-from ..nav.task import Progress, Task, find_task, task_key
+from ..nav.task import TAKEOFF, Progress, Task, find_task, task_key
 from ..nav.track import Track
 from .config import COMPUTER_SCREENS, speed_unit
 
@@ -114,7 +114,10 @@ LOAD_WATCHDOG_S = 3.0
 # setWindowResizingLimits raised that it "is available only in XPLM300 and up".
 OPEN_RETRY_S = 5.0
 VR_CHECK_S = 5.0  # sent to the headset, this long until looking whether the window got there
-VR_TRIES = 3  # times it is sent there before it is left on the monitor
+VR_TRIES = 3  # times it is sent there before it is left on the monitor; and back, the same
+# After a move into or out of VR the page must go on asking for the state: looked at this often, and
+# reloaded, once for each move, if two looks in a row saw no call.
+PAGE_CHECK_S = 5.0
 TITLES = {"flight": "XP-Gliding Flight Computer", "glide": "XP-Gliding Glide Computer"}
 # (name, what X-Plane's keyboard settings show for it)
 COMMANDS = (
@@ -138,6 +141,8 @@ DO_VIEWS = ("map", "flight", "task")  # what "set view" accepts: the built views
 MAX_ZOOM = 17  # the map's closest zoom: OpenTopoMap's last level
 TASK_ACTIONS = ("list_tasks", "load_task", "clear_task", "next_point", "prev_point")
 NO_TASK = '{"rev":%d,"name":null}'
+# The target's readings that come from where the glider is, with no such place: unknown
+NO_PREDICTION = dict.fromkeys(("dh_m", "req_ld", "ddh_m", "ttg_s", "glide_ias_ms", "needs", "under"))
 GONE_NOTE = "That task is no longer in its file as listed: pick it again."
 
 
@@ -168,6 +173,7 @@ class Computer:
         self._open_after = 0.0  # no try before this (time.monotonic)
         self.loaded = 0  # 1 once the window's page has loaded
         self.requests = 0  # bridge calls served, for the test pilot to see the page is alive
+        self.state_calls = 0  # those for the state, which the page makes poll_hz times a second
         self.tick_us = 0.0
         self.poll_hz = POLL_HZ
         self.track = Track()
@@ -215,9 +221,11 @@ class Computer:
         self._seen_since = 0.0
         self._placed = None  # where the window was put or last saved: a place only a move changes
         self._popped_logged = False
-        self._vr_on = False  # the window was sent to the headset, and not yet brought back
+        self._vr_on = False  # X-Plane is in VR, as last seen
+        self._vr_away = False  # the window was sent to the headset, and not yet brought back
         self._vr_tries = 0
         self._vr_check = None  # (when to look whether it got there, the bridge calls when sent)
+        self._page_check = None  # [when to look, the state calls then, looks without a call]
         ref = xp.findDataRef
         self._vr = ref("sim/graphics/VR/enabled")
         self._lat = ref("sim/flightmodel/position/latitude")
@@ -353,6 +361,7 @@ class Computer:
                 self._keep_in(window)
             self._watch_geometry(window, now)
         self._watch_load(window, now)
+        self._watch_page(window, now)
         self._ticks += 1
         if self._ticks >= SNAPSHOT_EVERY:
             self._ticks = 0
@@ -389,42 +398,87 @@ class Computer:
         self._seen_geometry = list(rect)
         self._seen_since = now
         self._placed = list(rect)
-        self._vr_on = False
+        self._vr_on = self._vr_away = False
         self._vr_check = None
+        self._page_check = None
         self._follow_vr(window, now)
         xp.windowSetURL(window, self.url)
 
     def _follow_vr(self, window, now):
         """Into the headset with VR and back to its place on the monitor after it: X-Plane leaves
         a plugin's window on the monitor unless the plugin moves it. Moved once each way: sending
-        a window already in VR there again would put it back in front of the pilot. True in VR."""
+        a window already in VR there again would put it back in front of the pilot. A move that
+        raises or does not take is tried VR_TRIES times in all, and never stops the computer.
+        True in VR, or while the window is not back from it."""
         on = bool(xp.getDatai(self._vr))
         if on != self._vr_on:
             self._vr_on = on
-            if on:
+            if on and not self._vr_away:
                 # The place seen before VR, even if not yet settled: what X-Plane gives now may
                 # no longer be the monitor's.
                 self._save_place(self._seen_geometry)
-                self._vr_tries = 0
-                self._send_to_vr(window, now)
+            self._vr_tries = 0
+            self._move_for_vr(window, now)
+            self._page_check = [now + PAGE_CHECK_S, self.state_calls, 0]
+        elif self._vr_check is not None and now >= self._vr_check[0]:
+            there = on and self._arrived_in_vr(window)
+            self._vr_check = None
+            if not there and self._vr_tries < VR_TRIES:
+                self._move_for_vr(window, now)
+        return on or self._vr_away
+
+    def _move_for_vr(self, window, now):
+        """One try at the move VR asks for now. Into VR it is looked at VR_CHECK_S later; back, only
+        an error brings another try."""
+        self._vr_tries += 1
+        on = self._vr_on
+        self._vr_check = (now + VR_CHECK_S, self.requests)
+        try:
+            if on:
+                self._vr_away = True  # from here on its place may not be the monitor's
+                xp.setWindowPositioningMode(window, xp.WindowVR, -1)
             else:
-                self._vr_check = None
                 xp.setWindowPositioningMode(window, xp.WindowPositionFree, -1)
                 xp.setWindowGeometry(window, *self._placed)
-        if self._vr_check is not None and now >= self._vr_check[0]:
-            calls = self.requests - self._vr_check[1]
-            self._vr_check = None
-            there = xp.windowIsInVR(window)
-            self.log(f"Flight Computer: {'in' if there else 'not in'} VR {VR_CHECK_S:.0f} s after try "
-                     f"{self._vr_tries} (page loaded: {'yes' if self.loaded else 'no'}, its calls since: {calls})")
-            if not there and self._vr_tries < VR_TRIES:
-                self._send_to_vr(window, now)
-        return on
+                self._vr_away = False
+                self._vr_check = None
+        except Exception as exc:
+            self.log(f"Flight Computer: try {self._vr_tries} of {VR_TRIES} to move its window "
+                     f"{'into' if on else 'back from'} VR failed: {exc!r}")
 
-    def _send_to_vr(self, window, now):
-        self._vr_tries += 1
-        self._vr_check = (now + VR_CHECK_S, self.requests)
-        xp.setWindowPositioningMode(window, xp.WindowVR, -1)
+    def _arrived_in_vr(self, window):
+        try:
+            there = bool(xp.windowIsInVR(window))
+        except Exception as exc:
+            self.log(f"Flight Computer: could not tell whether its window is in VR: {exc!r}")
+            return False
+        self.log(f"Flight Computer: {'in' if there else 'not in'} VR {VR_CHECK_S:.0f} s after try "
+                 f"{self._vr_tries} (page loaded: {'yes' if self.loaded else 'no'}, its calls since: "
+                 f"{self.requests - self._vr_check[1]})")
+        return there
+
+    def _watch_page(self, window, now):
+        """After a move into or out of VR: a page that had loaded and stopped asking for the state is
+        reloaded, once for each move. Not judged while it loads (`_watch_load` does), nor with the
+        simulator paused or the page told to ask less than once a second (the test pilot's `poll_hz`);
+        a second look must agree, as X-Plane may stand still while VR starts."""
+        check = self._page_check
+        if check is None or now < check[0]:
+            return
+        if self.state_calls != check[1]:
+            self._page_check = None  # it asks: nothing to do
+            return
+        check[0] = now + PAGE_CHECK_S
+        if not self.loaded or self._loaded_at is not None or self.poll_hz < 1 or xp.getDatai(self._paused):
+            check[2] = 0
+            return
+        check[2] += 1
+        if check[2] >= 2:
+            self._page_check = None
+            self._refreshed = True  # this is its reload: `_watch_load` only reports what follows
+            self.log("Flight Computer: the page stopped asking for its readings after the move "
+                     f"{'into' if self._vr_on else 'out of'} VR; reloading it once")
+            xp.windowRefresh(window, 0)
 
     def _set_title(self, window):
         self._title = self.settings.computer_layout
@@ -472,7 +526,7 @@ class Computer:
 
     def _geometry(self, window):
         """The window's place, or None while it is in VR or popped out into a window of its own."""
-        if self._vr_on or xp.windowIsPoppedOut(window):
+        if self._vr_on or self._vr_away or xp.windowIsPoppedOut(window):
             return None
         return list(xp.getWindowGeometry(window))
 
@@ -705,9 +759,11 @@ class Computer:
         ias_ms, tas_ms = getf(self._ias) * KT_TO_MS, getf(self._tas)
         polar, mc_ms = vario.polar, st.maccready_ms
         ddh = ttg = None
+        nav = self._nav if self.progress is not None else None
         # With a task, a place that is not a number is skipped, as the progress skips it: the last
-        # nav stands (None before the first) and VMG is unknown, rather than a distance from nowhere
-        # or an error that stops the computer. The next place read right is used as usual.
+        # nav stands (None before the first), without what was predicted from it, and VMG is unknown,
+        # rather than a distance from nowhere or an error that stops the computer. The next place
+        # read right is used as usual.
         if self.progress is not None and math.isfinite(lat) and math.isfinite(lon):
             nav = self._nav = self.progress.nav(lat, lon, t, msl)
             self.nav_index, self.nav_dist_m, self.nav_bearing_deg = nav["index"], nav["dist_m"], nav["bearing_deg"]
@@ -717,15 +773,16 @@ class Computer:
             target["dh_m"] = None if dh is None else round(dh, 1)
             target["req_ld"] = None if req is None else round(req, 1)
             target_vmg = vmg(gs_ms, track_deg, target["bearing_deg"])
-            if polar is not None:
-                # DDH and TTG: the polar at the glider's mass and the air's density now, the
-                # wind now along the whole route. Without a polar, both unknown.
-                ddh, ttg = arrival(polar, mc_ms, height_over(msl, self.progress.target_floor()),
-                                   self.progress.route(lat, lon), wind_deg, wind_ms, getf(self._mass),
-                                   tas_ms / ias_ms if ias_ms > 10.0 else 1.0)
+            # The task flown, there is no arrival at its finish to predict; at the takeoff there is.
+            flown = self.progress.finished and target["index"] != TAKEOFF
+            if polar is not None and not flown and math.isfinite(msl):
+                ddh, ttg = self._predict(target, polar, mc_ms, lat, lon, msl, wind_deg, wind_ms,
+                                         tas_ms / ias_ms if ias_ms > 10.0 else 1.0)
             target["ddh_m"] = None if ddh is None else round(ddh, 1)
             target["ttg_s"] = None if ttg is None else round(ttg, 1)
             self.target_index, self.target_dist_m = target["index"], target["dist_m"]
+        elif nav is not None:
+            nav = dict(nav, target=dict(nav["target"], **NO_PREDICTION))
         elif self.progress is None:
             self.target_index, self.target_dist_m = -2, 0.0
         ld = self.glide.ld
@@ -756,9 +813,35 @@ class Computer:
             "top_m": hud.top_m if st.thermals_enabled else None,
             "track_n": self.track.count, "track_epoch": self.track.epoch,
             "task_rev": self.task_rev, "tasks_rev": self.tasks_rev,
-            "nav": self._nav if self.progress is not None else None,
+            "nav": nav,
         }
         return snapshot_json(values)
+
+    def _predict(self, target, polar, mc_ms, lat, lon, msl, wind_deg, wind_ms, tas_per_ias):
+        """The final glide to the target (`nav/glide.py`, `arrival`): the polar at the glider's mass and
+        the air's density now, the wind now along the whole route. (DDH, TTG); the target gains the
+        speed the first leg is worked out at and what to know of the points on the way: `needs`, the
+        one whose minimum height asks for the most climb, when that is more than the target's; or
+        else `under`, the one whose elevation the glide passes furthest below, which costs no time:
+        an elevation is where the ground is, not a rule of the task."""
+        progress = self.progress
+        glide = arrival(polar, mc_ms, height_over(msl, progress.target_floor()), progress.route(lat, lon),
+                        wind_deg, wind_ms, xp.getDataf(self._mass), tas_per_ias,
+                        [height_over(msl, low) for low in progress.way_minimums()])
+        if glide.ias_kmh is not None:
+            target["glide_ias_ms"] = round(glide.ias_kmh / 3.6, 2)
+        on_way = len(glide.spent_m) - 1
+        if glide.climb_leg is not None and glide.climb_leg < on_way:
+            target["needs"] = {"label": progress.label(progress.active + glide.climb_leg),
+                               "m": round(glide.climb_m, 1)}
+        else:
+            deepest = 0.0
+            for i in range(on_way):
+                over = height_over(msl, self.task.points[progress.active + i].elev_m)
+                if over is not None and glide.spent_m[i] - over > deepest:
+                    deepest = glide.spent_m[i] - over
+                    target["under"] = {"label": progress.label(progress.active + i), "m": round(deepest, 1)}
+        return glide.ddh_m, glide.ttg_s
 
     # --- THERMAL by itself -------------------------------------------------------------
 
@@ -837,6 +920,7 @@ class Computer:
 
     def on_state(self, windowID, json_str, refCon):
         self.requests += 1
+        self.state_calls += 1
         return self._state
 
     def on_tasks(self, windowID, json_str, refCon):

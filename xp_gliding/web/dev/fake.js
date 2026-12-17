@@ -1,7 +1,8 @@
 // A fake window.xplane for developing the page in a desktop browser: open index.html?dev, or
 // index.html?dev&offline for a map whose tiles never load, &ago=600 to start ten minutes in, and
 // &view=task to open on another view than the map, as the pilot's last one would; &glide for the
-// Glide Computer (&screen=info or thermal to open on another screen).
+// Glide Computer (&screen=info or thermal to open on another screen; &needs or &under for what its
+// header says of a point on the way, once the target is browsed ahead).
 // The glider glides north-east for 40 s, then circles three times in a 2 m/s thermal while drifting in a
 // 12 kt wind, again and again; units switch every 20 s. The track is kept one point a second as
 // nav/track.py keeps it, and answered in the same form. Tasks: one file with a triangle ahead of
@@ -114,7 +115,12 @@
                      dist_m: tdist, bearing_deg: bearing(here, at(active)), legs: ti - active + 1,
                      dh_m: dh, req_ld: dh > 0 ? tdist / dh : null,
                      // A stand-in for nav/glide.py: a glide ratio of 30 and MC 1 to climb what is missing
-                     ddh_m: dh - tdist / 30, ttg_s: tdist / 33 + Math.max(0, tdist / 30 - dh)}};
+                     ddh_m: finished ? null : dh - tdist / 30,
+                     ttg_s: finished ? null : tdist / 33 + Math.max(0, tdist / 30 - dh),
+                     glide_ias_ms: finished ? null : 32.4,
+                     // ?needs and ?under: what the header says of a point on the way
+                     needs: ti > active && /[?&]needs\b/.test(location.search) ? {label: "1", m: 124.2} : null,
+                     under: ti > active && /[?&]under\b/.test(location.search) ? {label: "1", m: 56} : null}};
   }
 
   function snapshot() {

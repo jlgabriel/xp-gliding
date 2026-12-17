@@ -451,7 +451,8 @@ def test_the_route_runs_through_the_points_to_the_target():
     legs = p.route(*here)
     assert len(legs) == 1 and legs[0][0] == pytest.approx(9000.0, abs=1.0)
     assert legs[0][1] == pytest.approx(180.0, abs=0.05)
-    assert p.target_floor() == 500.0
+    task.zones[1].min_m = 3000.0  # what the task asks on its way says nothing of the way home
+    assert p.target_floor() == 500.0 and p.way_minimums() == []
 
 
 def test_the_target_floor_is_its_elevation_or_its_zone_minimum():
@@ -466,6 +467,18 @@ def test_the_target_floor_is_its_elevation_or_its_zone_minimum():
     assert p.target_floor() == 400.0
     task.zones[0].min_m = None
     assert p.target_floor() is None
+
+
+def test_the_minimums_on_the_way_are_the_tasks_and_not_the_targets_own():
+    task = triangle()
+    task.zones[1].min_m = 900.0
+    p = Progress(task)
+    assert p.way_minimums() == []  # the target is the point flown to
+    p.browse(2)
+    assert p.way_minimums() == [None, 900.0] and len(p.route(*HOME)) == 3
+    p.step(1)
+    p.browse(9)
+    assert p.way_minimums()[0] == 900.0 and len(p.way_minimums()) == len(p.route(*HOME)) - 1
 
 
 def test_a_target_reached_by_flying_goes_back_to_following():
