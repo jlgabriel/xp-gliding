@@ -911,10 +911,14 @@ def test_a_new_zi_loads_over_several_frames_while_the_old_sky_flies_on():
         assert inj_.step(s, Injection()).w_centre == flying
     assert frames > 10 and inj_.field is old and not inj_.building
     new = inj_.pending
-    inj_.slow_update(s)  # the next slow update puts it in use, its floors set
+    inj_.slow_update(s)  # the next slow update puts it in use, the floors near the glider set
     assert inj_.field is new and inj_.pending is None and inj_.builds == 1
     assert inj_.frame is new.frame
     assert inj_.heights.level_m == pytest.approx(3000.0)
+    e, n = inj_.sky_position(s)
+    assert all(t.floor_m is not None for t in new.thermals() if math.hypot(t.e - e, t.n - n) < 3000.0)
+    while inj_.loading_ahead:  # and the rest in the frames after
+        inj_.load_ahead(0.0005)
     assert all(t.floor_m is not None for t in new.thermals())
 
 

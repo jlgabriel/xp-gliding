@@ -66,6 +66,11 @@ the seed and the date, raises the number of thermals a tile draws and their stre
 and lowers both in bad ones; the sky as a whole keeps as many. Off in a `FieldConfig` by default, so
 the tools and tests that give none get the sky as before.
 
+Streets (`FieldConfig.streets`, `streets.py`): with a firm wind the thermals are born closer to lines
+along it, from the plan in force at their birth, and the air sinks more between the lines. A new
+plan is for births to come: `update` draws those again, a few tiles a frame, and leaves the thermals
+already born as they are. None, or a plan with no strength, is the sky without them, bit for bit.
+
 A hotspot flight (`ThermalField` with `hotspots`, `hotspots.py`): thermals only where a file of
 hotspots says they start, and no random field. Those are placed on the ground and carried into
 the air's frame by `air_at`, so the field asks `ground_at` where the glider is over the ground.
@@ -89,6 +94,7 @@ from .areas import MEAN_FLUX as AREAS_MEAN_FLUX, Areas
 from .daycycle import DayCycle
 from .geo import radii_of_curvature
 from .rng import SplitMix64, hash_key
+from .streets import WAVE_SHARE
 
 # Life-cycle envelope, as fractions of the thermal's lifetime (tune by flying).
 RISE_FRACTION = 0.2  # strength 0 -> 1
@@ -123,6 +129,7 @@ LIFT_TOP_ZZI = 1.0 / 1.1
 
 BLUE_STREAM = 1  # last part of the key of the second random stream, for thinning
 CARRIER_STREAM = 2  # and of the third, for leaving carriers out (`SkyProfile.carrier_keep`)
+STREET_STREAM = 3  # and of the fourth, for how close to its street each thermal keeps
 
 HOTSPOT_KEY = "hotspot"  # first part of a loaded hotspot's key, beside the tiles' (i, j, slot)
 SPOT_KEY = "cloudspot"  # and of a cloud spot's (`cloudmap.py`)
@@ -350,16 +357,17 @@ class FieldConfig:
     same zi. density_per_km2, if given, replaces that. With depth_cycle (and the sun on), zi_m
     is the afternoon's, and each thermal is as deep as the day was at its birth. With areas, the
     good and bad areas of `areas.py` for this seed and day (`areas` is then an `Areas`, else None).
+    streets: a `streets.Streets`, shared by every field and catalogue of this sky; None: none.
     """
 
     __slots__ = ("seed", "day", "tile_deg", "zi_m", "density_per_km2", "lifetime_min_s",
                  "lifetime_max_s", "wgain_sigma", "rgain_sigma", "range_m", "cell_m", "sky",
-                 "sun_min_deg", "depth_cycle", "areas")
+                 "sun_min_deg", "depth_cycle", "areas", "streets")
 
     def __init__(self, seed=0, day=0, tile_deg=0.02, density_per_km2=None,
                  lifetime_min_s=300.0, lifetime_max_s=1800.0, wgain_sigma=0.3,
                  rgain_sigma=0.2, range_m=10000.0, cell_m=400.0, zi_m=ZI_TUNED_M, sky=None,
-                 sun_min_deg=None, depth_cycle=False, areas=False):
+                 sun_min_deg=None, depth_cycle=False, areas=False, streets=None):
         self.seed = int(seed)
         # Days since 1 January (X-Plane's local date). With sun_min_deg it places the sun.
         self.day = int(day)
@@ -381,6 +389,7 @@ class FieldConfig:
         self.depth_cycle = bool(depth_cycle) and self.sun_min_deg is not None
         # Good and bad areas: the thermals' number and strength vary over tens of km.
         self.areas = Areas(self.seed, self.day) if areas else None
+        self.streets = streets
 
     def cycle(self):
         """The daily cycle of this sky (`daycycle.DayCycle`), or None with the sun off."""
@@ -509,6 +518,10 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None, carriers_out=None
     keep = None
     if sky.carrier_keep < 1.0:
         keep = SplitMix64(hash_key(config.seed, config.day, i, j, slot, CARRIER_STREAM))
+    streets = config.streets
+    loose = None
+    if streets is not None and streets.active:
+        loose = SplitMix64(hash_key(config.seed, config.day, i, j, slot, STREET_STREAM))
     thermals = []
     for _ in range(count):
         # Draw every number before filtering, so `accept` never shifts the stream.
@@ -518,6 +531,7 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None, carriers_out=None
         life = rng.uniform_range(config.lifetime_min_s, config.lifetime_max_s)
         wgain = min(max(rng.lognormal_unit_mean(config.wgain_sigma), WGAIN_RANGE[0]), WGAIN_RANGE[1])
         rgain = min(max(rng.lognormal_unit_mean(config.rgain_sigma), RGAIN_RANGE[0]), RGAIN_RANGE[1])
+        nearness = loose.uniform() if loose is not None else 0.0
         if is_carrier(wgain, rgain, life):
             if (keep is not None and keep.uniform() >= sky.carrier_keep
                     and (carriers_out is None or carriers_out(lat, lon, birth))):
@@ -528,6 +542,8 @@ def generate_tile(config, i, j, slot, accept=None, cycle=None, carriers_out=None
                 continue
             gain, stretch = sky.blue_gain, sky.blue_stretch
         gain *= area_strength
+        if loose is not None:
+            lat, lon = streets.place(lat, lon, birth, nearness)
         if config.sun_min_deg is not None and not sun.sunlit(lat, lon, config.day, birth,
                                                               config.sun_min_deg):
             continue
@@ -579,6 +595,14 @@ class ThermalField:
         between the ground and the air's frame at time t (the wind's drift); None: no wind."""
         self.config = config
         self.frame = frame
+        # Streets are the random field's: hotspots and X-Plane's clouds have places of their own.
+        self.streets = config.streets if hotspots is None else None
+        if self.streets is not None and spots is not None:
+            raise ValueError("no streets in X-Plane's sky")
+        self._changes_seen = 0 if self.streets is None else len(self.streets.changes)
+        self._stale = {}  # tile -> births from then on to be drawn again, for a new plan of the streets
+        self._refused = {}  # tile -> how many of its thermals `accept` refused, with streets
+        self.street_share = 1.0  # of the thermals drawn around the glider, those `accept` lets be born
         self.accept = accept
         self.hotspots = hotspots
         self.spots = spots if hotspots is None else None
@@ -630,11 +654,14 @@ class ThermalField:
 
     # --- loading -----------------------------------------------------------
 
-    def wanted_keys(self, t, lat, lon):
+    def wanted_keys(self, t, lat, lon, margin=True):
+        """The tiles for (lat, lon) at time t; without margin, those within the range alone."""
         c = self.config
         if self.hotspots is not None:
             return self._wanted_hotspots(t, lat, lon)
-        di, dj = tile_reach(c.range_m, c.tile_deg, lat)
+        # A street's thermals are born beside where they were drawn, maybe in the next tile.
+        extra = self.streets.margin_m if margin and self.streets is not None else 0.0
+        di, dj = tile_reach(c.range_m + extra, c.tile_deg, lat)
         i0 = math.floor(lat / c.tile_deg)
         j0 = math.floor(lon / c.tile_deg)
         s = math.floor(t / c.slot_s)
@@ -666,7 +693,20 @@ class ThermalField:
             return self.hotspots.generate(self.config, key[1], key[2], self.air_at, self.cycle)
         if key[0] == SPOT_KEY:
             return self.spots.generate(self.config, key[1], key[2], self.air_at, self.cycle, self.accept)
-        return generate_tile(self.config, *key, accept=self.accept, cycle=self.cycle,
+        accept = self.accept
+        if accept is not None and self.streets is not None:
+            refused = 0
+
+            def accept(lat, lon, birth):
+                nonlocal refused
+                ok = self.accept(lat, lon, birth)
+                refused += not ok
+                return ok
+
+            thermals = generate_tile(self.config, *key, accept=accept, cycle=self.cycle)
+            self._refused[key] = refused
+            return thermals
+        return generate_tile(self.config, *key, accept=accept, cycle=self.cycle,
                              carriers_out=None if self.spots is None else self._in_map)
 
     def _in_map(self, lat, lon, birth):
@@ -686,6 +726,8 @@ class ThermalField:
         if self.config.depth_cycle:
             self.depth_share = self.cycle.depth_share(lat, lon, t)
         self._drop_dead_inherited(t)
+        if self.streets is not None:
+            self._follow_streets()
         wanted = self.wanted_keys(t, lat, lon)
         # The next slot's tiles, when it is near: loaded ahead a little a frame (`build_some`), not
         # all in the update that crosses into it, a hitch of 35 to 150 ms every 30 minutes. Its
@@ -698,13 +740,56 @@ class ThermalField:
         for key in [k for k in self._tiles if k not in wanted and k not in ahead]:
             for th in self._tiles.pop(key):
                 self._grid_remove(th)
+            self._stale.pop(key, None)
+            self._refused.pop(key, None)
             changed = True
-        for key in wanted:
-            if key not in self._tiles:
+        missing = [k for k in wanted if k not in self._tiles or self._stale.get(k, math.inf) <= t]
+        far = []
+        if missing and self.streets is not None:
+            # The tiles of a street's margin are beyond the range: `build_some` loads them, not all
+            # at once at each new tile the glider flies into.
+            near = self.wanted_keys(t, lat, lon, margin=False)
+            far = [key for key in missing if key not in near and key not in self._tiles]
+        for key in missing:
+            if key not in far:
                 self._load(key)
                 changed = True
         self._todo = [key for key in ahead if key not in self._tiles]
+        if self.streets is not None:
+            self._todo += self._stale
+            self._todo += far  # the last are loaded first
+            self.street_share = self._share_born(lat, lon)
         return changed
+
+    def _follow_streets(self):
+        """The streets have a new plan: the births it is for are taken out, to be drawn again by
+        `build_some`. None of them has happened, so the lift and the thermals alive stay."""
+        changes = self.streets.changes
+        if self._changes_seen == len(changes):
+            return
+        t_from = min(changes[self._changes_seen:])
+        self._changes_seen = len(changes)
+        for key, thermals in self._tiles.items():
+            if (key[2] + 1) * self.config.slot_s <= t_from:
+                continue
+            self._stale[key] = min(t_from, self._stale.get(key, math.inf))
+            for th in [th for th in thermals if th.birth >= t_from]:
+                thermals.remove(th)
+                self._grid_remove(th)
+        self._fresh = True
+
+    def _share_born(self, lat, lon):
+        """Of the thermals drawn within two tiles (about 5 km), the share `accept` let be born: a
+        street's sink goes with its thermals, and over the sea there are none."""
+        if self.accept is None or not self.streets.active:
+            return 1.0
+        i0, j0 = math.floor(lat / self.config.tile_deg), math.floor(lon / self.config.tile_deg)
+        born = refused = 0
+        for key, count in self._refused.items():
+            if abs(key[0] - i0) <= 2 and abs(key[1] - j0) <= 2:
+                refused += count
+                born += len(self._tiles[key])
+        return born / (born + refused) if refused else 1.0
 
     def inherit(self, old, t):
         """Before this field takes the place of `old` at sky time t: the thermals of old's cloud map
@@ -748,10 +833,13 @@ class ThermalField:
 
     def _load(self, key):
         thermals = self._generate(key)
+        t_from = self._stale.pop(key, None)
+        if t_from is not None:  # those already born stay as they are
+            thermals = [th for th in thermals if th.birth >= t_from]
         for th in thermals:
             th.e, th.n = self.frame.to_enu(th.lat, th.lon)
             self._grid_add(th)
-        self._tiles[key] = thermals
+        self._tiles[key] = thermals if t_from is None else self._tiles[key] + thermals
 
     # A whole field at once costs tens of milliseconds (about 300 tiles and slots), a hitch if it
     # is one frame. A field that is to take the place of one in use can be loaded over several
@@ -766,7 +854,7 @@ class ThermalField:
 
     @property
     def building(self):
-        """Are tiles queued by `queue_build`, or by `update` for the next slot, still to load?"""
+        """Are tiles queued by `queue_build`, or by `update` for later, still to load?"""
         return bool(self._todo)
 
     def build_some(self, budget_s, clock=time.perf_counter):
@@ -775,7 +863,7 @@ class ThermalField:
         t0 = clock()
         while todo:
             key = todo.pop()
-            if key not in self._tiles:
+            if key not in self._tiles or key in self._stale:
                 self._load(key)
                 self._fresh = True
             if clock() - t0 >= budget_s:
@@ -873,6 +961,8 @@ class ThermalField:
         own height (`height_in_thermal`), and the sink between thermals at the height over the
         sky's floor (`floor_m`) as it would be read, raised over ground too high for it as the
         clouds are, for the zi of the moment (`depth_share`).
+        In a street the strongest of the thermals over a point counts instead of their sum, and the
+        air rises along the line and sinks beside it (`streets.py`).
         Until 2026-12-08 that sink stayed with z: over a ridge near the base it was the sink of
         low down, 0.12 m/s where the thermals around had 0.03 (Neon's audit, finding T6).
         """
@@ -894,6 +984,7 @@ class ThermalField:
         cy = math.floor(n / cell_m)
         grid = self._grid
         total = we * self.sink_share * self.sink_gain
+        rising = strongest = 0.0
         ring = self.ring
         # Most thermals share a floor, the level's, and without the depth cycle a zi.
         base_zzi = self.config.sky.cloud_base_zzi
@@ -927,5 +1018,19 @@ class ThermalField:
                     w = updraft.updraft_velocity(r, zt, zit, wstar, th.wgain * th.gain,
                                                  th.rgain * rf, last_we, ring=ring,
                                                  ring_width=EDGE_RING_WIDTH, stretch=th.stretch)
-                    total += s * (w - last_we)
+                    rise = s * (w - last_we)
+                    total += rise
+                    if rise > 0.0:
+                        rising += rise
+                        if rise > strongest:
+                            strongest = rise
+        streets = self.streets
+        if streets is not None and streets.active:
+            lat, lon = self.frame.to_latlon(e, n)
+            wave, street = streets.at(lat, lon, t)
+            if street > 0.0:
+                total -= street * (rising - strongest)
+                if 0.0 < z_air < zi_now:
+                    total += (WAVE_SHARE * wstar * math.sin(math.pi * z_air / zi_now) * wave
+                              * self.sink_share * self.street_share)
         return total

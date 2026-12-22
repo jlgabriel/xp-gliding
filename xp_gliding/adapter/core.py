@@ -56,6 +56,11 @@ for the lift, the markers and the lean. X-Plane's cloud layers at the aircraft t
 and rain all of it, over a few minutes (`engine/shade.py`, always on: a clear sky changes nothing).
 Good and bad areas (`engine/areas.py`, setting `areas_enabled`, off by default) vary the number and
 strength of the thermals over tens of kilometres, from the seed and the date.
+Streets (`engine/streets.py`, setting `streets_enabled`) line the random field's thermals up along
+X-Plane's wind when it is firm enough: `Injector.streets_update` reads it from X-Plane's layers every
+few seconds. A change of wind is for the thermals yet to be born. In the first `STREETS_SETTLE_S` of
+a sky a large one makes the sky again instead: X-Plane's weather can arrive some seconds after the
+flight, and the streets would then take half an hour to form. The clouds go and come back with it.
 A hotspot flight (`Injector.hotspots`, from the setting `hotspots`) has thermals only from a file's
 hotspots (`engine/hotspots.py`) in place of the random field, and no areas; they are born over the
 ground and placed in the air with the drift (`AirDrift.to_air_at`).
@@ -96,6 +101,7 @@ from ..engine.edge import EdgeTurbulence, bumps
 from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, LOAD_AHEAD_S, SKY_NAMES, SPOT_KEY, FieldConfig,
                             ThermalField, hotspot_keys, sky_index, sky_named)
 from ..engine.geo import LocalFrame
+from ..engine.streets import ASPECT, Streets, wanted as streets_wanted
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
 from ..engine.wave import SIERRA_BISHOP, Handover, Wave
 from ..engine.wave_air import temperature_table
@@ -113,6 +119,10 @@ WEATHER_KEEP_M = 100.0  # a later base closer than this to the one in use is not
 # No lift of this model comes near this (30 m/s at the strongest core offline, w* 8 in the narrow
 # sky): more, or a value that is not a number, is a fault, and no force is better than a wrong one.
 MAX_LIFT_MS = 50.0
+STREETS_SETTLE_S = 60.0  # a wind that changes a lot this soon after a sky begins makes it again
+# The floors of a sky's thermals ask X-Plane for the ground five times each: at once for those this
+# near the glider, the rest a little a frame, or a new sky in flight was a hitch of 70 ms.
+FLOORS_NEAR_M = 3000.0
 MAX_KICK_GAP_S = 0.25  # frames further apart than this (a pause, a hitch) start the kick over
 # X-Plane's time acceleration, as `SimRate` measures it: over this long a wall clock, within
 # SIM_RATE_SNAP of 1 read as 1 (the sky's clock is single precision: 4 ms steps by day), and
@@ -467,6 +477,14 @@ class Injector:
         self.lean = Lean()
         self.lean_e_m = self.lean_n_m = 0.0  # the lean at the aircraft, last frame: published
         self.sky_wind = None  # (east, north) at the clouds' base, if that carries the sky
+        # The streets: X-Plane's layers of wind as last read (heights MSL, east, north), when the sky
+        # they shape began, and how many times its wind has made it again (part of the field's key).
+        self.wind_msl = None
+        self._streets_from_t = None
+        self._streets_made = 0
+        self._new_flight = False  # X-Plane told of one: its wind may be another, or not here yet
+        self.street_strength = self.street_axis_deg = self.street_spacing_m = 0.0  # published
+        self.street_wave = self.street_here = 0.0
         self.nearest = Nearest()
         self.is_wet = None  # is_wet(lat, lon), set by the plugin: the terrain is not ours to read
         self.heights = None  # clouds.CloudHeights, set by the plugin: the lift ends with its cloud
@@ -483,6 +501,7 @@ class Injector:
         # its cloud carriers. None: no map (not that kind of flight, a blue day, no answer yet).
         self.spots = None
         self._last_place = None  # (t, lat, lon) at the last slow update
+        self._floors_left = []  # thermals still without a floor, for `load_ahead`
         self.floors_us = self.floors_us_max = 0.0  # the last time thermals got their floors
         self.water_checked = self.water_rejected = 0  # thermals asked about, and left out
         self.sun_elevation_deg = 0.0  # the engine's sun at the aircraft, to compare with X-Plane's
@@ -543,6 +562,12 @@ class Injector:
         return self.settings.areas_enabled if self.plan is None else self.plan.areas
 
     @property
+    def streets_on(self):
+        """The random field's, in a sky that follows the wind: not X-Plane's sky nor hotspots."""
+        st = self.settings
+        return st.streets_enabled and st.wind_enabled and self.plan is None and self.hotspots is None
+
+    @property
     def edges_on(self):
         return self.settings.edge_enabled if self.plan is None else self.plan.edges
 
@@ -575,6 +600,7 @@ class Injector:
         self.field = None
         self._field_key = None
         self.pending = self._pending_key = None
+        self._floors_left = []
 
     def accept_thermal(self, lat, lon, birth):
         """The field's filter. Called as tiles load, and only for thermals not thinned out."""
@@ -632,6 +658,65 @@ class Injector:
         if heights:
             self.lean.set_wind(heights, east, north, sky_named(self.sky_name).cloud_base_zzi * self.zi_now_m,
                                self.wstar_ms, s.sky_t_s)
+
+    def _streets_wind(self, s, depth_share):
+        """What `Streets.consider` asks of the wind: heights over the sky's ground, east, north and
+        the clouds' base there. The sky's ground is its level's, not the hill under the glider.
+        depth_share: zi of the moment over the afternoon's."""
+        ground = s.msl_m - s.agl_m
+        if self.field is not None and self.field.floor_m is not None and not self.jumped:
+            ground = self.field.floor_m
+        base = sky_named(self.sky_name).cloud_base_zzi * self.zi_m * depth_share
+        if self.wind_msl is None:  # not read yet, or no layer in use: calm
+            return (0.0,), (0.0,), (0.0,), base
+        heights, east, north = self.wind_msl
+        return [h - ground for h in heights], east, north, base
+
+    def _new_streets(self, s, cycle):
+        """The streets of a sky that begins here and now: they do not depend on the flight before,
+        so two flights in one wind have the same lines."""
+        depth_share = 1.0 if cycle is None else cycle.depth_share(s.lat, s.lon, s.sky_t_s)
+        streets = Streets(self.settings.seed, s.day)
+        streets.consider(s.sky_t_s, *self._streets_wind(s, depth_share), ASPECT * self.zi_m, s.lat)
+        return streets
+
+    def new_wind(self):
+        """A new flight, place or time may have another wind: nothing of the last one's is kept. A
+        flight begun again at the same place and hour is no jump, so the plugin tells of it."""
+        self.lean.reset()
+        self.sky_wind = self.wind_msl = None
+        self._new_flight = True
+
+    def read_streets_wind(self, altitudes_msl_m, speeds_kt, from_deg):
+        """X-Plane's layers of wind, kept for the next sky and the next `streets_update`."""
+        layers = wind_layers(altitudes_msl_m, speeds_kt, from_deg, 0.0)
+        self.wind_msl = layers if layers[0] else None
+
+    def streets_update(self, s):
+        """Every few seconds, with the wind just read: do the streets need a new plan?"""
+        streets = None if self.field is None else self.field.streets
+        if streets is None or not self.streets_on or self.wind_msl is None:
+            return
+        wind = self._streets_wind(s, self.depth_share)
+        if self._streets_from_t is not None and 0.0 <= s.sky_t_s - self._streets_from_t < STREETS_SETTLE_S:
+            if self.pending is None and streets.far_off(*streets_wanted(*wind)):
+                self._streets_made += 1  # the next slow update makes the sky again
+                return
+        streets.consider(s.sky_t_s, *wind, streets.plans[-1].spacing_m, s.lat)
+
+    def _streets_at(self, s, lat, lon):
+        """The streets at the aircraft, for the datarefs."""
+        streets = self.field.streets
+        plan = None if streets is None else streets.plan_at(s.sky_t_s)
+        if plan is None:
+            self.street_strength = self.street_axis_deg = self.street_spacing_m = 0.0
+            self.street_wave = self.street_here = 0.0
+            return
+        self.street_strength, self.street_axis_deg = plan.strength, plan.axis_deg
+        self.street_spacing_m = plan.spacing_m
+        self.street_wave, self.street_here = streets.at(lat, lon, s.sky_t_s)
+        # A tile holds births from two slots back: the plans before are done with.
+        streets.forget_before(s.sky_t_s - 2.0 * self.field.config.slot_s)
 
     @property
     def wave_kind(self):
@@ -775,13 +860,20 @@ class Injector:
         # width only, and without a plan the depth follows the daily cycle again (Gemini's and
         # ChatGPT's audits, 2026-12-05: a level changed in flight kept the old width).
         stretch = None if self.plan is None else self.plan.stretch
-        key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
-               areas, id(hotspots), id(spots), stretch)
         new_sky = self.jumped = self._jumped(s)
+        streets = None if self.field is None else self.field.streets
+        if self.streets_on and (self.field is None or new_sky or self._new_flight):
+            self._new_flight = False
+            self._streets_from_t = s.sky_t_s
+            if streets is not None and not streets.same_as(self._new_streets(s, self.field.cycle)):
+                self._streets_made += 1  # a new flight or place: its own streets, not the last one's
+        key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
+               areas, id(hotspots), id(spots), stretch, self.streets_on, self._streets_made)
         self._hold_spots(self.field, s, lat, lon)
         self._hold_spots(self.pending, s, lat, lon)
         if key == self._field_key:
             self.pending = self._pending_key = None  # the sky went back to the one in use
+        at_once = self.field is None or new_sky
         if self.field is None or (key != self._field_key and new_sky):
             # A new flight, a jump, or the first sky: at once, there is none to fly meanwhile.
             self.pending = self._pending_key = None
@@ -818,8 +910,9 @@ class Injector:
         self.area_quality = 0.0 if areas is None else areas.quality(lat, lon)
         self.area_density, self.area_strength = area_factors(self.area_quality)
         if self.heights is not None:
-            self._set_floors(s, new_sky, changed)
+            self._set_floors(s, new_sky, changed, at_once)
 
+        self._streets_at(s, lat, lon)
         near = self.nearest
         e, n = self.sky_position(s)
         th, r = self.field.nearest(e, n, s.sky_t_s, NEAREST_MAX_M)
@@ -853,6 +946,8 @@ class Injector:
         config = FieldConfig(seed=st.seed, day=s.day, range_m=st.range_m, zi_m=self.zi_m,
                              sky=sky, sun_min_deg=SUN_MIN_DEG if st.sun_enabled else None,
                              depth_cycle=st.sun_enabled and self.plan is None, areas=areas)
+        if self.streets_on:
+            config.streets = self._new_streets(s, config.cycle())
         field = ThermalField(config, LocalFrame(lat, lon), self.accept_thermal if self.is_wet else None,
                              hotspots=hotspots, air_at=self.drift.to_air_at,
                              ground_at=self.drift.to_ground_at, spots=spots)
@@ -919,17 +1014,31 @@ class Injector:
 
     @property
     def loading_ahead(self):
-        """Has the field in use tiles of its next slot still to load (`ThermalField.update`)?"""
-        return self.field is not None and self.field.building
+        """Has the field in use tiles still to load ahead (`ThermalField.update`), or thermals still
+        without their floor?"""
+        if self.heights is None:
+            self._floors_left = []
+        return self.field is not None and (self.field.building or bool(self._floors_left))
 
     def load_ahead(self, budget_s):
-        """Every frame while `loading_ahead`, outside the slow update: some of the next slot's
-        tiles, for about budget_s (s). Their thermals get their floors at the next slow update."""
+        """Every frame while `loading_ahead`, outside the slow update: some of the tiles, for about
+        budget_s (s), or some of the floors. The tiles' thermals get theirs from the next slow
+        update on."""
+        if self._floors_left:
+            t0 = time.perf_counter()
+            while self._floors_left and time.perf_counter() - t0 < budget_s:
+                self._give_floor(self._floors_left.pop())
+            return
         self._hold_now()
         self.field.build_some(budget_s)
 
-    def _set_floors(self, s, new_sky, changed):
-        """Give each thermal its floor when it loads. A new sky has a new level, and every thermal
+    def _give_floor(self, th):
+        th.floor_m = self.heights.floor_m(th, self._last_place[0], self.drift,
+                                          self.field.config.sky.cloud_base_zzi, self.zi_m)
+
+    def _set_floors(self, s, new_sky, changed, at_once):
+        """Give each thermal its floor when it loads: all of them now if at_once (a new flight or
+        place), if not those near the glider, and `load_ahead` the rest. A new sky has a new level, and every thermal
         gets its floor again. The level stands over the ground the base was measured over: with
         the base from the weather, the ground of its first reading (a second reading is worked out
         over it, and the terrain flown over since must not lift the sky); if not, the ground under
@@ -953,9 +1062,16 @@ class Injector:
                                 else lambda th: cycle.blue(th.lat, th.lon, th.birth))
         if new_sky or changed:
             t0 = time.perf_counter()
+            self._floors_left = left = []
+            e, n = self.frame.to_enu(*self.drift.to_air(s.lat, s.lon))
             for th in self.field.thermals():
-                if new_sky or th.floor_m is None:
-                    th.floor_m = heights.floor_m(th, s.sky_t_s, self.drift, base_zzi, zi)
+                if new_sky:
+                    th.floor_m = None
+                if th.floor_m is None:
+                    if at_once or math.hypot(th.e - e, th.n - n) < FLOORS_NEAR_M:
+                        self._give_floor(th)
+                    else:
+                        left.append(th)
             self.floors_us = (time.perf_counter() - t0) * 1e6
             self.floors_us_max = max(self.floors_us_max, self.floors_us)
 

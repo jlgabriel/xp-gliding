@@ -243,7 +243,8 @@ class CloudCatalog:
                                   range_m=self.params.keep_range_m, cell_m=config.cell_m,
                                   sky=config.sky, sun_min_deg=config.sun_min_deg,
                                   depth_cycle=config.depth_cycle,
-                                  areas=config.areas is not None)
+                                  areas=config.areas is not None,
+                                  streets=config.streets if hotspots is None else None)
         self.frame = frame
         self.accept = accept
         self.hotspots = hotspots
@@ -256,6 +257,9 @@ class CloudCatalog:
         self._tiles = {}  # (i, j, slot), or a field's hotspot key -> list of Thermal with a cloud
         self._where = None  # the (i, j, slot) the missing tiles were worked out for
         self._missing = []  # keys to load, the farthest first
+        # A new plan of the streets is for births to come, as in the field: tile -> from when.
+        self._changes_seen = 0 if self.config.streets is None else len(self.config.streets.changes)
+        self._stale = {}
 
     @property
     def started(self):
@@ -271,6 +275,8 @@ class CloudCatalog:
         Returns True if it did, which is enough work for one update.
         """
         c = self.config
+        if c.streets is not None:
+            self._follow_streets()
         tile = c.tile_deg
         i0, j0, s = math.floor(lat / tile), math.floor(lon / tile), math.floor(t / c.slot_s)
         where = (i0, j0, s)
@@ -280,14 +286,32 @@ class CloudCatalog:
         if self.hotspots is not None:
             wanted = hotspot_keys(self.hotspots, c, c.range_m, t, lat, lon, self.ground_at)
         else:
-            di, dj = tile_reach(c.range_m, tile, lat)
+            di, dj = tile_reach(c.range_m + self._margin_m(), tile, lat)
             wanted = {(i, j, slot) for i in range(i0 - di, i0 + di + 1)
                       for j in range(j0 - dj, j0 + dj + 1) for slot in (s - 1, s)}
         for key in [k for k in self._tiles if k not in wanted]:
             del self._tiles[key]
-        self._missing = sorted((k for k in wanted if k not in self._tiles),
+            self._stale.pop(key, None)
+        self._missing = sorted((k for k in wanted if k not in self._tiles or k in self._stale),
                                key=lambda k: -self._distance_m(k, lat, lon))
         return True
+
+    def _margin_m(self):
+        """How far from its tile a street's thermal can be born (m)."""
+        return 0.0 if self.config.streets is None else self.config.streets.margin_m
+
+    def _follow_streets(self):
+        """`ThermalField._follow_streets`, here for the clouds."""
+        changes = self.config.streets.changes
+        if self._changes_seen == len(changes):
+            return
+        t_from = min(changes[self._changes_seen:])
+        self._changes_seen = len(changes)
+        self._where = None  # work out the missing tiles again
+        for key, thermals in self._tiles.items():
+            if (key[2] + 1) * self.config.slot_s > t_from:
+                self._stale[key] = min(t_from, self._stale.get(key, math.inf))
+                self._tiles[key] = [th for th in thermals if th.birth < t_from]
 
     def _distance_m(self, key, lat, lon):
         """How far from (lat, lon) a key's thermals can start (m): a tile's nearest edge, or a
@@ -315,9 +339,12 @@ class CloudCatalog:
             else:
                 born = generate_tile(self.config, *key, accept=self.accept, cycle=self.cycle)
             kept = [th for th in born if carries_cloud(th, self.params) and not self._blue(th)]
+            t_from = self._stale.pop(key, None)
+            if t_from is not None:  # those already born stay as they are
+                kept = [th for th in kept if th.birth >= t_from]
             for th in kept:
                 th.e, th.n = self.frame.to_enu(th.lat, th.lon)
-            self._tiles[key] = kept
+            self._tiles[key] = kept if t_from is None else self._tiles[key] + kept
         return bool(self._missing)
 
     def _blue(self, thermal):
@@ -328,7 +355,7 @@ class CloudCatalog:
         """How far from (lat, lon) every tile has loaded (m): no new thermal can turn up nearer."""
         if not self._missing:
             return math.inf
-        return min(self._distance_m(key, lat, lon) for key in self._missing)
+        return max(min(self._distance_m(key, lat, lon) for key in self._missing) - self._margin_m(), 0.0)
 
     def set_frame(self, frame):
         self.frame = frame

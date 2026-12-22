@@ -334,12 +334,12 @@ def narrow_sky(pi):
 
 def frame(pi, data, settle=True):
     """A frame. With settle, as many more as a new sky it began takes to load and be in use
-    (`Injector.build`, a little a frame), so that a test sees the new sky after one."""
+    (`Injector.build`, a little a frame, and its floors), so that a test sees the new sky after one."""
     for k in ("faxil", "fside", "fnrml", "L"):
         data[f"sim/flightmodel/forces/{k}_plug_acf"] = 0.0  # X-Plane clears them every frame
     assert pi.flight_loop(0.016, 0.016, 0, None) == -1
     for _ in range(1000 if settle else 0):
-        if pi.injector.pending is None:
+        if pi.injector.pending is None and not pi.injector._floors_left:
             break
         frame(pi, data, settle=False)
 
@@ -2258,7 +2258,7 @@ MENU_TREE = {
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
     "Thermals": ["Thermals", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)", "Seed of the sky",
-                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "Wing feel",
+                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "Streets in wind", "Wing feel",
                  "Marker ring size", "-",
                  "Sharper thermal edges", "Thermals lean with the wind",
                  "Sky moves with the wind at the clouds",
@@ -2283,6 +2283,7 @@ MENU_SWITCHES = (
     ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),
     ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),
     ("Thermals follow the wind", "Thermals", "xp_gliding/wind/toggle", "wind_enabled"),
+    ("Streets in wind", "Thermals", "xp_gliding/streets/toggle", "streets_enabled"),
     ("Sharper thermal edges", "Thermals", "xp_gliding/edge/toggle", "edge_enabled"),
     ("Thermals lean with the wind", "Thermals", "xp_gliding/lean/toggle", "lean_enabled"),
     ("Sky moves with the wind at the clouds", "Thermals", "xp_gliding/wind/clouds/toggle",
@@ -3248,6 +3249,260 @@ def test_good_and_bad_areas_are_off_by_default_and_the_menu_switches_them(plugin
     assert not pi.settings.areas_enabled and pi.injector.field.config.areas is None
     assert (dataref(xp, "day/area_quality"), dataref(xp, "day/area_density"),
             dataref(xp, "day/area_strength")) == (0.0, 1.0, 1.0)
+
+
+# --- thermal streets (engine/streets.py) ---
+
+SPEEDS, DIRECTIONS = "sim/weather/aircraft/wind_speed_kts", "sim/weather/aircraft/wind_direction_degt"
+
+
+def blow(data, kt, from_deg=270.0):
+    data[SPEEDS], data[DIRECTIONS] = [kt] * 13, [from_deg] * 13
+
+
+def fly_on(pi, data, seconds, step=1.0):
+    """Frames `step` s of the sim apart, its slow updates and its readings of the wind on time."""
+    for _ in range(int(seconds / step)):
+        pi.next_lean = 0.0
+        slow_frame(pi, data, step)
+        for _ in range(400):  # the frames between: what is being loaded, loaded
+            if not (pi.injector.building or pi.injector.loading_ahead):
+                break
+            frame(pi, data)
+
+
+def places(pi):
+    return {(th.lat, th.lon, th.birth) for th in pi.injector.field.thermals()}
+
+
+def test_streets_are_off_by_default_and_the_menu_switches_them(plugin):
+    pi, xp, data = plugin
+    blow(data, 20.0)
+    slow_frame(pi, data)
+    assert not pi.settings.streets_enabled and dataref(xp, "streets_enabled") == 0
+    assert pi.injector.field.config.streets is None
+    calm = places(pi)
+    handler, refcon = xp.handlers["xp_gliding/streets/toggle"]
+    handler("xp_gliding/streets/toggle", xp.CommandBegin, refcon)
+    fly_on(pi, data, 3)
+    assert dataref(xp, "streets_enabled") == 1
+    assert dataref(xp, "streets/strength") == pytest.approx(1.0)
+    assert dataref(xp, "streets/axis_deg") == 90.0
+    assert dataref(xp, "streets/spacing_m") == pytest.approx(2.8 * pi.injector.zi_m)
+    assert len(pi.injector.field.streets.plans) == 1  # at once, for every thermal
+    assert len(places(pi) & calm) < 0.4 * len(calm)
+    handler("xp_gliding/streets/toggle", xp.CommandBegin, refcon)
+    fly_on(pi, data, 3)
+    assert pi.injector.field.config.streets is None and places(pi) == calm
+    assert dataref(xp, "streets/strength") == dataref(xp, "streets/here") == 0.0
+
+
+def test_streets_ticked_in_a_light_wind_change_nothing(plugin):
+    pi, xp, data = plugin
+    blow(data, 7.0)
+    slow_frame(pi, data)
+    plain = places(pi)
+    dataref(xp, "streets_enabled", 1)
+    fly_on(pi, data, 3)
+    assert pi.injector.field.streets is not None and not pi.injector.field.streets.active
+    assert places(pi) == plain
+
+
+def test_a_wind_that_arrives_late_makes_the_sky_again_and_later_ones_do_not(plugin):
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 0.0)
+    fly_on(pi, data, 5)
+    assert dataref(xp, "streets/strength") == 0.0
+    first = pi.injector.field
+    blow(data, 20.0)  # X-Plane's weather, some seconds after the flight
+    fly_on(pi, data, 5)
+    assert pi.injector.field is not first
+    assert dataref(xp, "streets/strength") == pytest.approx(1.0)
+    assert len(pi.injector.field.streets.plans) == 1
+
+    fly_on(pi, data, 60)
+    settled = pi.injector.field
+    t = pi.injector._last_place[0]
+    alive = {th for th in settled.alive(t)}
+    assert alive
+    blow(data, 20.0, 0.0)  # now a change of wind: for the thermals to come
+    fly_on(pi, data, 10)
+    assert pi.injector.field is settled
+    plans = settled.streets.plans
+    assert [p.axis_deg for p in plans] == [90.0, 0.0] and plans[1].t_from > t + 100.0
+    assert dataref(xp, "streets/axis_deg") == 90.0  # still, for those born now
+    now = pi.injector._last_place[0]
+    assert {th for th in alive if th.death > now} <= set(settled.thermals())
+    assert not settled.building
+    fly_on(pi, data, 180)
+    assert dataref(xp, "streets/axis_deg") == 0.0
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_flight_begun_again_at_the_same_place_has_its_own_streets(plugin, late):
+    """No jump: X-Plane's message tells of it. Its wind may arrive some seconds later."""
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    fly_on(pi, data, 90)
+    if not late:
+        blow(data, 20.0, 0.0)
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    fly_on(pi, data, 5)
+    if late:
+        blow(data, 20.0, 0.0)
+        fly_on(pi, data, 5)
+    plans = pi.injector.field.streets.plans
+    assert [p.axis_deg for p in plans] == [0.0] and dataref(xp, "streets/axis_deg") == 0.0
+
+
+def test_a_small_change_in_the_first_minute_keeps_the_sky_and_its_clouds(plugin):
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 15.0)
+    fly_on(pi, data, 5)
+    field = pi.injector.field
+    blow(data, 18.0)
+    fly_on(pi, data, 5)
+    assert pi.injector.field is field and len(field.streets.plans) == 2
+
+
+def test_a_new_sky_in_flight_asks_for_the_ground_a_little_a_frame(plugin):
+    """Five probes a thermal, all in the frame the sky came into use: a hitch of 72 ms in X-Plane."""
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 0.0)
+    fly_on(pi, data, 3)
+    injector = pi.injector
+    asked, give = [0], injector.heights.floor_m
+    injector.heights.floor_m = lambda *args: (asked.__setitem__(0, asked[0] + 1), give(*args))[1]
+    first = injector.field
+    blow(data, 20.0)
+    pi.next_lean = pi.next_slow = 0.0
+    for _ in range(1000):
+        if injector.field is not first:
+            break
+        data["sim/time/zulu_time_sec"] += 0.016
+        data["sim/time/local_time_sec"] += 0.016
+        frame(pi, data, settle=False)
+    assert injector.field is not first
+    e, n = injector.frame.to_enu(*injector.drift.to_air(data["sim/flightmodel/position/latitude"],
+                                                        data["sim/flightmodel/position/longitude"]))
+    thermals = list(injector.field.thermals())
+    near = [th for th in thermals if math.hypot(th.e - e, th.n - n) < 3000.0]
+    assert near and all(th.floor_m is not None for th in near)
+    assert asked[0] < 0.3 * len(thermals) and any(th.floor_m is None for th in thermals)
+    before = asked[0]
+    frame(pi, data, settle=False)
+    assert before < asked[0]
+    for _ in range(400):
+        frame(pi, data, settle=False)
+    assert all(th.floor_m is not None for th in injector.field.thermals())
+
+
+def test_a_new_flight_takes_its_own_wind_at_once(plugin):
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    fly_on(pi, data, 70)
+    blow(data, 20.0, 180.0)
+    data["sim/flightmodel/position/latitude"] += 1.0  # the map
+    slow_frame(pi, data, 1.0)
+    streets = pi.injector.field.streets
+    assert len(streets.plans) == 1 and streets.plans[0].axis_deg == 0.0
+
+
+def test_two_flights_from_near_places_have_the_same_lines(plugin):
+    """One day, one wind, two starts 45 km apart and hours apart, the second after a flight whose
+    wind turned: the same lines, and the same thermals over the same ground."""
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    LAT_, LON_ = "sim/flightmodel/position/latitude", "sim/flightmodel/position/longitude"
+    clock = ("sim/time/zulu_time_sec", "sim/time/local_time_sec")
+    start = [data[LAT_], data[LON_]] + [data[c] for c in clock]
+    blow(data, 20.0)
+    slow_frame(pi, data)
+    first = pi.injector.field
+    fly_on(pi, data, 70)
+    blow(data, 20.0, 0.0)
+    fly_on(pi, data, 200)
+    assert len(first.streets.plans) >= 1 and first.streets.plans[-1].axis_deg == 0.0
+
+    def fly_from(dlat, later_s):
+        blow(data, 20.0)
+        data[LAT_], data[LON_] = start[0] + dlat, start[1]
+        for name, t in zip(clock, start[2:]):
+            data[name] = t + later_s
+        # As with an aircraft loaded. A new flight in the same one keeps the sky's offset, and with
+        # it the lines are that far from here: an open question of every sky, not of the streets.
+        pi.injector.drift.reset()
+        slow_frame(pi, data)
+        while pi.injector.loading_ahead:
+            frame(pi, data)
+        field = pi.injector.field
+        lines = [field.streets.at(start[0] + 0.004 * k, start[1], start[2]) for k in range(100)]
+        return field.streets, lines, {(th.lat, th.lon, th.birth) for th in field.thermals()
+                                      if abs(th.lat - start[0] - 0.05) < 0.03 and abs(th.lon - start[1]) < 0.03}
+
+    near, near_lines, near_thermals = fly_from(0.0, 0.0)
+    assert near is not first.streets and len(near.plans) == 1
+    there, lines, thermals = fly_from(0.1, 0.0)
+    assert there.same_as(near) and lines == near_lines
+    assert near_thermals and thermals == near_thermals
+    later, lines, _ = fly_from(0.4, 3600.0)
+    assert later.same_as(near) and lines == near_lines
+
+
+@pytest.mark.parametrize("off", ["wind_enabled", "hotspots", "xpsky"])
+def test_no_streets_without_the_wind_nor_in_the_other_kinds_of_flight(plugin, off):
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    assert pi.injector.streets_on
+    if off == "wind_enabled":
+        pi.settings.wind_enabled = False
+        fly_on(pi, data, 2)
+        assert pi.injector.field.streets is None
+    elif off == "hotspots":
+        pi.injector.hotspots = object()
+    else:
+        pi.injector.plan = object()
+    assert not pi.injector.streets_on
+
+
+def test_streets_with_no_layer_of_wind_in_use_are_none(plugin):
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, -1.0)
+    fly_on(pi, data, 3)
+    assert dataref(xp, "active") == 1 and dataref(xp, "streets/strength") == 0.0
+
+
+def test_the_clouds_follow_a_change_of_wind_with_their_thermals(plugin):
+    """The clouds drawn stay when the streets change, and are all thermals of the field's."""
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    fly_on(pi, data, 70)
+    clouds = pi.clouds
+    for _ in range(3000):
+        clouds_tick(pi, data)
+        if clouds.instances and not clouds.catalog.missing:
+            break
+    catalog = clouds.catalog
+    drawn = set(clouds.instances)
+    assert drawn
+    blow(data, 20.0, 0.0)
+    fly_on(pi, data, 10)
+    for _ in range(3000):
+        clouds_tick(pi, data)
+        if not catalog.missing and not catalog._stale:
+            break
+    assert clouds.catalog is catalog and drawn <= set(catalog.thermals())
+    field = {(th.lat, th.lon, th.birth) for th in pi.injector.field.thermals()}
+    near = [th for th in catalog.thermals() if math.hypot(th.e, th.n) < 6000.0]
+    assert near and all((th.lat, th.lon, th.birth) in field for th in near)
 
 
 # --- cloud styles --------------------------------------------------------------------------
@@ -4463,7 +4718,9 @@ def test_a_new_maps_sky_loads_a_little_a_frame_while_the_old_one_flies_on(cloud_
     assert frames > 3 and inj.field.spots is new and inj.pending is None and inj.builds == 2
     assert dataref(env.xp, "field_builds") == 2
     assert inj.frame is inj.field.frame
-    assert all(th.floor_m is not None for th in inj.field.thermals())  # floors set as it came in use
+    for _ in range(100):
+        tick(env, settle=False)
+    assert all(th.floor_m is not None for th in inj.field.thermals())  # those near as it came in use
     assert not pi.failed
 
 

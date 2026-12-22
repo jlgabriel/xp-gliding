@@ -243,6 +243,14 @@ DATAREFS = (
     ("day/area_quality", "injector", "area_quality", "f", 0),
     ("day/area_density", "injector", "area_density", "f", 0),
     ("day/area_strength", "injector", "area_strength", "f", 0),
+    # Thermal streets (engine/streets.py): on or off, the plan of the thermals born now (0 to 1; from
+    # north, 0-180; metres), and at the glider how much of a street it is and its rise (+) or sink.
+    ("streets_enabled", "settings", "streets_enabled", "i", 1),
+    ("streets/strength", "injector", "street_strength", "f", 0),
+    ("streets/axis_deg", "injector", "street_axis_deg", "f", 0),
+    ("streets/spacing_m", "injector", "street_spacing_m", "f", 0),
+    ("streets/here", "injector", "street_here", "f", 0),
+    ("streets/wave", "injector", "street_wave", "f", 0),
     ("wind/e_ms", "injector", "drift.wind_e_ms", "f", 0),  # the wind that carries the sky
     ("wind/n_ms", "injector", "drift.wind_n_ms", "f", 0),
     ("wind/dlat_deg", "injector", "drift.dlat_deg", "f", 0),  # the sky's offset from the ground
@@ -853,6 +861,9 @@ class PythonInterface:
              self.on_toggle, "areas_enabled", "Good and bad areas"),
             (xp.createCommand("xp_gliding/wind/toggle", "XP-Gliding: thermals follow the wind on/off"),
              self.on_toggle, "wind_enabled", "Thermals follow the wind"),
+            (xp.createCommand("xp_gliding/streets/toggle",
+                              "XP-Gliding: thermal streets in a firm wind on/off"),
+             self.on_toggle, "streets_enabled", "Streets in wind"),
             (xp.createCommand("xp_gliding/lean/toggle", "XP-Gliding: thermals lean with the wind on/off"),
              self.on_toggle, "lean_enabled", "Thermals lean with the wind"),
             (xp.createCommand("xp_gliding/wind/clouds/toggle",
@@ -1002,7 +1013,7 @@ class PythonInterface:
             self.day_items.append(chooser(menu, attr))
         self.zi_item = self.day_items[-1]
         chooser(menu, "seed")
-        for attr in ("sun_enabled", "areas_enabled", "wind_enabled"):
+        for attr in ("sun_enabled", "areas_enabled", "wind_enabled", "streets_enabled"):
             switch(menu, attr)
         chooser(menu, "roll_gain")
         chooser(menu, "marker_ring")  # set once: out of the top since 2.8.2
@@ -1348,8 +1359,7 @@ class PythonInterface:
         """A new flight, place or time may have another wind: its lean at once, not eased in over
         a minute from the last flight's, and the markers drawn again with it. Paused, they would
         otherwise keep the last flight's lean until the pilot flies."""
-        self.injector.lean.reset()
-        self.injector.sky_wind = None
+        self.injector.new_wind()
         self.next_lean = 0.0
         self.markers.clear()
         self.markers.clear_wave()
@@ -2551,8 +2561,9 @@ class PythonInterface:
             else:
                 self.oxygen.release()
             in_xpsky = self.injector.plan is not None
+            streets = self.injector.streets_on
             layers = (self.io.wind_layers() if st.lean_enabled or st.wind_at_clouds or in_xpsky or st.wave_ms > 0.0
-                      else None)
+                      or streets else None)
             if layers is None:
                 self.injector.clear_wave()
             else:
@@ -2562,6 +2573,11 @@ class PythonInterface:
                     self.wave_survey = WaveSurvey(plan)
                     self.wave_survey_status.left = plan.probes()
             self.tell_wave()
+            if streets:
+                self.injector.read_streets_wind(*layers)
+                self.injector.streets_update(s)
+            else:
+                self.injector.wind_msl = None  # read again before the streets need it
             if in_xpsky:
                 self.cloud_wind = cloud_drift(*wind_layers(*layers, s.msl_m - s.agl_m))
             else:
@@ -2586,6 +2602,9 @@ class PythonInterface:
                 self.forget_cloud_map()  # a reload makes other clouds (E2): read them again
             elif (st.weather_base_enabled or st.xpsky_level) and self.injector.weather.due(now):
                 self.read_weather(s, now)
+            if self.injector.streets_on and (jumped or self.injector.wind_msl is None):
+                # A new place's wind, not the last one's, or the first of all.
+                self.injector.read_streets_wind(*self.io.wind_layers())
             t_slow = time.perf_counter()
             self.injector.slow_update(s, self.io.sky_layers())
             self.status.slow_us_max = max(self.status.slow_us_max, (time.perf_counter() - t_slow) * 1e6)
