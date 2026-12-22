@@ -6,13 +6,14 @@ It is an independent take on thermals, offered as another option for soaring in 
 
 ![A Laminar ASK 21 seen from below, circling under the cumulus that marks its thermal, with more cumulus over the hills of Santiago, Chile. The soaring HUD on the left reads +1.4 m/s](docs/images/circling-under-its-cloud.jpg)
 
-> **Version 2.10.1.** Its limits are stated in the guide. Download it from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and follow the [pilot guide](docs/pilot-guide.md) to install it: it needs only X-Plane 12 and [XPPython3](https://xppython3.readthedocs.io/).
+> **Version 2.11.** Its limits are stated in the guide. Download it from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and follow the [pilot guide](docs/pilot-guide.md) to install it: it needs only X-Plane 12 and [XPPython3](https://xppython3.readthedocs.io/).
 
 ## What it does today
 
 - **Thermals** with a life cycle: they grow, peak and fade, and never vanish abruptly. In calm air, the same seed, date, place and time give the same sky.
 - **A daily cycle.** The thermals follow the sun: weak and low in the morning, strongest in the early afternoon, gone around sunset. The early morning is blue, and the first cumulus come late in the morning, low, under a base that rises through the day.
 - **Cumulus** drawn by the plugin over the thermals that carry one. Each forms with its thermal, thins as it weakens and lingers a few minutes after it dies, so a cloud means something and an old one can deceive. Clouds keep to a level for the area, and stand higher where the ground under them and along their drift would reach them.
+- **Streets in wind.** With a firm, steady wind the thermals line up along it under rows of cumulus, with sink between the rows, so you can fly long stretches straight, without circling. In light wind there are none.
 - **Good and bad areas.** Over tens of kilometres the thermals are more numerous and stronger in some areas, under more and bigger clouds, and fewer and weaker in others, so choosing where to fly by the look of the sky pays. Each date has its own map. Off by default, for an easier start.
 - **Less lift under X-Plane's clouds,** by how much of the sky its layers cover and how thick they are, and none in rain.
 - **Lift that ends with its cloud,** over any ground, rather than following the ground under the glider. No thermal is born over water.
@@ -31,7 +32,7 @@ It is an independent take on thermals, offered as another option for soaring in 
 
 ## Where it is going
 
-Next, a sky tuned further by flying it: how much sink belongs between clouds, where a climb ends under its cloud, the clouds' width on deep and shallow days, X-Plane's sky made ready to fly, and a better HUD. Later, and not promised: thermals lined up in streets along the wind, thermals born where the ground favours them, measured polars so other gliders get netto, and the same sky for two pilots at the same place and time. Tools around soaring beyond the Flight Computer, such as a link to XCSoar, task scoring or other gliders in the sky, are outside this project. What changed in each version is in the [changelog](CHANGELOG.md).
+Next, a sky tuned further by flying it: how much sink belongs between clouds, where a climb ends under its cloud, the clouds' width on deep and shallow days, X-Plane's sky made ready to fly, and a better HUD. Later, and not promised: thermals born where the ground favours them, measured polars so other gliders get netto, and the same sky for two pilots at the same place and time. Tools around soaring beyond the Flight Computer, such as a link to XCSoar, task scoring or other gliders in the sky, are outside this project. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Documentation
 

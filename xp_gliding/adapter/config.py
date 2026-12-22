@@ -36,8 +36,8 @@ DEFAULTS = {
     "sun_enabled": True,  # the daily cycle: none born with the sun low, w* follows the day (engine/daycycle.py)
     "areas_enabled": False,  # off by default (2026-11-15: the easy sky first); good and bad areas: the thermals' number and strength vary over tens of km
     # Thermal streets (engine/streets.py): with a firm wind the thermals line up along it, with sink
-    # between the lines. Off until flown by hand.
-    "streets_enabled": False,
+    # between the lines. On since flown by hand (2026-12-22): in light wind there are none.
+    "streets_enabled": True,
     "roll_enabled": True,  # gust roll moment from the spanwise lift gradient
     # The wing feel: the roll moment from the thermal's spanwise gradient times this. 1 is the
     # physics, about 3 degrees of bank across a thermal's edge, which a pilot feels in a real glider

@@ -2631,8 +2631,6 @@ class PythonInterface:
         elif self.injector.building:
             if self.injector.build(BUILD_BUDGET_S):
                 self.next_slow = 0.0  # loaded: in use at the next frame
-        elif self.injector.loading_ahead:
-            self.injector.load_ahead(BUILD_BUDGET_S)  # the next 30 minutes' thermals, before they are due
         elif clouds and now >= self.next_clouds and self.injector.field is not None:
             self.next_clouds = now + CLOUDS_PERIOD_S
             self.clouds.update(self.injector.field, self.injector.frame, s, s.msl_m, self.sky_zi_m, now,
@@ -2655,6 +2653,10 @@ class PythonInterface:
         elif overview and now >= self.next_overview:
             self.next_overview = now + sky_overview.PERIOD_S
             self.update_overview(s, thermals_seen, wave_marks, st.wave_ms)
+        elif self.injector.loading_ahead:
+            # The next 30 minutes' thermals, the streets' margin and the floors far away, before they
+            # are due: last, in the frames that what the pilot sees leaves free.
+            self.injector.load_ahead(BUILD_BUDGET_S)
         self.injector.step(s, self.out)
         self.io.apply(self.out)
         self.status.active = 1

@@ -2884,6 +2884,10 @@ def test_the_floors_read_the_ground_only_when_a_thermal_loads(plugin):
     pi.clouds.heights.ground_m = pi.clouds.sky.ground_m
     frame(pi, data)
     assert reads
+    while pi.injector.loading_ahead:  # the streets' margin
+        frame(pi, data)
+    pi.next_slow = 0.0
+    frame(pi, data)  # and its floors
     count = len(reads)
     pi.next_clouds = pi.next_markers = float("inf")
     for _ in range(3):
@@ -3275,11 +3279,24 @@ def places(pi):
     return {(th.lat, th.lon, th.birth) for th in pi.injector.field.thermals()}
 
 
-def test_streets_are_off_by_default_and_the_menu_switches_them(plugin):
+def test_what_the_pilot_sees_goes_before_the_tiles_loaded_ahead(plugin):
+    """One thing a frame: with streets there is more often something to load."""
     pi, xp, data = plugin
+    pi.settings.markers_enabled = True
+    blow(data, 20.0)
+    frame(pi, data)
+    assert pi.injector.loading_ahead
+    pi.next_markers, pi.next_slow, pi.next_clouds = 0.0, float("inf"), float("inf")
+    frame(pi, data, settle=False)
+    assert pi.markers.shown and pi.injector.loading_ahead
+
+
+def test_streets_are_on_by_default_and_the_menu_switches_them(plugin):
+    pi, xp, data = plugin
+    assert pi.settings.streets_enabled and dataref(xp, "streets_enabled") == 1
+    pi.settings.streets_enabled = False
     blow(data, 20.0)
     slow_frame(pi, data)
-    assert not pi.settings.streets_enabled and dataref(xp, "streets_enabled") == 0
     assert pi.injector.field.config.streets is None
     calm = places(pi)
     handler, refcon = xp.handlers["xp_gliding/streets/toggle"]
@@ -4014,6 +4031,9 @@ def test_the_view_from_above_marks_the_glider_at_the_middle_of_the_screen(plugin
     position = [0.0] * 7
     xp.camera(position, 1, None)  # the pilot chose another view
     assert len(windows) == 1  # the camera callback leaves the window alone
+    drawn.clear()
+    draw(1, None)
+    assert drawn == []  # not drawn over that view, though the menu is not refreshed while paused
     pi.refresh_menu()  # within a second
     assert windows == {}
 

@@ -290,7 +290,8 @@ class SkyView:
     The glider is under the camera, so it is always at the middle of the screen, its nose up:
     a mark is drawn there while the view is held (`GliderMark`; Juan Luis, 2026-11-30, flying
     under X-Plane's sky: "un marcador del avion en esta vista"). The mark goes when the view is
-    given back, or within a second (`sync_mark`) when the pilot chose another view. With the
+    given back; when the pilot chose another view it is not drawn from then on, paused too, and
+    its window goes within a second (`sync_mark`). With the
     training markers on, the thermals under it are drawn too (`ThermalOverview`), put there by the
     plugin.
     """
@@ -301,7 +302,7 @@ class SkyView:
     def __init__(self, io, clock, log=print):
         self.io = io
         self.clock = clock
-        self.mark = GliderMark(log)
+        self.mark = GliderMark(lambda: self.on, log)
         self.overview = ThermalOverview(self, log)
         self._lat = xp.findDataRef("sim/flightmodel/position/latitude")
         self._lon = xp.findDataRef("sim/flightmodel/position/longitude")
@@ -405,7 +406,8 @@ class GliderMark:
     when it is given back, drawn like the HUD: Panel Graphics where X-Plane 12.4.4 and XPPython3
     4.8.0 have it, else OpenGL. A failure only loses the mark, said once in the log."""
 
-    def __init__(self, log=print):
+    def __init__(self, wanted, log=print):
+        self.wanted = wanted  # whether the view is still held: asked at each draw
         self.log = log
         self.window = None
         self.panel = False
@@ -452,7 +454,7 @@ class GliderMark:
         self.log(f"view from above: the glider's mark stopped, error {where}:\n" + traceback.format_exc())
 
     def on_draw(self, windowID, refCon):
-        if self.failed:
+        if self.failed or not self.wanted():
             return
         try:
             left, _, _, bottom = xp.getWindowGeometry(windowID)

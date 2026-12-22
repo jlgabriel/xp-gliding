@@ -2,6 +2,12 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.11 — 2026-12-22
+
+- **Streets in wind.** With a firm wind of steady direction, the thermals line up along it under rows of cumulus, with sink between the rows, so you can fly a long way straight ahead, taking height from each lift instead of circling. None under 8 kt of wind, full streets from 18, on average 2.8 times as far apart as the day is deep: 5.6 km with a 2000 m day. The rows wander, break and start again, and when the wind changes the new ones form as thermals are born: no thermal or cloud moves. There are as many thermals as before, as wide and as strong, and in light wind the sky is the same as in 2.10.1. On by default: *Thermals → Streets in wind*, or `xp_gliding/streets/toggle` on a key. Not in X-Plane's sky or a hotspot flight. If you have never flown one, [Flying a street](docs/pilot-guide.md#flying-a-street) in the pilot guide says how.
+- **No hitch when the sky is made again in flight,** as when you choose another day: X-Plane was asked for the ground under every thermal in one frame, up to 72 ms in a test. The far ones are now read a few at a time, and the same test takes 3.6 ms.
+- **The glider's mark goes with the view from above.** Leaving that view for another with X-Plane paused left the white mark in the middle of the screen until the pause ended.
+
 ## 2.10.1 — 2026-12-17
 
 Fixes from an outside review of 2.10, for the final glide and for VR.

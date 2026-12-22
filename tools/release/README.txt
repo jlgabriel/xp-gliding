@@ -104,6 +104,9 @@ THE MENU (Plugins > XP-Gliding)
   - Good and bad areas: more and stronger thermals in some areas, fewer and
     weaker in others, so where you fly matters. Off by default.
   - Thermals follow the wind.
+  - Streets in wind: with a firm, steady wind (from 8 kt, full from 18) the
+    thermals line up along it, with sink between the rows. Climb near the
+    base, fly along the row, slow in the lift and faster between.
   - Then four switches, off by default: Sharper thermal edges (a jolt into and out of
     lift, bumps at the edge, a ring of sink, more sink between thermals),
     two about the wind, and Cloud base from X-Plane's weather (the clouds'
