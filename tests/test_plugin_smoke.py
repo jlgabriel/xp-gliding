@@ -3291,6 +3291,26 @@ def test_what_the_pilot_sees_goes_before_the_tiles_loaded_ahead(plugin):
     assert pi.markers.shown and pi.injector.loading_ahead
 
 
+def test_with_streets_the_clouds_near_the_glider_do_not_wait_for_the_margin(plugin):
+    """Flown 2026-12-22: the first cloud came 25 s into a flight with streets, 3 s without."""
+    pi, xp, data = plugin
+    blow(data, 20.0)
+    frame(pi, data)
+    pi.next_slow = pi.next_lean = float("inf")
+    pi.next_clouds = 0.0
+    frames = 0
+    frame(pi, data, settle=False)
+    while pi.clouds.hurry:
+        assert pi.next_clouds <= time.monotonic()  # the next frame, not a quarter of a second later
+        frame(pi, data, settle=False)
+        frames += 1
+        assert frames < 150
+    catalog = pi.clouds.catalog
+    where = data["sim/flightmodel/position/latitude"], data["sim/flightmodel/position/longitude"]
+    assert catalog.missing and catalog.loaded_within_m(*where) > 0.9 * catalog._margin_m() > 2000.0
+    assert pi.next_clouds > time.monotonic()  # the far ones at the usual pace
+
+
 def test_streets_are_on_by_default_and_the_menu_switches_them(plugin):
     pi, xp, data = plugin
     assert pi.settings.streets_enabled and dataref(xp, "streets_enabled") == 1

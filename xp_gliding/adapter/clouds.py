@@ -205,6 +205,7 @@ class CumulusClouds:
         self._next_plan = self._next_order = 0.0
         self._last_t = None
         self.more = False  # the planner left new clouds for later
+        self.hurry = False  # the next update is wanted in the next frame, not at its usual pace
         self._to_move = []  # clouds still to move in this round
         self._move_slice = 1
         self._moved_at = (0.0, 0.0)  # the wind's offset at the start of this round
@@ -269,7 +270,7 @@ class CumulusClouds:
     def update(self, field, frame, s, msl_m, zi, now, drift, share=1.0):
         """Bring the clouds up to date for the aircraft state s, at msl_m metres MSL. share: what
         X-Plane's clouds leave of the clear sky's w*, 0 in rain."""
-        self.closed = False
+        self.closed = self.hurry = False
         self.share = share
         if abs(share - self._sized_share) > SHARE_STEP or (share >= 1.0) != (self._sized_share >= 1.0):
             # A new size for the drawn clouds too, for the particles they emit from now on: one
@@ -319,6 +320,9 @@ class CumulusClouds:
             self.catalog.update(t, lat, lon)
             st.tiles_missing = self.catalog.missing
             self._move_some(drift)
+        # The streets' margin near the glider, a bite a frame: at four a second the first cloud came
+        # 25 s into a flight, against 3 without streets (flown 2026-12-22).
+        self.hurry = self.catalog.near_missing(lat, lon)
         st.count = len(self.instances)
         st.cooling = len(self.cooling)
         st.pool_idle = self.pool.count()

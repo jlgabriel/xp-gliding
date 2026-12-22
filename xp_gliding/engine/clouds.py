@@ -357,6 +357,14 @@ class CloudCatalog:
             return math.inf
         return max(min(self._distance_m(key, lat, lon) for key in self._missing) - self._margin_m(), 0.0)
 
+    def near_missing(self, lat, lon):
+        """With streets, are the tiles of the first few kilometres still loading? A cloud there
+        waits for every tile whose thermals could be nearer, and those reach `_margin_m` past
+        their tile. Read from the nearest one missing when they were worked out: cheap enough for
+        every update."""
+        margin = self._margin_m()
+        return margin > 0.0 and bool(self._missing) and self._distance_m(self._missing[-1], lat, lon) < 2.0 * margin
+
     def set_frame(self, frame):
         self.frame = frame
         for thermals in self._tiles.values():

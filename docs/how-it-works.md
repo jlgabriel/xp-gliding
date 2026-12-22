@@ -237,7 +237,7 @@ The weak link is 1.5 times the glider's weight, between 5 and 10 kN, and breaks 
 
 Measured in X-Plane 12.4.3 on Windows 11: the flight loop takes 140 to 195 µs a frame. A frame at 60 frames per second lasts 16.7 ms. In X-Plane's sky, measured by script in X-Plane 12.4.4 at 60 frames per second, the plugin's frame takes about 0.1 ms in the median, as in a normal flight; a RADR sweep and a new map are spread over frames (see [A change of the weather](#a-change-of-the-weather)).
 
-With streets, measured by script in X-Plane 12.4.4 at 60 frames per second in a wind of 20 kt, a frame takes about 0.045 ms more, and about 0.05 ms more in the fullest stretch of a street; in light wind nothing. The extra thermals they need are loaded a few at a time, in frames with nothing else to do.
+With streets, measured by script in X-Plane 12.4.4 at 60 frames per second in a wind of 20 kt, a frame takes about 0.045 ms more, and about 0.05 ms more in the fullest stretch of a street; in light wind nothing. The extra thermals they need are loaded a few at a time, in frames with nothing else to do; those the first clouds near the glider wait for, a few each frame, so the clouds appear as soon as without streets.
 
 The tow rope has two loops of its own: one before X-Plane's flight model makes what the rope needs (its object, the 30 copies, the ground probe), since X-Plane's SDK warns against making them after it, and one after it moves the rope, so that it is drawn where the aircraft are in that frame. Measured by script in X-Plane 12.4.4 during an aerotow, the reads, the rope's step and the 30 placements take about 300 µs a frame while the rope is taut and about 400 µs while it is slack, and only while a rope is drawn.
 

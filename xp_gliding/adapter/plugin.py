@@ -2635,6 +2635,8 @@ class PythonInterface:
             self.next_clouds = now + CLOUDS_PERIOD_S
             self.clouds.update(self.injector.field, self.injector.frame, s, s.msl_m, self.sky_zi_m, now,
                                self.injector.drift, self.injector.shade.share)
+            if self.clouds.hurry:
+                self.next_clouds = now
         elif markers and now >= self.next_markers and self.injector.field is not None:
             self.next_markers = now + SLOW_PERIOD_S
             self.markers.set_ring_height(st.marker_ring)
