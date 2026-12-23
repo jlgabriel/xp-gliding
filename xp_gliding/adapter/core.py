@@ -738,6 +738,8 @@ class Injector:
         """X-Plane's layers of wind, kept for the next sky and the next `streets_update`."""
         layers = wind_layers(altitudes_msl_m, speeds_kt, from_deg, 0.0)
         self.wind_msl = layers if layers[0] else None
+        if self.wind_msl is not None:
+            self._streets_lost_t = None  # here, as the slow update reads it too
 
     def streets_update(self, s):
         """Every few seconds, with the wind just read: do the streets need a new plan? With no layer
@@ -746,13 +748,11 @@ class Injector:
         streets = None if self.field is None else self.field.streets
         if streets is None or not self.streets_on:
             return
-        if self.wind_msl is not None:
-            self._streets_lost_t = None
-        elif self._streets_lost_t is None or s.sky_t_s < self._streets_lost_t:
-            self._streets_lost_t = s.sky_t_s
-            return
-        elif s.sky_t_s - self._streets_lost_t < STREETS_LOST_S:
-            return
+        if self.wind_msl is None:
+            if self._streets_lost_t is None or s.sky_t_s < self._streets_lost_t:
+                self._streets_lost_t = s.sky_t_s
+            if s.sky_t_s - self._streets_lost_t < STREETS_LOST_S:
+                return
         wind = self._streets_wind(s, self.depth_share)
         if self._streets_from_t is not None and 0.0 <= s.sky_t_s - self._streets_from_t < STREETS_SETTLE_S:
             if self.pending is None and streets.far_off(*streets_wanted(*wind)):

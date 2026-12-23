@@ -3547,6 +3547,30 @@ def test_a_gap_in_the_layers_of_wind_leaves_the_streets_alone(plugin):
     assert dataref(xp, "streets/strength") == 1.0
 
 
+def test_wind_seen_by_the_slow_update_alone_ends_a_gap_too(plugin):
+    """With no layer in use the slow update reads the wind every second, between two of the readings
+    every five: wind only it saw did not count, and the next gap went on with the last one's time."""
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    fly_on(pi, data, 120, 5)
+    plans = list(pi.injector.field.streets.plans)
+
+    def reading(kt, seconds, every_five):
+        blow(data, kt)
+        pi.next_lean = 0.0 if every_five else float("inf")
+        slow_frame(pi, data, seconds)
+    reading(-1.0, 5.0, True)
+    reading(20.0, 23.0, False)
+    assert pi.injector.wind_msl is not None
+    reading(-1.0, 2.0, True)
+    reading(-1.0, 5.0, True)
+    assert pi.injector.field.streets.plans == plans  # 5 s of this gap, 30 since the first began
+    for _ in range(5):
+        reading(-1.0, 5.0, True)
+    assert [p.strength for p in pi.injector.field.streets.plans] == [1.0, 0.0]
+
+
 def test_the_clouds_follow_a_change_of_wind_with_their_thermals(plugin):
     """The clouds drawn stay when the streets change, and are all thermals of the field's."""
     pi, xp, data = plugin

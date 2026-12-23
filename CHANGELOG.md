@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **Two short gaps in X-Plane's wind are not taken for one long one.** Wind that came back for a few seconds between them could go unnoticed, and the streets then went as if there had been none for half a minute.
+
 ## 2.12.1 — 2026-12-23
 
 Fixes from an outside review of 2.11 and 2.12. The first two are for *Sunny slopes*, which is off by default.
