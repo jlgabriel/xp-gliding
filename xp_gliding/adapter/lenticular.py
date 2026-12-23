@@ -163,6 +163,7 @@ class Lenticular:
         self.lenses = []  # _Lens, in the order sites_for keeps them
         self.obj = None
         self.loading = self.failed = False
+        self._last_now = -math.inf
 
     @property
     def sites(self):
@@ -185,10 +186,15 @@ class Lenticular:
             self.obj = obj
 
     def update(self, wave, handover, s, peak_ms, now):
-        """At most once a second; now: seconds, monotonic. A moved emitter leaves its old
-        particles to expire in place and fills fast where it goes."""
+        """At most once a second; now: the sky's clock (s), as X-Plane's particles live in the sim's
+        time and not the wall's: paused, neither goes on, and sped up, both do. A moved emitter leaves
+        its old particles to expire in place and fills fast where it goes."""
         if self.failed:
             return
+        if now < self._last_now:  # the clock moved back: the lenses stand, fed as usual
+            for lens in self.lenses:
+                lens.fill_until = lens.rest_until = now
+        self._last_now = now
         targets = sites_for(wave, handover, s.lat, s.lon, peak_ms, self.sites)
         lenses = []
         moved = []

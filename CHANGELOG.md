@@ -5,6 +5,13 @@ What changes for a pilot in each version. Each release on [GitHub](https://githu
 ## Unreleased
 
 - **Two short gaps in X-Plane's wind are not taken for one long one.** Wind that came back for a few seconds between them could go unnoticed, and the streets then went as if there had been none for half a minute.
+- **Lenticular clouds with the wave from X-Plane's weather.** With *Wave from X-Plane's weather* on, the clouds were placed up by the jet, at 7500 to 9000 m, where the wave no longer lifts, so on classic wave days there were few or none. They now stand at the top of the air that holds the wave, about 5000 to 5700 m at Bishop, one for each band near you. The columns of the wave's training markers now end there too.
+- **Bands and lenticulars over a valley with a higher range beyond it.** Over any terrain, north of Bishop the White Mountains, higher than the Sierra, hid the marks and the clouds over the valley between them. The lift was there all along.
+- **A valley's own wind no longer keeps the wave off.** Over any terrain, when the wind in the valley blew from another side than the wind at the crest, the menu could say *the crest's wind blows 33 deg off the plan's: no wave* for as long as that weather held. The ground is now read again along the crest's wind.
+- **No false lift or sink far above a trapped wave,** which a very strong inversion under a high jet could give near 10 km.
+- **Lenticulars pause and speed up with the simulator.** At 4x they could fade out and come back when they appeared, and a pause at that moment left them thin.
+- **Moving X-Plane's clock by up to two minutes keeps the thermals from the slopes.** Moved back, some slopes went without theirs until the clock caught up, and the next ones could stand off their slopes if the wind had changed.
+- **A new flight at the same place asks again for ground that X-Plane did not give in the last one,** for *Sunny slopes*.
 
 ## 2.12.1 — 2026-12-23
 

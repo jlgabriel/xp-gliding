@@ -60,7 +60,7 @@ DOWNWIND_M = 20e3  # to this far downwind
 REPLAN_M = 8000.0  # a new plan once the glider is this far from the centre
 REPLAN_DEG = 10.0  # or the wind has turned this much
 SURVEY_MIN_KT = 0.5 * MIN_ACROSS_MS / KT_TO_MS  # no survey with a mean wind under this (7.5 kt)
-PLAN_WIND_TOP_M = 5000.0  # the plan's direction: the wind averaged from the ground to this above it
+PLAN_WIND_TOP_M = 5000.0  # the first plan's direction: the wind averaged from the ground to this above it
 TRAPPED_SMOOTH_M = 500.0  # the profile smoothed (Gaussian sigma) for the trapped train: noise only
 RISING_SMOOTH_M = 1500.0  # and for the rising wave: features under about U / N make no hydrostatic wave
 HILBERT_REACH_M = 30e3  # the Hilbert transform summed this far each side
@@ -78,6 +78,7 @@ SPREAD_SHARE = (SPREAD_M / STRIP_SPACING_M) ** 2 * STRIP_DX_M / (2.0 * SPREAD_AT
 BAND_SIDE_STRIPS = 3  # band marks on this many strips each side of the glider's
 BAND_REACH_M = 30e3  # within this along the wind of the glider
 LEE_SHARE = 0.5  # a trapped wave marked only past the range's face: ground below half its height over the valleys
+VALLEY_M = 5000.0  # low ground this wide behind a range parts it from a higher one further on: a valley, not a canyon in it
 
 
 def smooth(values, dx, sigma):
@@ -157,8 +158,8 @@ class Strip:
         self.n = len(filled)
         self.heights = filled
         self.h_trap = smooth(filled, dx, TRAPPED_SMOOTH_M)
-        self.crest_i = max(range(self.n), key=self.h_trap.__getitem__)  # its highest ground
-        self.lee_i = None  # where the range's face is behind it (`set_lee`)
+        self.crest_i = None  # the highest ground of the range whose lee is marked, and where that
+        self.lee_i = None  # range's face is behind it (`set_lee`)
         # The rising wave's analytic slope h' + i H[h'], divided by SLOPE_FULL and held at 1.
         h = smooth(filled, dx, RISING_SMOOTH_M)
         n = self.n
@@ -176,10 +177,37 @@ class Strip:
 
     def set_lee(self, ref_msl_m):
         """The first probe downwind of the strip's highest ground where the ground has come down below
-        LEE_SHARE of the way from ref_msl_m (the valleys') to it: past the range's face."""
-        top = self.h_trap[self.crest_i]
-        limit = ref_msl_m + LEE_SHARE * (top - ref_msl_m)
-        self.lee_i = next((i for i in range(self.crest_i + 1, self.n) if self.h_trap[i] <= limit), self.n)
+        LEE_SHARE of the way from ref_msl_m (the valleys') to it: past the range's face.
+
+        With that highest ground downwind of the plan's centre, the range may be another one further
+        on: over the Owens Valley, the White Mountains and not the Sierra, whose bands over the valley
+        went unmarked, and without lenses (Neon's audit, 2026-12-23). Then the range upwind counts,
+        if it is at least LEE_SHARE as high and a valley (VALLEY_M wide) parts the two. The highest
+        ground upwind alone would not do: over the Sierra's plateau, short of its crest, it is the
+        plateau's own, and the bands over the range would be marked again."""
+        h = self.h_trap
+        top = max(range(self.n), key=h.__getitem__)
+        centre = min(self.n - 1, max(0, int(round(-self.x0 / self.dx))))
+        if top > centre:
+            near = max(range(centre + 1), key=h.__getitem__)
+            if h[near] - ref_msl_m >= LEE_SHARE * (h[top] - ref_msl_m):
+                face = self._face(near, top, ref_msl_m, int(VALLEY_M / self.dx))
+                if face is not None:
+                    self.crest_i, self.lee_i = near, face
+                    return
+        face = self._face(top, self.n, ref_msl_m, 1)
+        self.crest_i, self.lee_i = top, self.n if face is None else face
+
+    def _face(self, crest, end, ref_msl_m, wide):
+        """The first probe between crest and end from which `wide` in a row are under LEE_SHARE of the
+        crest's height over ref_msl_m, or None."""
+        limit = ref_msl_m + LEE_SHARE * (self.h_trap[crest] - ref_msl_m)
+        low = 0
+        for i in range(crest + 1, end):
+            low = low + 1 if self.h_trap[i] <= limit else 0
+            if low >= wide:
+                return i - wide + 1
+        return None
 
     def set_mode(self, k, decay_m):
         """This strip's trapped train alone (`set_trains` of one strip)."""
@@ -275,10 +303,11 @@ class Plan:
     across, to the right of the wind."""
 
     __slots__ = ("plan_id", "lat", "lon", "frame", "down_e", "down_n", "axis_e", "axis_n", "x0", "count",
-                 "offsets", "bearing_deg")
+                 "offsets", "bearing_deg", "aim_msl_m")
 
-    def __init__(self, plan_id, lat, lon, down_e, down_n):
+    def __init__(self, plan_id, lat, lon, down_e, down_n, aim_msl_m=None):
         self.plan_id = plan_id
+        self.aim_msl_m = aim_msl_m  # the height its wind is to be read at from now on (`TerrainWave.wants_plan`)
         self.lat, self.lon = lat, lon
         self.frame = LocalFrame(lat, lon)
         size = math.hypot(down_e, down_n)
@@ -372,7 +401,7 @@ class TerrainWave:
     __slots__ = ("plan", "strips", "frame", "down_e", "down_n", "axis_e", "axis_n", "ref_msl_m", "crest_msl_m",
                  "kind", "trapped", "active", "share", "k", "m", "mu", "depth_m", "wavelength_m", "shape",
                  "rising", "from_weather", "across_ms", "angle_deg", "wind_read", "_air_in", "_air_key",
-                 "next_plan_id", "length_m", "previous", "handover", "_shift_e", "_shift_n", "stable", "no_plan")
+                 "next_plan_id", "aim_msl_m", "length_m", "previous", "handover", "_shift_e", "_shift_n", "stable", "no_plan")
 
     def __init__(self):
         self.plan = None
@@ -381,6 +410,7 @@ class TerrainWave:
         self.down_e = self.down_n = self.axis_e = self.axis_n = 0.0
         self.ref_msl_m = self.crest_msl_m = 0.0
         self.next_plan_id = 1
+        self.aim_msl_m = None  # the height whose wind the plan follows; None: no crest known yet
         self.length_m = math.inf
         self._air_in = None
         self.previous = None  # the last plan's wave, eased out over HANDOVER_S
@@ -403,6 +433,7 @@ class TerrainWave:
     def forget_terrain(self):
         """A new flight: the ground may be elsewhere."""
         self.plan = None
+        self.aim_msl_m = None
         self.no_plan = None
         self.strips = []
         self.frame = None
@@ -425,20 +456,32 @@ class TerrainWave:
 
     def wants_plan(self, lat, lon, ground_msl_m, heights_msl_m, east_ms, north_ms):
         """A new `Plan` when there is none, the glider has flown REPLAN_M from its centre or the wind
-        has turned REPLAN_DEG; else None. None too with too little wind to make a wave."""
+        has turned REPLAN_DEG; else None. None too with too little wind to make a wave.
+
+        The wind is the mean over PLAN_WIND_TOP_M for the first plan, which knows no crest yet, and
+        then the one at the crest it found, the wind that makes the wave. Following the mean for good,
+        a valley's own wind under another at the crest left the lines over MAX_ANGLE_DEG off it, and
+        so no wave, for as long as that weather held (Neon's audit, 2026-12-23). A plan made because
+        that wind turned keeps the height it was read at, though its own crest may be another: two
+        plans whose crests have different winds would otherwise ask for each other without end."""
         if not heights_msl_m:
             return None
-        we, wn = wind_direction(heights_msl_m, east_ms, north_ms, ground_msl_m)
+        if self.aim_msl_m is None:
+            we, wn = wind_direction(heights_msl_m, east_ms, north_ms, ground_msl_m)
+        else:
+            we, wn = (wa.interpolate(self.aim_msl_m, heights_msl_m, v) for v in (east_ms, north_ms))
         if math.hypot(we, wn) < SURVEY_MIN_KT * KT_TO_MS:
             self.no_plan = "calm"
             return None
-        p = self.plan
+        p, aim = self.plan, None
         if p is not None:
             far = p.frame.distance_to_origin(lat, lon) > REPLAN_M
             turn = abs((math.degrees(math.atan2(we, wn)) - p.bearing_deg + 180.0) % 360.0 - 180.0)
-            if not far and turn < REPLAN_DEG:
-                return None
-        plan = Plan(self.next_plan_id, lat, lon, we, wn)
+            if not far:
+                if turn < REPLAN_DEG:
+                    return None
+                aim = self.aim_msl_m
+        plan = Plan(self.next_plan_id, lat, lon, we, wn, aim)
         self.next_plan_id += 1
         self.no_plan = None
         return plan
@@ -468,6 +511,7 @@ class TerrainWave:
             strip.set_lee(self.ref_msl_m)
         upwind = int(round(-plan.x0 / STRIP_DX_M))
         self.crest_msl_m = max(max(s.h_trap[:upwind + 1]) for s in valid)
+        self.aim_msl_m = self.crest_msl_m if plan.aim_msl_m is None else plan.aim_msl_m
         self._air_key = None
         if self._air_in is not None:
             self.set_air(*self._air_in)
@@ -576,7 +620,8 @@ class TerrainWave:
         return "no wave"
 
     def layer_top_msl_m(self):
-        top = self.shape.top_m if self.shape is not None else (self.depth_m or 3000.0)
+        """As `Wave.layer_top_msl_m`."""
+        top = self.shape.duct_m if self.shape is not None else (self.depth_m or 3000.0)
         return self.ref_msl_m + top
 
     def position(self, lat, lon):

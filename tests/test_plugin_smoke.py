@@ -6021,3 +6021,87 @@ def test_a_wind_that_comes_after_the_first_frame_gives_the_same_slopes_as_one_al
     data["sim/weather/aircraft/wind_now_x_msc"] = 9.0
     fly_on(pi, data, 5)
     assert pi.injector._slopes_made == made
+
+
+# --- Neon's audit of 2.12.1, 2026-12-23 ----------------------------------------------------------
+
+def test_the_lens_is_fed_by_the_skys_clock_not_the_walls(plugin, monkeypatch):
+    """Paused, the wall's clock used its filling up; sped up, it was fed five times too much and then
+    rested for longer than its particles live."""
+    from xp_gliding.adapter.lenticular import FILL_RATE, FILL_S, REST_S
+    pi, xp, data = plugin
+    lens_flight(pi, xp, data)
+
+    def rates(seconds):
+        data["sim/time/zulu_time_sec"] += seconds
+        pi.next_lens = 0.0
+        frame(pi, data)
+        return {lens.rate for lens in pi.lens.lenses}
+    clock = time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: clock + 60.0)  # a minute's pause
+    assert rates(0.0) == {FILL_RATE}
+    assert rates(FILL_S + 0.5) == {0.0}
+    assert rates(REST_S) == {1.0}
+    assert len(pi.lens.lenses) == 3 and rates(-30.0) == {1.0}  # the clock moved back: they stand, fed
+
+
+def test_a_jump_on_the_map_takes_its_wind_before_its_sky_and_once(plugin):
+    """The new place's wind was read, its sky made and then both told of a new flight again."""
+    pi, xp, data = plugin
+    blow(data, 20.0)
+    fly_on(pi, data, 90)
+    data["sim/flightmodel/position/latitude"] += 1.0
+    blow(data, 20.0, 0.0)
+    pi.next_lean = float("inf")
+    slow_frame(pi, data, 1.0)
+    assert pi.injector.jumped and pi.next_lean == 0.0
+    assert pi.injector.wind_msl is not None and not pi.injector._new_flight
+    assert [p.axis_deg for p in pi.injector.field.streets.plans] == [0.0]
+
+
+def test_a_jump_on_the_map_drops_the_ground_being_probed_for_the_wave_where_it_was(plugin):
+    pi, xp, data = plugin
+    data["sim/weather/aircraft/wind_speed_kts"] = [30.0] * 13
+    data["sim/weather/aircraft/wind_direction_degt"] = [250.0] * 13
+    pi.settings.wave_terrain, pi.settings.wave_ms = True, 3.0
+    frame(pi, data)
+    first = pi.wave_survey
+    assert first is not None and not first.done
+    data["sim/flightmodel/position/latitude"] += 1.0
+    slow_frame(pi, data, 1.0)
+    pi.next_lean = 0.0
+    frame(pi, data)
+    here = pi.wave_survey.plan if pi.wave_survey is not None else pi.injector.terrain_wave.plan
+    assert here.lat == pytest.approx(data["sim/flightmodel/position/latitude"], abs=1e-6)
+
+
+@pytest.mark.parametrize("step", [-60.0, 90.0])
+def test_the_clock_moved_a_little_keeps_the_slopes_sky_and_the_airs_past(plugin, step):
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    data["sim/weather/aircraft/wind_now_x_msc"] = 6.0
+    blow(data, 6.0 / 0.514444)
+    fly_on(pi, data, 600, 2)
+    field, notes = pi.injector.field, len(pi.injector.track._t)
+    slow_frame(pi, data, step)
+    t = pi.injector._last_place[0]
+    assert pi.injector.field is field and len(pi.injector.track._t) > 0.8 * notes
+    assert all(th.birth <= t for _, _, th in field._sources_up.values() if th is not None)
+
+
+@pytest.mark.parametrize("message", ["MSG_AIRPORT_LOADED", "MSG_PLANE_LOADED"])
+def test_a_flight_begun_again_asks_again_for_the_ground_that_did_not_answer(plugin, monkeypatch, message):
+    from xp_gliding.engine import slopes
+    monkeypatch.setattr(slopes, "GIVE_UP_S", 0.0)
+    pi, xp, data = plugin
+    hills(xp, data)
+    ground = xp.ground
+    xp.ground = lambda lat, lon: None if lon > -103.2 else ground(lat, lon)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    fly_on(pi, data, 2)
+    assert dataref(xp, "slopes/ground_missed") > 0
+    xp.ground = ground
+    pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
+    fly_on(pi, data, 2)
+    assert dataref(xp, "slopes/ground_missed") == 0 and slope_places(pi)

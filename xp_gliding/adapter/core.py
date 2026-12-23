@@ -719,6 +719,13 @@ class Injector:
         self.track.note(s.sky_t_s, self.drift, s.lat)
         return True
 
+    def forget_past(self):
+        """A flight begun again, with this glider or another: the air's past was the last one's, and
+        ground that did not answer then may answer now."""
+        self.track.restart()
+        if self.ground.given_up:
+            self.ground = Ground()
+
     def _new_streets(self, s, cycle):
         """The streets of a sky that begins here and now: they do not depend on the flight before,
         so two flights in one wind have the same lines."""

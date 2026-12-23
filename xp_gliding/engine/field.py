@@ -814,6 +814,12 @@ class ThermalField:
 
     def _follow_source(self, source, settled, t):
         up = self._sources_up.get(source.key)
+        if up is not None and up[2] is not None and up[2].birth > t:
+            # Still to be born: the clock was moved back. Its source starts over from this time.
+            self._take_down(source.key)
+            del self._sources_up[source.key]
+            self._follow_source(source, settled, t)
+            return True
         number = self.slopes.number_at(self.config, source, settled)
         if up is not None and (number == up[:2] or number is None):
             if number is None and up[2] is not None and up[2].death <= t:

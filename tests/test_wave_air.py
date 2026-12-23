@@ -348,3 +348,44 @@ def test_the_ridges_weather_wave_needs_stable_air_too():
         assert not wave.active and "not stable" in wave.describe()
         wave.set_weather(None, heights, east, north)
         assert wave.active and wave.stable == 1.0
+
+
+# --- the shape far up in the decay, and the top of the duct (Neon's audit, 2026-12-23) -----------
+
+def under_an_inversion(warmer_k, jet_ms):
+    """The air of a strong inversion at 1500-2250 m under a wind growing to a jet at 10 km."""
+    low = 288.15 - 0.0065 * 1500.0
+    temps = [0.0, 1500.0, 2250.0, 11000.0], [288.15, low, low + warmer_k, low + warmer_k - 0.0065 * 8750.0]
+    return wa.trapping(wa.air_from_weather(0.0, temps, [0.0, 1500.0, 10000.0], [5.5, 5.5, jet_ms]))
+
+
+@pytest.mark.parametrize("warmer_k, jet_ms", [(4.0, 30.0), (10.0, 50.0), (14.0, 50.0), (18.0, 30.0), (25.0, 30.0)])
+def test_the_shape_dies_out_over_the_duct_however_deep_the_air_it_decays_in(warmer_k, jet_ms):
+    """Carried up from the ground alone, the rounding grew into sink or a second peak at 10 km."""
+    cut = under_an_inversion(warmer_k, jet_ms)
+    k = wa.layered_mode(cut)
+    shape = wa.LayeredShape(cut, k)
+    decay = sum(math.sqrt(-q) * wa.LAYER_M for q in shape.q[:-1] if q < 0.0)
+    assert decay > 20.0
+    up = [shape.at(z) for z in range(0, int(shape.top_m) + 1000, 50)]
+    peak = up.index(max(up))
+    assert max(up) == pytest.approx(1.0, abs=0.02) and min(up) >= 0.0
+    assert all(a >= b for a, b in zip(up[peak:], up[peak + 1:]))
+    assert shape.at(shape.top_m) < 1e-6
+
+
+def test_the_duct_ends_at_the_turning_point_as_stage_ones_lower_layer_does():
+    r = wv.SIERRA_BISHOP
+    k, m, mu = wv.trapped_mode(r.l_lower, r.l_upper, r.depth_m)
+    shape = wa.LayeredShape(wa.two_layers(r.depth_m, r.l_lower, r.l_upper), k)
+    assert shape.duct_m == pytest.approx(r.depth_m, abs=0.5 * wa.LAYER_M)
+    heights = [ft * 0.3048 for ft in (5000, 12000, 30000)]
+    tops = []
+    for aloft in range(600, 700, 5):  # tenths of a knot: X-Plane's weather changing slowly
+        wind = [v * 0.514444 for v in (10.0, 25.0, 0.1 * aloft)]
+        cut = wa.trapping(wa.air_from_weather(1250.0, wa.isa_table(), heights, wind, crest_msl_m=3800.0))
+        shape = wa.LayeredShape(cut, wa.layered_mode(cut))
+        assert 0.65 < shape.at(shape.duct_m) < 0.8
+        assert shape.top_m > shape.duct_m + 2000.0 and shape.at(shape.top_m) < 0.25  # the lenses' place before
+        tops.append(shape.duct_m)
+    assert max(abs(a - b) for a, b in zip(tops, tops[1:])) < 25.0  # no hop of a whole layer

@@ -1197,7 +1197,7 @@ class PythonInterface:
                 self.new_wind()
                 # The slopes' thermals were worked out in the last flight's wind: they are made
                 # again, at once, as there is no sky being flown to keep meanwhile.
-                self.injector.track.restart()
+                self.injector.forget_past()
                 if self.injector.slopes_on:
                     self.injector.reset_field()
             self.guard.renew()  # maybe a new weather and its own thermal rate
@@ -1360,7 +1360,7 @@ class PythonInterface:
         self.clouds.clear()  # a new flight: X-Plane may have dropped the particles
         self.forget_cloud_map()  # and X-Plane's clouds are another flight's
         self.injector.drift.reset()  # and the sky starts where the field drew it
-        self.injector.track.restart()  # so the drift's past is another sky's
+        self.injector.forget_past()  # so the drift's past is another sky's
         self.injector.reset_field()  # which ground each thermal was born over depends on that
         self.new_wind()
         self.injector.weather.reset(time.monotonic())  # a new flight, maybe a new day
@@ -2622,6 +2622,8 @@ class PythonInterface:
             jumped = self.injector.will_jump(s) and not self.just_placed(now)
             if jumped:
                 self.forget_cloud_map()  # a reload makes other clouds (E2): read them again
+                self.wave_survey, self.wave_survey_status.left = None, 0  # the last place's
+                self.new_wind()  # before the new sky is made, which takes its wind just below
             elif (st.weather_base_enabled or st.xpsky_level) and self.injector.weather.due(now):
                 self.read_weather(s, now)
             if self.injector.streets_on and (jumped or self.injector.wind_msl is None):
@@ -2633,7 +2635,6 @@ class PythonInterface:
             if jumped:
                 self.injector.weather.reset(now)  # a new place or time: read its weather
                 self.hud.reset_instruments()  # and the vario's average starts over
-                self.new_wind()
             elif st.xpsky_level and not self.weather_changed(now):
                 self.follow_rate()
                 if st.thermals_enabled:
@@ -2679,7 +2680,7 @@ class PythonInterface:
             self.markers.update_wave(self.injector.wave, st.wave_ms, s, s.msl_m, self.injector.wave_handover)
         elif lens and now >= self.next_lens:
             self.next_lens = now + SLOW_PERIOD_S
-            self.lens.update(self.injector.wave, self.injector.wave_handover, s, st.wave_ms, now)
+            self.lens.update(self.injector.wave, self.injector.wave_handover, s, st.wave_ms, s.sky_t_s)
         elif overview and now >= self.next_overview:
             self.next_overview = now + sky_overview.PERIOD_S
             self.update_overview(s, thermals_seen, wave_marks, st.wave_ms)

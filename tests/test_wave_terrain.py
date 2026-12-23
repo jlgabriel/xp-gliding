@@ -903,3 +903,109 @@ def test_one_lens_a_band_on_bishops_terrain():
     again = sites_for(wave, None, lat2, lon2, 3.0, sites)
     assert [i for i, _ in again][:len(sites)] == list(range(len(sites)))
     assert [site for _, site in again][:len(sites)] == sites
+
+
+# --- Neon's audit of 2.12.1, 2026-12-23 ----------------------------------------------------------
+
+def wind_from(deg, knots_at_feet):
+    to = math.radians(deg + 180.0)
+    kt = [v for _, v in knots_at_feet]
+    return ([ft * 0.3048 for ft, _ in knots_at_feet], [v * wv.KT_TO_MS * math.sin(to) for v in kt],
+            [v * wv.KT_TO_MS * math.cos(to) for v in kt])
+
+
+J_WIND = ((5000, 10), (8000, 18), (11000, 26), (13000, 32), (16000, 38), (20000, 44), (25000, 50))
+
+
+@pytest.mark.parametrize("day", [((5000, 10), (13000, 25), (25000, 50)), ((5000, 10), (12000, 25), (30000, 65))])
+@pytest.mark.parametrize("peak_ms", [2.0, 3.0])
+@pytest.mark.parametrize("terrain", [False, True])
+def test_the_weathers_wave_has_its_lenses_where_it_still_lifts(day, peak_ms, terrain):
+    """They were put at the top of the layers, 7.5 to 9 km up by the jet, where nothing lifts 0.5 m/s:
+    none on a classic wave day."""
+    from xp_gliding.adapter.lenticular import CLEARANCE_M, sites_for
+    lat, lon, winds = 37.35, -118.45, wind_from(250.0, day)
+    if terrain:
+        wave = wt.TerrainWave()
+        surveyed(wave, lat, lon, grid_ground("bishop"), winds=winds, from_weather=True)
+    else:
+        wave = wv.Wave(wv.SIERRA_BISHOP)
+        wave.set_weather(None, *winds)
+    assert wave.kind == "trapped"
+    found = [site for _, site in sites_for(wave, None, lat, lon, peak_ms)]
+    assert len(found) >= 2
+    assert all(wave.crest_msl_m + CLEARANCE_M <= site.msl_m < 6000.0 for site in found) if terrain else True
+
+
+@pytest.mark.parametrize("from_deg", [230.0, 250.0, 270.0])
+def test_a_higher_range_ahead_does_not_hide_the_bands_over_the_valley(from_deg):
+    """The White Mountains, east of the valley and higher than the Sierra: over Chalfant Valley half
+    the strips, the glider's own too, took them for the range whose lee is marked."""
+    ground = grid_ground("bishop")
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.55, -118.35, ground, winds=wind_from(from_deg, J_WIND))
+    centre = int(wt.UPWIND_M / wt.STRIP_DX_M)
+    ahead = [s for s in wave.strips if max(s.h_trap[centre:]) > max(s.h_trap[:centre])]
+    assert len(ahead) >= 4
+    assert all(s.crest_i < s.lee_i < centre for s in wave.strips)
+    marked = {j for (_, j, _), _, _, _ in wave.band_marks(0.0, 4500.0, 3.0, 0.0)}
+    assert len(marked) == 2 * wt.BAND_SIDE_STRIPS + 1
+
+
+def test_short_of_the_crest_the_bands_over_the_range_stay_unmarked():
+    """Over the Sierra's plateau the highest ground upwind is the plateau's own, and a canyon in it is
+    no valley: the marks still wait for the face behind the crest ahead (the flight of 2026-12-12)."""
+    def ground(lat, lon):  # a plateau, a canyon 3 km wide in it, the crest, its face, the valley
+        x = LocalFrame(37.35, -118.8).to_enu(lat, lon)[0]
+        if x < -40e3 or x > 15e3:
+            return 1200.0
+        if -10e3 < x < -7e3:
+            return 1500.0
+        return 3000.0 if x < 6e3 else 3900.0 if x < 10e3 else 3900.0 - 0.54 * (x - 10e3)
+    wave = wt.TerrainWave()
+    surveyed(wave, 37.35, -118.8, ground)
+    for strip in wave.strips:
+        assert strip.x_at(strip.crest_i) > 5e3 and strip.x_at(strip.lee_i) > 10e3
+
+
+def sheared(turn_deg):
+    """A valley's own wind to 2800 m, and from 3800 m one from the west, turn_deg to its right."""
+    to = math.radians(90.0 - turn_deg)
+    return ([0.0, 2800.0, 3800.0, 9000.0], [11.3 * math.sin(to)] * 2 + [12.9] * 2, [11.3 * math.cos(to)] * 2 + [0.0] * 2)
+
+
+def test_a_valleys_own_wind_does_not_keep_the_wave_off():
+    """The lines followed the mean wind of the first 5 km: 37 degrees off the crest's here, over the 30
+    that end the wave, and no other plan was ever asked for."""
+    def ridge(lat, lon):
+        x = LocalFrame(-33.0, -70.0).to_enu(lat, lon)[0]
+        return 1000.0 + 3000.0 * math.exp(-((x + 15e3) / 8e3) ** 2)
+    winds = sheared(90.0)
+    wave = wt.TerrainWave()
+    surveyed(wave, -33.0, -70.0, ridge, winds=winds)
+    assert wave.angle_deg > wv.MAX_ANGLE_DEG and not wave.active
+    plan = surveyed(wave, -33.0, -70.0, ridge, winds=winds)  # another plan, by the crest's wind
+    assert plan.bearing_deg == pytest.approx(90.0, abs=1.0)
+    assert wave.active and wave.angle_deg < 1.0
+    assert wave.wants_plan(-33.0, -70.0, 1000.0, *winds) is None
+
+
+def test_two_plans_with_crests_in_different_winds_do_not_ask_for_each_other():
+    """The wind turns with height by the crest, and each plan finds another crest: one more plan, and
+    then the lines stay, whatever crest it found, until the glider is elsewhere."""
+    winds = ([0.0, 2000.0, 4000.0, 9000.0], [0.0, 0.0, 15.0, 15.0], [15.0, 15.0, 0.0, 0.0])
+    wave = wt.TerrainWave()
+    crests = iter([3900.0, 2500.0] * 5)
+    made = 0
+    for _ in range(6):
+        plan = wave.wants_plan(-33.0, -70.0, 500.0, *winds)
+        if plan is None:
+            break
+        made += 1
+        height = next(crests)
+        heights = [height if 60 <= i <= 70 else 500.0 for i in range(plan.count)]
+        wave.set_terrain(plan, [wt.Strip(offset, plan.x0, heights) for offset in plan.offsets])
+        wave.set_air(None, *winds, False)
+    assert made == 2
+    there = wave.wants_plan(-33.0, -69.85, 500.0, *winds)  # 14 km on
+    assert there is not None and there.aim_msl_m is None

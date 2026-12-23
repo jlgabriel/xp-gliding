@@ -273,9 +273,18 @@ class LayeredShape:
     the last the decay. `air` as `trapping` cuts it, the same as for `layered_mode`; its critical
     level, if any, fades the shape out under it as the rising wave's (the exponential tail would
     otherwise lift through it: ChatGPT's review, 2026-12-11). `at(z)` costs one layer's cosine and
-    sine (or exponentials)."""
+    sine (or exponentials).
 
-    __slots__ = ("k", "bottoms", "q", "w0", "dw0", "mu", "scale", "top_m", "even_m", "ceiling_m")
+    The mode is carried up from the ground and down from the top, and the two are joined where they
+    agree best. Carried up alone through a deep stretch where it decays, the rounding grows as the mode
+    falls: under a strong inversion with a jet at 10 km the shape came back at the top, 0.2 of its peak
+    or as much sink (Neon's audit, 2026-12-23). Carried down there, the mode grows and the error falls.
+
+    duct_m: the top of the air that holds the wave, the turning point over its peak, where l falls to
+    k and the mode starts to decay: the depth of stage 1's lower layer. top_m, the top of the layers,
+    is where `trapping` cut them, by the jet's core, kilometres up in the decay."""
+
+    __slots__ = ("k", "bottoms", "q", "w0", "dw0", "mu", "scale", "top_m", "duct_m", "even_m", "ceiling_m")
 
     def __init__(self, air, k):
         self.k = k
@@ -283,15 +292,22 @@ class LayeredShape:
         self.bottoms = air.bottoms
         self.q = [l2 - k2 for l2 in air.l2]
         self.mu = math.sqrt(max(-self.q[-1], 0.0))
-        w0, dw0 = [], []
-        w, dw = 0.0, 1.0
-        b = self.bottoms
-        for i in range(len(b)):
-            w0.append(w)
-            dw0.append(dw)
-            if i + 1 < len(b):
-                w, dw = _step(w, dw, self.q[i], b[i + 1] - b[i], scaled=False)
-        self.w0, self.dw0 = w0, dw0
+        b, q = self.bottoms, self.q
+        up, down = [(0.0, 1.0)], [(1.0, -self.mu)]
+        for i in range(len(b) - 1):
+            up.append(_step(*up[-1], q[i], b[i + 1] - b[i], scaled=False))
+        for i in range(len(b) - 2, -1, -1):
+            down.append(_step(*down[-1], q[i], b[i] - b[i + 1], scaled=False))
+        down.reverse()
+
+        def apart(i):  # the sine of the angle between the two at a layer's bottom, as (k w, w')
+            (w, dw), (v, dv) = up[i], down[i]
+            return abs(k * (w * dv - dw * v)) / (math.hypot(k * w, dw) * math.hypot(k * v, dv))
+        join = min(range(len(b)), key=apart)
+        (w, dw), (v, dv) = up[join], down[join]
+        size = (k2 * w * v + dw * dv) / (k2 * v * v + dv * dv)
+        both = up[:join] + [(size * v, size * dv) for v, dv in down[join:]]
+        self.w0, self.dw0 = [w for w, _ in both], [dw for _, dw in both]
         self.top_m = b[-1]
         steps = [b[i + 1] - b[i] for i in range(len(b) - 1)]
         self.even_m = steps[0] if steps and all(abs(s - steps[0]) < 1e-6 for s in steps) else 0.0
@@ -300,17 +316,29 @@ class LayeredShape:
         # (mu -> 0) the search ran for kilometres and took 118 ms (ChatGPT's review, 2026-12-11).
         self.scale = 1.0
         self.ceiling_m = None
-        peak, n = 0.0, 1
+        peak, peak_m, n = 0.0, 0.0, 1
         while n * NORM_STEP_M < self.top_m:
             v = self.at(n * NORM_STEP_M)
             if abs(v) > abs(peak):
-                peak = v
+                peak, peak_m = v, n * NORM_STEP_M
             n += 1
         v = self.at(self.top_m)
         if abs(v) > abs(peak):
-            peak = v
+            peak, peak_m = v, self.top_m
         self.scale = 1.0 / peak if peak != 0.0 else 0.0
         self.ceiling_m = air.ceiling_m
+        self.duct_m = self._turning(peak_m)
+
+    def _turning(self, peak_m):
+        """The turning point over the peak: where l^2 - k^2 falls through 0, between the middles of the
+        two layers it does so in, so that it moves smoothly as the weather changes and not a layer at
+        a time."""
+        b, q = self.bottoms, self.q
+        i = next((i for i in range(self._layer(peak_m) + 1, len(b)) if q[i] <= 0.0), None)
+        if i is None or q[i - 1] <= 0.0:
+            return self.top_m
+        half = 0.5 * min(b[i] - b[i - 1], LAYER_M)
+        return b[i] - half + 2.0 * half * q[i - 1] / (q[i - 1] - q[i])
 
     def _layer(self, z):
         b = self.bottoms

@@ -416,10 +416,11 @@ class Wave:
         self.across_ms = self.angle_deg = 0.0
 
     def layer_top_msl_m(self):
-        """The top of the air the wave is trapped in (MSL), where the band marks' columns reach: the
-        weather's cut layers, or stage 1's lower layer; the rising wave's, stage 1's too."""
+        """The top of the air the wave is trapped in (MSL), where the band marks' columns reach and the
+        lenses stand: in the weather's air the turning point over the mode's peak, or stage 1's lower
+        layer; the rising wave's, stage 1's too."""
         r = self.ridge
-        top = self.shape.top_m if self.shape is not None else r.depth_m
+        top = self.shape.duct_m if self.shape is not None else r.depth_m
         return r.ref_msl_m + top
 
     def position(self, lat, lon):

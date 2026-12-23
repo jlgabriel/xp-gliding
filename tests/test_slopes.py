@@ -452,3 +452,59 @@ def test_not_with_areas_nor_without_the_sun():
         config_of(slopes, areas=True)
     dark = f.FieldConfig(seed=1, day=DAY, sky=WIDE, range_m=5000.0, slopes=slopes)
     assert f.ThermalField(dark, LocalFrame(LAT, LON)).slopes is None
+
+
+# --- the clock moved by hand, less than makes another sky (Neon's audit, 2026-12-23) -------------
+
+def test_the_track_outlasts_every_step_of_the_clock_that_keeps_the_sky():
+    from xp_gliding.adapter.clouds import JUMP_S
+    assert sl.GAP_S > JUMP_S
+
+
+@pytest.mark.parametrize("step", [-119.0, -60.0, -1.0, 61.0, 90.0, 119.0])
+def test_a_step_of_the_clock_keeps_the_airs_past_and_leaves_no_thermal_still_to_be_born(step):
+    slopes = sl.SunnySlopes(1, DAY, hills())
+    drift, track = AirDrift(), slopes.track
+    field = None
+    for k in range(901):
+        t = MORNING + k
+        drift.advance(6.0, 0.0, LAT, t)
+        track.note(t, drift, LAT)
+        if field is None:
+            field = make(slopes, t)
+        field.update(t, *drift.to_air(LAT, LON))
+    past = [track.offset(MORNING + k) for k in range(0, 700, 50)]
+    t += step
+    drift.advance(6.0, 0.0, LAT, t)
+    track.note(t, drift, LAT)
+    air = drift.to_air(LAT, LON)
+    field.update(t, *air)
+    assert track.settled(t) == t and track._t == sorted(track._t)
+    assert [track.offset(MORNING + k) for k in range(0, 700, 50)] == past
+    up = [th for _, _, th in field._sources_up.values() if th is not None]
+    assert len(up) > 20 and all(th.birth <= t for th in up)
+    # Its sources send up what they would in a sky made now, but for those already alive.
+    again = make(slopes, t, lat=air[0], lon=air[1])
+    new = {key: numbers(th) for key, (_, _, th) in again._sources_up.items() if th is not None}
+    old = {key: numbers(th) for key, (_, _, th) in field._sources_up.items() if th is not None and th.death > t}
+    assert {key: old.get(key) for key in new} == new
+
+
+def test_a_longer_step_is_another_flight():
+    drift, track = AirDrift(), sl.Track()
+    for t in (MORNING, MORNING + 10.0, MORNING + 11.0 + sl.GAP_S):
+        track.note(t, drift, LAT)
+    assert track._t == [MORNING + 11.0 + sl.GAP_S]
+
+
+def test_water_is_asked_for_at_a_longitude_that_exists(monkeypatch):
+    """By the antimeridian a birth's place could be asked for at 180.001."""
+    monkeypatch.setattr(sl, "RADIUS_M", 2000.0)  # so that many cross it
+    asked = []
+    lon = 179.999
+    slopes = sl.SunnySlopes(1, DAY, ground_of(lambda la, lo: ridges(la, lo if lo > 0.0 else lo + 360.0), lon=lon),
+                            is_wet=lambda la, lo: asked.append(lo) or False)
+    noon = 18.0 * 3600.0
+    for hour in range(-6, 7, 2):
+        make(slopes, t=noon + 3600.0 * hour, lon=lon)
+    assert asked and any(lo < 0.0 for lo in asked) and all(-180.0 <= lo <= 180.0 for lo in asked)

@@ -71,7 +71,7 @@ GIVE_UP_S = 10.0  # for this long: then it counts as flat
 
 NOTE_S = 2.0  # the air's offset is noted this often
 KEEP_S = 6.0 * 3600.0  # and kept this long: a source's cycle asks for the wind of each of its births
-GAP_S = 60.0  # a longer step between notes is another flight
+GAP_S = 180.0  # a longer step between notes is another flight: more than the adapter's JUMP_S, past which it makes the sky again
 DAWN_STEP_S = 900.0
 
 
@@ -248,13 +248,20 @@ class Track:
         self._notes.clear()
 
     def note(self, t, drift, lat):
-        """The offset at sky time t, with the glider at latitude lat. Every frame is welcome."""
+        """The offset at sky time t, with the glider at latitude lat. Every frame is welcome.
+
+        The clock moved a little by hand, up to GAP_S either way, is the same flight and the sky goes
+        on, so its past is kept: back, all but the notes still to come. Forgetting it there left the
+        sky as it was with no past to place its next thermals by (Neon's audit, 2026-12-23)."""
         if self._t:
             step = t - self._t[-1]
             if 0.0 <= step < NOTE_S:
                 return
-            if not 0.0 <= step <= GAP_S:  # another flight, or the clock was moved
+            if abs(step) > GAP_S:  # another flight
                 self.restart()
+            elif step < 0.0:
+                ahead = bisect.bisect_left(self._t, t)
+                del self._t[ahead:], self._notes[ahead:]
         m, n = radii_of_curvature(lat)
         self._t.append(t)
         self._notes.append((drift.dlat_deg, drift.dlon_deg, math.degrees(drift.wind_n_ms / m),
@@ -467,7 +474,7 @@ class SunnySlopes:
         m, n = radii_of_curvature(source.lat)
         r, a = RADIUS_M * math.sqrt(rng.uniform()), 2.0 * math.pi * rng.uniform()
         lat = source.lat + math.degrees(r * math.cos(a) / m)
-        lon = source.lon + math.degrees(r * math.sin(a) / (n * math.cos(math.radians(source.lat))))
+        lon = wrap_lon_deg(source.lon + math.degrees(r * math.sin(a) / (n * math.cos(math.radians(source.lat)))))
         if self.is_wet is not None and self.is_wet(lat, lon):
             return None
         lat, lon = self.track.to_air(lat, lon, birth)
