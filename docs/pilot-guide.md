@@ -64,6 +64,10 @@ In a firm wind the thermals line up along it, and their clouds stand in rows: cl
 
 **When there are streets.** They need wind: none under 8 kt, loose ones around 13, full ones from 18 kt, taking the average from 300 m above the ground up to the clouds' base. Its direction must hold with height: where it turns more than 20 degrees from that average they weaken, and at 45 there are none. With X-Plane's manual weather, set one wind layer of 15 to 20 kt. Fly in the early afternoon. The rows run along the wind, on average 2.8 times as far apart as the thermals are deep: 5.6 km on a 2000 m day.
 
+![Two maps of the air's vertical speed 1000 m above the plain at Hobbs, 24 km across, north up. Calm: thermals scattered everywhere over air that sinks a little. With 20 kt from the west: most of the same thermals stand in four bands of rising air that run from west to east, with blue bands of sinking air between them, and two of the bands have a gap](images/street-map.jpg)
+
+The same sky without wind and with 20 kt from the west, worked out by the plugin's own engine. Warm colours rise, blue ones sink, and each dark dot is a thermal with a cumulus. The wind gathers the thermals into rows and puts the sink between them.
+
 ![The view from above over the same plain, north up, with 20 kt of wind from the west: two rows of cumulus run from left to right across the picture, the glider's mark between them, and a gap in the lower row on the right](images/street-above.jpg)
 
 **How to fly one,** if you never have:
