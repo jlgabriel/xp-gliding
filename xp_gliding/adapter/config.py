@@ -38,6 +38,9 @@ DEFAULTS = {
     # Thermal streets (engine/streets.py): with a firm wind the thermals line up along it, with sink
     # between the lines. On since flown by hand (2026-12-22): in light wind there are none.
     "streets_enabled": True,
+    # Sunny slopes (engine/slopes.py), on trial: on a blue day in the hills, part of the thermals come
+    # from fixed places on the slopes in the sun. It needs the daily cycle, and not the areas.
+    "slopes_enabled": False,
     "roll_enabled": True,  # gust roll moment from the spanwise lift gradient
     # The wing feel: the roll moment from the thermal's spanwise gradient times this. 1 is the
     # physics, about 3 degrees of bank across a thermal's edge, which a pilot feels in a real glider

@@ -36,15 +36,33 @@ def sun_elevation_deg(lat, lon, day, utc_s):
     """
     g = _fractional_year(day, utc_s)
     eqtime_min = _eqtime_min(g)
-    decl = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g)
-            - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
-            - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+    decl = _declination(g)
     solar_min = (utc_s / 60.0 + eqtime_min + 4.0 * lon) % 1440.0
     hour_angle = math.radians(solar_min / 4.0 - 180.0)
     phi = math.radians(lat)
     cos_zenith = (math.sin(phi) * math.sin(decl)
                   + math.cos(phi) * math.cos(decl) * math.cos(hour_angle))
     return 90.0 - math.degrees(math.acos(min(max(cos_zenith, -1.0), 1.0)))
+
+
+def direction(lat, lon, day, utc_s):
+    """Toward the sun from (lat, lon): (east, north, up), a unit vector. The same series as
+    `sun_elevation_deg`, whose sine is the last."""
+    g = _fractional_year(day, utc_s)
+    decl = _declination(g)
+    hour_angle = math.radians((utc_s / 60.0 + _eqtime_min(g) + 4.0 * lon) % 1440.0 / 4.0 - 180.0)
+    phi = math.radians(lat)
+    sin_phi, cos_phi, sin_d, cos_d = math.sin(phi), math.cos(phi), math.sin(decl), math.cos(decl)
+    cos_h = math.cos(hour_angle)
+    return (-cos_d * math.sin(hour_angle), cos_phi * sin_d - sin_phi * cos_d * cos_h,
+            sin_phi * sin_d + cos_phi * cos_d * cos_h)
+
+
+def _declination(g):
+    """NOAA's solar declination (radians) at the fractional year g."""
+    return (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g)
+            - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
+            - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
 
 
 def _fractional_year(day, utc_s):

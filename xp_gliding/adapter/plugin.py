@@ -148,6 +148,9 @@ MAP_BUILD_BUDGET_S = 0.003
 # The ground under the wave over the terrain is probed this many points a frame (`WaveSurvey`): a
 # plan's 2211 in about a second at 60 fps, its cost published in wave/survey_us_max.
 WAVE_PROBES_PER_FRAME = 40
+# The ground under the sunny slopes (engine/slopes.py), as many points a frame, two probes each: a tile
+# at least, 36 of them. All at once at the start of a flight, before there is a sky to fly.
+SLOPE_POINTS_PER_FRAME = 40
 PROBES_PER_FRAME = 12  # X-Plane's cloud asked at most this often a frame ahead (about 1.2 ms)
 PROBE_AHEAD_M = 5000.0  # ahead: the thermals this far beyond the field's range, half a slot early
 MAX_RESTARTS = 3  # errors in the flight loop after which it is not started again
@@ -251,6 +254,14 @@ DATAREFS = (
     ("streets/spacing_m", "injector", "street_spacing_m", "f", 0),
     ("streets/here", "injector", "street_here", "f", 0),
     ("streets/wave", "injector", "street_wave", "f", 0),
+    # Sunny slopes (engine/slopes.py): the tick, whether they are in the sky (a blue day), their thermals
+    # alive, the ground's tiles still to read, its points that never answered, and the slowest reading.
+    ("slopes_enabled", "settings", "slopes_enabled", "i", 1),
+    ("slopes/active", "injector", "slopes_on", "i", 0),
+    ("slopes/alive", "injector", "slopes_alive", "i", 0),
+    ("slopes/ground_left", "injector", "ground_left", "i", 0),
+    ("slopes/ground_missed", "injector", "ground.given_up", "i", 0),
+    ("slopes/ground_us_max", "injector", "ground_us_max", "f", 1),
     ("wind/e_ms", "injector", "drift.wind_e_ms", "f", 0),  # the wind that carries the sky
     ("wind/n_ms", "injector", "drift.wind_n_ms", "f", 0),
     ("wind/dlat_deg", "injector", "drift.dlat_deg", "f", 0),  # the sky's offset from the ground
@@ -775,6 +786,8 @@ class PythonInterface:
                                lambda text: print(f"{TAG} {text}"))
         self.next_lens = 0.0
         self.injector.is_wet = self.clouds.sky.is_wet  # one probe for both
+        self.injector.ground_at = self.clouds.sky.ground_at
+        self.ground_missed = 0  # of the sunny slopes' ground, as last told in the log
         self.injector.heights = self.clouds.heights
         self.hotspots_folder = os.path.join(folder, "hotspots")
         self.hotspot_files = self.find_hotspot_files()
@@ -864,6 +877,9 @@ class PythonInterface:
             (xp.createCommand("xp_gliding/streets/toggle",
                               "XP-Gliding: thermal streets in a firm wind on/off"),
              self.on_toggle, "streets_enabled", "Streets in wind"),
+            (xp.createCommand("xp_gliding/slopes/toggle",
+                              "XP-Gliding: more thermals from the slopes in the sun, on a blue day, on/off"),
+             self.on_toggle, "slopes_enabled", "Sunny slopes, blue days only (trial)"),
             (xp.createCommand("xp_gliding/lean/toggle", "XP-Gliding: thermals lean with the wind on/off"),
              self.on_toggle, "lean_enabled", "Thermals lean with the wind"),
             (xp.createCommand("xp_gliding/wind/clouds/toggle",
@@ -1013,7 +1029,7 @@ class PythonInterface:
             self.day_items.append(chooser(menu, attr))
         self.zi_item = self.day_items[-1]
         chooser(menu, "seed")
-        for attr in ("sun_enabled", "areas_enabled", "wind_enabled", "streets_enabled"):
+        for attr in ("sun_enabled", "areas_enabled", "wind_enabled", "streets_enabled", "slopes_enabled"):
             switch(menu, attr)
         chooser(menu, "roll_gain")
         chooser(menu, "marker_ring")  # set once: out of the top since 2.8.2
@@ -2623,11 +2639,17 @@ class PythonInterface:
                 if self.sky_zi_m is not None:
                     self.clouds.clear()
                 self.sky_zi_m = zi
+            missed = self.injector.ground.given_up
+            if missed > self.ground_missed:
+                print(f"{TAG} sunny slopes: {missed} points of the ground here did not answer, taken as flat")
+            self.ground_missed = missed
             self.hud.zi_m = self.injector.zi_now_m
             self.hud.sky_name = self.injector.sky_name
             self.hud.set_top(self.clouds.status.nearest_base_m,
                              self.clouds.heights.level_at(self.injector.depth_share))
             self.refresh_menu()
+        elif self.injector.ground_due(now):
+            self.injector.read_ground(SLOPE_POINTS_PER_FRAME)
         elif self.injector.building:
             if self.injector.build(BUILD_BUDGET_S):
                 self.next_slow = 0.0  # loaded: in use at the next frame

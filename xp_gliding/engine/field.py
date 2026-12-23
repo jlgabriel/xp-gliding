@@ -71,6 +71,11 @@ along it, from the plan in force at their birth, and the air sinks more between 
 plan is for births to come: `update` draws those again, a few tiles a frame, and leaves the thermals
 already born as they are. None, or a plan with no strength, is the sky without them, bit for bit.
 
+Sunny slopes (`FieldConfig.slopes`, `slopes.py`): in the hills some of the random field's thermals
+give way to others born one after another from fixed places on the slopes in the sun. Which give way,
+and which are born, is settled at each birth and not before (`update`), since where a birth is over
+the ground depends on the wind until then. None, or flat ground, is the sky without them, bit for bit.
+
 A hotspot flight (`ThermalField` with `hotspots`, `hotspots.py`): thermals only where a file of
 hotspots says they start, and no random field. Those are placed on the ground and carried into
 the air's frame by `air_at`, so the field asks `ground_at` where the glider is over the ground.
@@ -81,7 +86,7 @@ covers, and the cloud spots' thermals come on top, under X-Plane's clouds; the s
 counts both, as over the map (beyond it, where the carriers are back, it is a little weak). Cloud
 spots get the water's `accept` as the field's own thermals do.
 
-Not modeled yet: terrain triggers. Ground where no
+Not modeled yet: what the ground is made of. Ground where no
 thermal is born (the adapter: water) is excluded with an optional `accept(lat, lon, birth)`
 predicate, which never shifts the random stream; nor does the sun.
 """
@@ -133,6 +138,7 @@ STREET_STREAM = 3  # and of the fourth, for how close to its street each thermal
 
 HOTSPOT_KEY = "hotspot"  # first part of a loaded hotspot's key, beside the tiles' (i, j, slot)
 SPOT_KEY = "cloudspot"  # and of a cloud spot's (`cloudmap.py`)
+SLOPE_KEY = "slope"  # and of a tile of ground's, whose sources' thermals it holds (`slopes.py`)
 INHERIT_KEY = ("inherited",)  # an earlier cloud map's thermals still alive (`ThermalField.inherit`)
 LOAD_AHEAD_S = 120.0  # the next slot's tiles are loaded from this long before it (`ThermalField.update`)
 HOTSPOT_MARGIN_M = 500.0 # a hotspot's thermals start within 250 m of it (`hotspots.RADIUS_M`)
@@ -358,16 +364,18 @@ class FieldConfig:
     is the afternoon's, and each thermal is as deep as the day was at its birth. With areas, the
     good and bad areas of `areas.py` for this seed and day (`areas` is then an `Areas`, else None).
     streets: a `streets.Streets`, shared by every field and catalogue of this sky; None: none.
+    slopes: a `slopes.SunnySlopes`, shared by this sky's fields, for a day with no clouds of ours: its
+    thermals can be too short for one; None: none. It needs the sun, and not the areas.
     """
 
     __slots__ = ("seed", "day", "tile_deg", "zi_m", "density_per_km2", "lifetime_min_s",
                  "lifetime_max_s", "wgain_sigma", "rgain_sigma", "range_m", "cell_m", "sky",
-                 "sun_min_deg", "depth_cycle", "areas", "streets")
+                 "sun_min_deg", "depth_cycle", "areas", "streets", "slopes")
 
     def __init__(self, seed=0, day=0, tile_deg=0.02, density_per_km2=None,
                  lifetime_min_s=300.0, lifetime_max_s=1800.0, wgain_sigma=0.3,
                  rgain_sigma=0.2, range_m=10000.0, cell_m=400.0, zi_m=ZI_TUNED_M, sky=None,
-                 sun_min_deg=None, depth_cycle=False, areas=False, streets=None):
+                 sun_min_deg=None, depth_cycle=False, areas=False, streets=None, slopes=None):
         self.seed = int(seed)
         # Days since 1 January (X-Plane's local date). With sun_min_deg it places the sun.
         self.day = int(day)
@@ -390,6 +398,9 @@ class FieldConfig:
         # Good and bad areas: the thermals' number and strength vary over tens of km.
         self.areas = Areas(self.seed, self.day) if areas else None
         self.streets = streets
+        if slopes is not None and areas:
+            raise ValueError("no sunny slopes with good and bad areas")
+        self.slopes = slopes
 
     def cycle(self):
         """The daily cycle of this sky (`daycycle.DayCycle`), or None with the sun off."""
@@ -599,6 +610,15 @@ class ThermalField:
         self.streets = config.streets if hotspots is None else None
         if self.streets is not None and spots is not None:
             raise ValueError("no streets in X-Plane's sky")
+        # Sunny slopes too, and they need the sun.
+        self.slopes = config.slopes if hotspots is None and config.sun_min_deg is not None else None
+        if self.slopes is not None and spots is not None:
+            raise ValueError("no sunny slopes in X-Plane's sky")
+        self._slopes_t = None  # up to when births have been settled with them
+        self._unsettled = {}  # tile -> its first birth not settled yet
+        self._sources_todo = []  # tiles of ground whose sources `build_some` has still to follow
+        self._given = {}  # tile -> how many of its thermals gave way
+        self._sources_up = {}  # source key -> (day, number, its Thermal or None) at the last update
         self._changes_seen = 0 if self.streets is None else len(self.streets.changes)
         self._stale = {}  # tile -> births from then on to be drawn again, for a new plan of the streets
         self._refused = {}  # tile -> how many of its thermals `accept` refused, with streets
@@ -737,11 +757,15 @@ class ThermalField:
         if math.floor((t + LOAD_AHEAD_S) / c.slot_s) != math.floor(t / c.slot_s):
             ahead = self.wanted_keys(t + LOAD_AHEAD_S, lat, lon) - wanted
         changed, self._fresh = self._fresh, False  # tiles loaded ahead since the last update
-        for key in [k for k in self._tiles if k not in wanted and k not in ahead]:
+        if self.slopes is not None:
+            self._slopes_t = self.slopes.track.settled(t)  # `_load` settles up to here
+        for key in [k for k in self._tiles if k not in wanted and k not in ahead and k[0] != SLOPE_KEY]:
             for th in self._tiles.pop(key):
                 self._grid_remove(th)
             self._stale.pop(key, None)
             self._refused.pop(key, None)
+            self._unsettled.pop(key, None)
+            self._given.pop(key, None)
             changed = True
         missing = [k for k in wanted if k not in self._tiles or self._stale.get(k, math.inf) <= t]
         far = []
@@ -759,7 +783,99 @@ class ThermalField:
             self._todo += self._stale
             self._todo += far  # the last are loaded first
             self.street_share = self._share_born(lat, lon)
+        if self.slopes is not None:
+            changed = self._follow_slopes(t, lat, lon) or changed
         return changed
+
+    def _follow_slopes(self, t, lat, lon):
+        """Settle the births there have been: which of the random field's give way, and which the
+        sources send up. Nothing else about a thermal alive ever changes. True if any did."""
+        slopes, settled = self.slopes, self._slopes_t
+        changed = False
+        for key in [k for k, birth in self._unsettled.items() if birth <= settled]:
+            changed = self._settle(key) or changed
+        # The sources' thermals within the range, those alive: a pure function of the time.
+        glat, glon = slopes.track.to_ground(lat, lon, settled)
+        reach = self.config.range_m + slopes.margin_m(settled)
+        here = set()
+        for tile in slopes.tiles_near(glat, glon, reach):
+            for source in slopes.ground.sources(*tile) or ():
+                here.add(source.key)
+                changed = self._follow_source(source, settled, t) or changed
+        far = 1.2 * reach
+        e, n = self.frame.to_enu(lat, lon)
+        for key in [k for k in self._sources_up if k not in here]:
+            th = self._sources_up[key][2]
+            # One carried further than its source's margin stays while it is alive and near.
+            if th is None or th.death <= t or math.hypot(th.e - e, th.n - n) > far:
+                changed = self._take_down(key) or changed
+                del self._sources_up[key]
+        return changed
+
+    def _follow_source(self, source, settled, t):
+        up = self._sources_up.get(source.key)
+        number = self.slopes.number_at(self.config, source, settled)
+        if up is not None and (number == up[:2] or number is None):
+            if number is None and up[2] is not None and up[2].death <= t:
+                self._take_down(source.key)
+                self._sources_up[source.key] = (None, None, None)
+                return True
+            return False
+        if number is None or (up is not None and up[2] is not None and up[2].death > t):
+            return False  # none alive goes before its time, even if the track of the air began anew
+        changed = up is not None and self._take_down(source.key)
+        th = self.slopes.thermal(self.config, source, number, self.cycle)
+        self._sources_up[source.key] = (*number, th)
+        if th is None:
+            return changed
+        th.e, th.n = self.frame.to_enu(th.lat, th.lon)
+        self._grid_add(th)
+        self._tiles.setdefault((SLOPE_KEY, *source.key[:2]), []).append(th)
+        return True
+
+    def _take_down(self, source_key):
+        """The thermal of a source leaves the field. True if there was one."""
+        th = self._sources_up[source_key][2]
+        if th is None:
+            return False
+        tile = (SLOPE_KEY, *source_key[:2])
+        thermals = self._tiles[tile]
+        thermals.remove(th)
+        self._grid_remove(th)
+        if not thermals:
+            del self._tiles[tile]
+        return True
+
+    def _settle(self, key):
+        """Take out the thermals of a tile that give way to the slopes, of the births there have been.
+        Over ground not read yet they wait. True if any was taken out."""
+        thermals, wait, out = self._tiles[key], math.inf, []
+        for th in thermals:
+            if th.birth < self._unsettled[key]:
+                continue
+            gives = None if th.birth > self._slopes_t else self.slopes.gives_up(self.config, th)
+            if gives is None:
+                wait = min(wait, th.birth)
+            elif gives:
+                out.append(th)
+        for th in out:
+            thermals.remove(th)
+            self._grid_remove(th)
+        self._given[key] = self._given.get(key, 0) + len(out)
+        if wait < math.inf:
+            self._unsettled[key] = wait
+        else:
+            del self._unsettled[key]
+        return bool(out)
+
+    def slopes_alive(self, t):
+        """How many of the slopes' thermals are alive at t."""
+        return sum(1 for _, _, th in self._sources_up.values() if th is not None and th.birth <= t < th.death)
+
+    def slopes_waiting(self, t):
+        """How many thermals born by t wait for ground not read yet: a field to be shown has none."""
+        return sum(1 for key, first in self._unsettled.items() if first <= t
+                   for th in self._tiles[key] if first <= th.birth <= t < th.death)
 
     def _follow_streets(self):
         """The streets have a new plan: the births it is for are taken out, to be drawn again by
@@ -770,7 +886,7 @@ class ThermalField:
         t_from = min(changes[self._changes_seen:])
         self._changes_seen = len(changes)
         for key, thermals in self._tiles.items():
-            if (key[2] + 1) * self.config.slot_s <= t_from:
+            if key[0] == SLOPE_KEY or (key[2] + 1) * self.config.slot_s <= t_from:
                 continue
             self._stale[key] = min(t_from, self._stale.get(key, math.inf))
             for th in [th for th in thermals if th.birth >= t_from]:
@@ -788,7 +904,7 @@ class ThermalField:
         for key, count in self._refused.items():
             if abs(key[0] - i0) <= 2 and abs(key[1] - j0) <= 2:
                 refused += count
-                born += len(self._tiles[key])
+                born += len(self._tiles[key]) + self._given.get(key, 0)
         return born / (born + refused) if refused else 1.0
 
     def inherit(self, old, t):
@@ -840,6 +956,10 @@ class ThermalField:
             th.e, th.n = self.frame.to_enu(th.lat, th.lon)
             self._grid_add(th)
         self._tiles[key] = thermals if t_from is None else self._tiles[key] + thermals
+        if self.slopes is not None and thermals:
+            self._unsettled[key] = min(self._unsettled.get(key, math.inf), min(th.birth for th in thermals))
+            if self._slopes_t is not None:
+                self._settle(key)
 
     # A whole field at once costs tens of milliseconds (about 300 tiles and slots), a hitch if it
     # is one frame. A field that is to take the place of one in use can be loaded over several
@@ -850,12 +970,17 @@ class ThermalField:
 
     def queue_build(self, t, lat, lon):
         """Make ready to load, over several calls of `build_some`, what `update(t, lat, lon)` would."""
+        if self.slopes is not None:
+            self._slopes_t = self.slopes.track.settled(t)
+            glat, glon = self.slopes.track.to_ground(lat, lon, self._slopes_t)
+            self._sources_todo = self.slopes.tiles_near(
+                glat, glon, self.config.range_m + self.slopes.margin_m(self._slopes_t))
         self._todo = [key for key in self.wanted_keys(t, lat, lon) if key not in self._tiles]
 
     @property
     def building(self):
         """Are tiles queued by `queue_build`, or by `update` for later, still to load?"""
-        return bool(self._todo)
+        return bool(self._todo or self._sources_todo)
 
     def build_some(self, budget_s, clock=time.perf_counter):
         """Load queued tiles until budget_s (s) is spent, at least one. True when none is left."""
@@ -867,8 +992,15 @@ class ThermalField:
                 self._load(key)
                 self._fresh = True
             if clock() - t0 >= budget_s:
+                return not self.building
+        # Then each source's day up to now, which `update` would work out for all of them in a frame.
+        sources = self._sources_todo
+        while sources:
+            for source in self.slopes.ground.sources(*sources.pop()) or ():
+                self._follow_source(source, self._slopes_t, self._slopes_t)
+            if clock() - t0 >= budget_s:
                 break
-        return not todo
+        return not self.building
 
     def set_frame(self, frame):
         """Move the local origin; recompute every loaded thermal's position."""

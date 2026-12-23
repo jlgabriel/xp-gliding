@@ -773,6 +773,18 @@ class SkyObjects:
             return None
         return xp.localToWorld(info.locationX, info.locationY, info.locationZ)[2]
 
+    def ground_at(self, lat, lon):
+        """(height m MSL or None, on water?), as `ground_m`, with a second probe from the ground the
+        first found: right over the place however far it is from the local origin, so that the same
+        place has the same height from any."""
+        height = self.ground_m(lat, lon)
+        if height is None:
+            return None, False
+        info = xp.probeTerrainXYZ(self._probe, *xp.worldToLocal(lat, lon, height))
+        if info.result != xp.ProbeHitTerrain:
+            return None, False
+        return xp.localToWorld(info.locationX, info.locationY, info.locationZ)[2], bool(info.is_wet)
+
     def is_wet(self, lat, lon):
         """Is this place on water, a pond or a river as much as the sea? Not where no ground is
         loaded."""

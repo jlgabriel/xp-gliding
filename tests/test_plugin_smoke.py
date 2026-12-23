@@ -2258,7 +2258,8 @@ MENU_TREE = {
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
     "Thermals": ["Thermals", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)", "Seed of the sky",
-                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "Streets in wind", "Wing feel",
+                 "Daily cycle", "Good and bad areas", "Thermals follow the wind", "Streets in wind",
+                 "Sunny slopes, blue days only (trial)", "Wing feel",
                  "Marker ring size", "-",
                  "Sharper thermal edges", "Thermals lean with the wind",
                  "Sky moves with the wind at the clouds",
@@ -2284,6 +2285,7 @@ MENU_SWITCHES = (
     ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),
     ("Thermals follow the wind", "Thermals", "xp_gliding/wind/toggle", "wind_enabled"),
     ("Streets in wind", "Thermals", "xp_gliding/streets/toggle", "streets_enabled"),
+    ("Sunny slopes, blue days only (trial)", "Thermals", "xp_gliding/slopes/toggle", "slopes_enabled"),
     ("Sharper thermal edges", "Thermals", "xp_gliding/edge/toggle", "edge_enabled"),
     ("Thermals lean with the wind", "Thermals", "xp_gliding/lean/toggle", "lean_enabled"),
     ("Sky moves with the wind at the clouds", "Thermals", "xp_gliding/wind/clouds/toggle",
@@ -5749,3 +5751,167 @@ def test_nothing_of_the_launches_runs_for_a_powered_aircraft(plugin):
     pi.eligible = False  # another aircraft
     launch_frame(pi)
     assert pi.tug.pilot is None and data["sim/operation/override/override_planepath"][1] == 0
+
+
+# --- sunny slopes ---------------------------------------------------------------------------------
+
+
+def hills(xp, data):
+    """Crests north to south, 3 km apart, their faces 18 degrees steep, with the morning's sun on the
+    ones that look east."""
+    def ground(lat, lon):
+        x = (lon + 103.0) * 90000.0 / 3000.0 % 2.0
+        return 1100.0 + 1000.0 * min(x, 2.0 - x)
+    xp.ground = ground
+    data["sim/time/zulu_time_sec"] = 16.5 * 3600.0  # 9:30 there
+    data["sim/time/local_time_sec"] = 9.5 * 3600.0
+
+
+def slope_places(pi):
+    from xp_gliding.engine.field import SLOPE_KEY
+    return {(th.lat, th.lon, th.birth, th.death) for key, thermals in pi.injector.field._tiles.items()
+            if key[0] == SLOPE_KEY for th in thermals}
+
+
+def test_sunny_slopes_are_off_and_need_a_blue_day_the_sun_and_no_areas(plugin):
+    pi, xp, data = plugin
+    hills(xp, data)
+    slow_frame(pi, data)
+    assert dataref(xp, "slopes_enabled") == dataref(xp, "slopes/active") == 0
+    plain = pi.injector.field
+    assert plain.slopes is None and not pi.injector.ground.wanted
+    dataref(xp, "slopes_enabled", 1)
+    fly_on(pi, data, 2)
+    assert dataref(xp, "slopes/active") == 0 and pi.injector.field is plain  # a day with clouds
+    pi.settings.blue_day = True
+    fly_on(pi, data, 2)
+    assert dataref(xp, "slopes/active") == 1 and dataref(xp, "slopes/alive") > 5
+    assert slope_places(pi)
+    pi.settings.areas_enabled = True
+    fly_on(pi, data, 2)
+    assert dataref(xp, "slopes/active") == dataref(xp, "slopes/alive") == 0
+    pi.settings.areas_enabled = False
+    pi.settings.sun_enabled = False
+    fly_on(pi, data, 2)
+    assert dataref(xp, "slopes/active") == 0
+    pi.settings.sun_enabled, pi.settings.slopes_enabled = True, False
+    fly_on(pi, data, 2)
+    assert not slope_places(pi) and pi.injector.field.slopes is None
+
+
+def test_a_flight_begins_with_all_its_ground_read_and_no_thermal_goes_later(plugin):
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    frame(pi, data, settle=False)  # the first of the flight
+    field, t = pi.injector.field, pi.injector._last_place[0]
+    assert slope_places(pi) and field.slopes_waiting(t) == 0 and dataref(xp, "slopes/ground_left") == 0
+    before = {(th.lat, th.lon, th.birth) for th in field.alive(t) if th.death > t + 30.0}
+    fly_on(pi, data, 20)
+    assert before <= places(pi)
+    for th in field.thermals():
+        assert th.floor_m is not None or th.birth > t
+
+
+def test_ticked_in_flight_the_ground_is_read_a_little_a_frame_and_then_the_sky_changes_whole(plugin):
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = True
+    fly_on(pi, data, 5)
+    first, asked, give = pi.injector.field, [0], pi.injector.ground_at
+    pi.injector.ground_at = lambda lat, lon: (asked.__setitem__(0, asked[0] + 1), give(lat, lon))[1]
+    pi.settings.slopes_enabled = True
+    pi.next_slow = 0.0
+    most = frames = 0
+    while pi.injector.field is first:
+        asked[0] = 0
+        frame(pi, data, settle=False)
+        most, frames = max(most, asked[0]), frames + 1
+        if frames % 60 == 0:
+            pi.next_slow = 0.0
+        assert frames < 1000
+    assert frames > 20 and 0 < most < 40 + 36
+    assert slope_places(pi) and pi.injector.field.slopes_waiting(pi.injector._last_place[0]) == 0
+
+
+def test_ticked_off_and_on_again_in_wind_they_are_where_they_were(plugin):
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    blow(data, 6.0)
+    data["sim/weather/aircraft/wind_now_x_msc"] = 3.0
+    fly_on(pi, data, 400, step=4.0)
+    data["sim/weather/aircraft/wind_now_x_msc"] = 1.0
+    fly_on(pi, data, 100, step=4.0)
+    kept = slope_places(pi)
+    pi.settings.slopes_enabled = False
+    fly_on(pi, data, 2)
+    assert not slope_places(pi)
+    pi.settings.slopes_enabled = True
+    fly_on(pi, data, 2)
+    t = pi.injector._last_place[0]
+    assert {th for th in kept if th[3] > t} == {th for th in slope_places(pi) if th[2] < t - 4.0}
+
+
+def test_ground_that_never_answers_is_flat_and_told_in_the_log(plugin, capsys, monkeypatch):
+    from xp_gliding.engine import slopes
+    monkeypatch.setattr(slopes, "RETRY_S", 0.0)
+    monkeypatch.setattr(slopes, "GIVE_UP_S", 0.05)
+    pi, xp, data = plugin
+    hills(xp, data)
+    ground = xp.ground
+    xp.ground = lambda lat, lon: None if lon > -103.2 else ground(lat, lon)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    frame(pi, data)
+    assert dataref(xp, "slopes/ground_left") > 0
+    time.sleep(0.06)
+    for _ in range(200):
+        frame(pi, data)
+    slow_frame(pi, data)
+    assert dataref(xp, "slopes/ground_left") == 0 and dataref(xp, "slopes/ground_missed") > 0
+    assert "points of the ground here did not answer, taken as flat" in capsys.readouterr().out
+
+
+def test_a_jump_makes_the_slopes_sky_again_at_the_new_place(plugin):
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    fly_on(pi, data, 5)
+    first = pi.injector.field
+    data["sim/flightmodel/position/latitude"] += 1.0
+    slow_frame(pi, data, 1.0)
+    assert pi.injector.field is not first and slope_places(pi)
+    assert pi.injector.field.slopes_waiting(pi.injector._last_place[0]) == 0
+
+
+def test_no_slopes_thermal_is_born_over_water(plugin):
+    pi, xp, data = plugin
+    hills(xp, data)
+    xp.wet = lambda lat, lon: lon > -103.2
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    frame(pi, data)
+    born = slope_places(pi)
+    assert born and all(pi.injector.track.to_ground(*th[:2], th[2])[1] <= -103.2 + 1e-9 for th in born)
+
+
+def test_a_wind_that_comes_after_the_first_frame_gives_the_same_slopes_as_one_already_there(plugin):
+    """X-Plane's first flight begins in no wind: its thermals were not those of the second."""
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    data["sim/weather/aircraft/wind_now_x_msc"] = 0.0
+    slow_frame(pi, data)
+    data["sim/weather/aircraft/wind_now_x_msc"] = 2.0
+    fly_on(pi, data, 10)
+    late, t = slope_places(pi), pi.injector._last_place[0]
+    pi.injector.field = pi.injector._field_key = None  # as if it had blown from the beginning
+    pi.injector.track.restart()
+    slow_frame(pi, data)
+    born = {th[2] for th in late if th[2] < t}
+    assert len(born) > 5 and born == {th[2] for th in slope_places(pi) if th[2] < t and th[3] > t}
+    data["sim/weather/aircraft/wind_now_x_msc"] = 6.0  # and later a change of wind is for those to come
+    fly_on(pi, data, 40)
+    made = pi.injector._slopes_made
+    data["sim/weather/aircraft/wind_now_x_msc"] = 9.0
+    fly_on(pi, data, 5)
+    assert pi.injector._slopes_made == made

@@ -228,6 +228,9 @@ class CloudCatalog:
     most `tiles_per_update` per update, the nearest first: a sky fills from the glider out.
     Working out which tiles are needed (rarely) takes a whole update of its own.
 
+    A sky with sunny slopes (`config.slopes`) is a blue day's, and shows none: this catalogue does not
+    know which thermals gave way to the slopes', and a cloud with no thermal would be a lie.
+
     In a hotspot flight (`hotspots`, as the field's) it loads the hotspots' thermals in place of
     the tiles, as `ThermalField` does, with the same `air_at` and `ground_at`.
     """
@@ -245,6 +248,7 @@ class CloudCatalog:
                                   depth_cycle=config.depth_cycle,
                                   areas=config.areas is not None,
                                   streets=config.streets if hotspots is None else None)
+        self.no_clouds = config.slopes is not None and hotspots is None
         self.frame = frame
         self.accept = accept
         self.hotspots = hotspots
@@ -330,6 +334,8 @@ class CloudCatalog:
 
     def update(self, t, lat, lon):
         """Load up to `tiles_per_update` tiles. Returns True while some are missing."""
+        if self.no_clouds:
+            return False
         if self._plan(t, lat, lon):
             return bool(self._missing)
         for _ in range(min(self.params.tiles_per_update, len(self._missing))):

@@ -61,6 +61,11 @@ X-Plane's wind when it is firm enough: `Injector.streets_update` reads it from X
 few seconds. A change of wind is for the thermals yet to be born. In the first `STREETS_SETTLE_S` of
 a sky a large one makes the sky again instead: X-Plane's weather can arrive some seconds after the
 flight, and the streets would then take half an hour to form. The clouds go and come back with it.
+Sunny slopes (`engine/slopes.py`, setting `slopes_enabled`, off by default, on trial): on a blue day in
+the hills some of the thermals come from the slopes in the sun. Their ground is read all at once when a
+flight begins, before there is a sky to fly, and after that a little a frame (`Injector.read_ground`). Where
+the air has been is noted every frame (`Injector.track`), whether they are on or not, so that a sky
+made later in the flight has each of their thermals where it was born.
 A hotspot flight (`Injector.hotspots`, from the setting `hotspots`) has thermals only from a file's
 hotspots (`engine/hotspots.py`) in place of the random field, and no areas; they are born over the
 ground and placed in the air with the drift (`AirDrift.to_air_at`).
@@ -101,6 +106,7 @@ from ..engine.edge import EdgeTurbulence, bumps
 from ..engine.field import (EDGE_RING, EDGE_SINK_GAIN, LOAD_AHEAD_S, SKY_NAMES, SPOT_KEY, FieldConfig,
                             ThermalField, hotspot_keys, sky_index, sky_named)
 from ..engine.geo import LocalFrame
+from ..engine.slopes import Ground, SunnySlopes, Track
 from ..engine.streets import ASPECT, Streets, wanted as streets_wanted
 from ..engine.sun import SUN_MIN_DEG, sun_elevation_deg
 from ..engine.wave import SIERRA_BISHOP, Handover, Wave
@@ -119,6 +125,7 @@ WEATHER_KEEP_M = 100.0  # a later base closer than this to the one in use is not
 # No lift of this model comes near this (30 m/s at the strongest core offline, w* 8 in the narrow
 # sky): more, or a value that is not a number, is a fault, and no force is better than a wrong one.
 MAX_LIFT_MS = 50.0
+AIR_SETTLE_S, AIR_FAR_MS = 20.0, 0.5  # X-Plane's wind can come after a flight's first frame: see `_air_settles`
 STREETS_SETTLE_S = 60.0  # a wind that changes a lot this soon after a sky begins makes it again
 # The floors of a sky's thermals ask X-Plane for the ground five times each: at once for those this
 # near the glider, the rest a little a frame, or a new sky in flight was a hitch of 70 ms.
@@ -485,6 +492,15 @@ class Injector:
         self._new_flight = False  # X-Plane told of one: its wind may be another, or not here yet
         self.street_strength = self.street_axis_deg = self.street_spacing_m = 0.0  # published
         self.street_wave = self.street_here = 0.0
+        # The sunny slopes: the ground read for them, where the air has been, and how many times a new
+        # flight or place has made their sky again (part of the field's key).
+        self.ground = Ground()
+        self.track = Track()
+        self._slopes_made = 0
+        self._air_from = None  # (when, wind east, wind north) of the flight's first note of the air
+        self.ground_at = None  # ground_at(lat, lon): (height, wet), set by the plugin
+        self.slopes_alive = 0  # published: their thermals alive in the field
+        self.ground_us_max = 0.0  # the slowest frame's reading of their ground
         self.nearest = Nearest()
         self.is_wet = None  # is_wet(lat, lon), set by the plugin: the terrain is not ours to read
         self.heights = None  # clouds.CloudHeights, set by the plugin: the lift ends with its cloud
@@ -568,6 +584,13 @@ class Injector:
         return st.streets_enabled and st.wind_enabled and self.plan is None and self.hotspots is None
 
     @property
+    def slopes_on(self):
+        """The random field's, on a blue day of ours, under the sun and without the areas."""
+        st = self.settings
+        return (st.slopes_enabled and st.sun_enabled and st.blue_day and not st.areas_enabled
+                and self.plan is None and self.hotspots is None and self.ground_at is not None)
+
+    @property
     def edges_on(self):
         return self.settings.edge_enabled if self.plan is None else self.plan.edges
 
@@ -626,6 +649,10 @@ class Injector:
 
     def carry(self, s):
         """Every frame, first: X-Plane's wind moves the sky as it moves the aircraft."""
+        self._carry(s)
+        self.track.note(s.sky_t_s, self.drift, s.lat)
+
+    def _carry(self, s):
         if not self.settings.wind_enabled:
             self.drift.hold(s.sky_t_s)
         elif self.settings.wind_at_clouds and self.sky_wind is not None:
@@ -671,6 +698,24 @@ class Injector:
             return (0.0,), (0.0,), (0.0,), base
         heights, east, north = self.wind_msl
         return [h - ground for h in heights], east, north, base
+
+    def _air_settles(self, s):
+        """Has the wind changed in the flight's first seconds? Then the air's past, taken from the
+        first wind, is told again from this one: X-Plane begins its first flight in no wind and gives
+        the day's a moment later, and the second flight of a day had other thermals on the slopes."""
+        if self._air_from is None:
+            return False
+        t, wind_e, wind_n = self._air_from
+        if not 0.0 <= s.sky_t_s - t < AIR_SETTLE_S:
+            self._air_from = None
+            return False
+        now_e, now_n = self.drift.wind_e_ms, self.drift.wind_n_ms
+        if math.hypot(now_e - wind_e, now_n - wind_n) < AIR_FAR_MS:
+            return False
+        self._air_from = t, now_e, now_n
+        self.track.restart()
+        self.track.note(s.sky_t_s, self.drift, s.lat)
+        return True
 
     def _new_streets(self, s, cycle):
         """The streets of a sky that begins here and now: they do not depend on the flight before,
@@ -867,8 +912,19 @@ class Injector:
             self._streets_from_t = s.sky_t_s
             if streets is not None and not streets.same_as(self._new_streets(s, self.field.cycle)):
                 self._streets_made += 1  # a new flight or place: its own streets, not the last one's
+        slopes = self.slopes_on
+        if new_sky:  # another flight or place: neither the air's past nor ground that did not answer
+            self.track.restart()
+            self.track.note(s.sky_t_s, self.drift, s.lat)
+            self.ground = Ground()
+            self._slopes_made += slopes
+        if new_sky or self.field is None:
+            self._air_from = s.sky_t_s, self.drift.wind_e_ms, self.drift.wind_n_ms
+        elif self._air_settles(s):
+            self._slopes_made += slopes
         key = (st.seed, s.day, st.range_m, self.sky_name, self.zi_m, st.sun_enabled, self.blue,
-               areas, id(hotspots), id(spots), stretch, self.streets_on, self._streets_made)
+               areas, id(hotspots), id(spots), stretch, self.streets_on, self._streets_made,
+               slopes, self._slopes_made if slopes else 0)
         self._hold_spots(self.field, s, lat, lon)
         self._hold_spots(self.pending, s, lat, lon)
         if key == self._field_key:
@@ -891,6 +947,13 @@ class Injector:
             self.frame = LocalFrame(lat, lon)
             self.field.set_frame(self.frame)
         changed = self.field.update(s.sky_t_s, lat, lon)
+        if slopes:
+            if at_once:  # no sky flown yet: all the ground now, or thermals would go once it is known
+                self.read_ground(math.inf)
+                changed = self.field.update(s.sky_t_s, lat, lon) or changed
+            self.slopes_alive = self.field.slopes_alive(s.sky_t_s)
+        else:
+            self.slopes_alive = 0
         self.field.ring = EDGE_RING if self.edges_on else 0.0
         self.field.sink_gain = EDGE_SINK_GAIN if self.edges_on else 1.0
         if new_sky:
@@ -948,6 +1011,9 @@ class Injector:
                              depth_cycle=st.sun_enabled and self.plan is None, areas=areas)
         if self.streets_on:
             config.streets = self._new_streets(s, config.cycle())
+        if self.slopes_on:
+            config.slopes = SunnySlopes(st.seed, s.day, self.ground, self.track, self.is_wet)
+            config.slopes.want_near(s.lat, s.lon, st.range_m, s.sky_t_s)
         field = ThermalField(config, LocalFrame(lat, lon), self.accept_thermal if self.is_wet else None,
                              hotspots=hotspots, air_at=self.drift.to_air_at,
                              ground_at=self.drift.to_ground_at, spots=spots)
@@ -999,7 +1065,28 @@ class Injector:
             self._pending_key = key
             self.builds += 1
             return False
-        return not self.pending.building
+        if self.pending.building:
+            return False
+        if self.pending.slopes is not None:
+            # Its thermals settled up to now, and none in use before all the ground they need is known.
+            self.pending.update(s.sky_t_s, lat, lon)
+            return not self.ground.wanted
+        return True
+
+    def ground_due(self, now):
+        """Is there ground for the sunny slopes to read this frame? now: a wall clock (s)."""
+        return self.slopes_on and self.ground.due(now)
+
+    @property
+    def ground_left(self):
+        """How many tiles of that ground are still to be read (published)."""
+        return len(self.ground.wanted)
+
+    def read_ground(self, points):
+        """Read about this many points of it (`SkyObjects.ground_at`)."""
+        t0 = time.perf_counter()
+        self.ground.read(self.ground_at, points, time.monotonic())
+        self.ground_us_max = max(self.ground_us_max, (time.perf_counter() - t0) * 1e6)
 
     @property
     def building(self):
