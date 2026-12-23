@@ -107,6 +107,9 @@ THE MENU (Plugins > XP-Gliding)
   - Streets in wind: with a firm, steady wind (from 8 kt, full from 18) the
     thermals line up along it, with sink between the rows. Climb near the
     base, fly along the row, slow in the lift and faster between.
+  - Sunny slopes, blue days only (trial): in the hills, part of the thermals
+    come from the slopes that face the sun. Look just downwind of them. Off
+    by default, and only with Day > Blue.
   - Then four switches, off by default: Sharper thermal edges (a jolt into and out of
     lift, bumps at the edge, a ring of sink, more sink between thermals),
     two about the wind, and Cloud base from X-Plane's weather (the clouds'

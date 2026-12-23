@@ -1,6 +1,6 @@
 # How it works
 
-How XP-Gliding builds its sky and puts its lift on a glider, for pilots who want to know what they are flying in and for anyone reading or changing the code. It describes version 2.11. The [pilot guide](pilot-guide.md) covers flying it.
+How XP-Gliding builds its sky and puts its lift on a glider, for pilots who want to know what they are flying in and for anyone reading or changing the code. It describes version 2.12. The [pilot guide](pilot-guide.md) covers flying it.
 
 ## Two parts
 
@@ -265,6 +265,7 @@ The Flight Computer, measured by script in X-Plane 12.4.4 under Vulkan, the Lami
 
 - In a normal flight the day's strength is the menu's, not the weather's, and only the cloud base can come from X-Plane's weather. In X-Plane's sky the strength comes from the pilot's thermal rate or the difficulty, never from the weather's humidity or its profile of temperature.
 - The streets' numbers, the sink between them above all, are first guesses with few flights behind them. The wind that makes them is the one at the aircraft, so two pilots in different winds have different streets.
+- The sunny slopes know the slope and the sun, not the shadow of a ridge across the valley, what grows on the ground or how long the sun has warmed it. Their numbers are first guesses with one flight by hand behind them.
 - In X-Plane's sky only X-Plane's cumulus masses carry thermals: the small single puffs it draws are not in its cloud map. In wind an older thermal stands upwind of its cloud, by choice, up to 2.5 km, and windy days have shorter thermals. Another program reading X-Plane's RADR output at the same time takes it from the plugin. Its numbers are first guesses from a few hand flights with one cumulus layer.
 - The sky depends a little on the flight: where there is water, the clouds' level and each thermal's floor are read from the ground as the glider meets it, and the wind's offset starts at zero when the aircraft is loaded. So two pilots at the same place and time do not see the same sky.
 - Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, so other gliders get no netto.

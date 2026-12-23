@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.11. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.12. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky, or fly under X-
 
 ## Installing
 
-1. Download `xp-gliding-2.11.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.12.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -78,6 +78,23 @@ In a firm wind the thermals line up along it, and their clouds stand in rows: cl
 Flown by hand in the ASK 21 at Hobbs, with 20 kt from the west and a 2000 m day, about 7 km along a street without a circle cost 56 m of height, starting 1140 m above the ground. The lifts on the way read up to `NET` +2.4 m/s, and the air between streets about -0.3.
 
 The rows are not ruled: they wander, some thermals stray from them, and a day has good and poor stretches. They drift with the air, as you do. When the wind changes, no thermal moves: the new rows form as new thermals are born, over about half an hour. To fly the same wind without streets, untick *Thermals → Streets in wind*. There are none in X-Plane's sky or in a hotspot flight.
+
+### Slopes in the sun
+
+On a blue day there is no cloud to show the way, and a pilot in the hills looks at the ground instead: which slope has had the sun square on it. *Sunny slopes*, on trial and off by default, gives that look a meaning. Part of the thermals then come from the slopes that face the sun.
+
+**Setting it up.** Tick *Thermals → Sunny slopes, blue days only (trial)* and choose *Day → Blue: no clouds to read*. Leave *Daily cycle* on and *Good and bad areas* off. Start over hills, in the late morning or in the afternoon: early in the morning the thermals are still too low to work over high ground, and with the sun high no slope has an advantage. A light wind, under 5 kt, is best to begin with, and *Depth of the thermal layer* at 3000 m leaves room over the hills.
+
+**How to use them:**
+
+1. **Choose the slope.** Of 10° or more, facing the sun: the east faces in the morning, the west ones in the afternoon.
+2. **Look just downwind of it,** up to about 1 km. The thermal starts on the slope and drifts with the wind.
+3. **Circle at once.** In calm air these thermals live 12 to 30 minutes, but in wind they live less, 5 to 7 minutes at 10 kt. After a pause the same slope sends up another, so it is worth coming back to.
+4. **Keep some height over a slope that faces away from the wind.** X-Plane's own air sinks there: with 10 kt across a crest, up to 1.2 m/s some 500 m above the lee slope, and almost none more than 900 m above the ground, measured by script in X-Plane 12.4.4.
+
+A slope is a good bet, not a promise: some have none for a while, and there are always thermals elsewhere. The sky as a whole has as much lift as without them. *Training markers* show whether you guessed right.
+
+Flown once by hand, in the ASG29 B21 NG east of Santiago, Chile, at 11:00 on 22 December with 4 kt from the west and the training markers on: two climbs in thermals from east slopes.
 
 ## The HUD
 
@@ -234,7 +251,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top; the rest is in a submenu for each subject: *Kind of flight*, *Day*, *Thermals*, *Mountain wave*, *Clouds*, *Instruments*, *Aerotow* and *Winch*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings in a normal flight: Enabled, Oxygen for the pilot, Training markers, Look at the clouds from above and Put me near a cloud at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, Streets in wind, Wing feel, Marker ring size, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
+![The XP-Gliding menu with its default settings in a normal flight: Enabled, Oxygen for the pilot, Training markers, Look at the clouds from above and Put me near a cloud at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, Streets in wind, Sunny slopes (blue days only, on trial), Wing feel, Marker ring size, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
 
 **At the top**
 
@@ -268,7 +285,7 @@ The thermals, and the day one item at a time. After a line come four switches th
 | Good and bad areas | The thermals' number and strength vary over tens of kilometres: in the best areas about 1.6 times as many as on average and a fifth stronger, in the worst about 0.4 times as many and a fifth weaker, and never fewer than a fifth as many, so no stretch of sky is left without clouds. The sky as a whole holds as many thermals as with it off. Each date has its own map. Off: the same sky everywhere. Off by default, so you start with the easier sky; tick it when you want choosing where to fly to matter | `xp_gliding/day/areas/toggle` |
 | Thermals follow the wind | The wind carries thermals, clouds and markers. On by default | `xp_gliding/wind/toggle` |
 | Streets in wind | With a firm wind of steady direction the thermals line up along it, with sink between the rows (see [Flying a street](#flying-a-street)): none under 8 kt, full from 18. As many thermals as without, of the same size and strength. Changed in flight, it is for the thermals still to be born, over about half an hour. Needs *Thermals follow the wind*. On by default | `xp_gliding/streets/toggle` |
-| Sunny slopes, blue days only (trial) | In the hills, part of the thermals come one after another from the slopes that face the sun: the east ones in the morning, the west ones in the afternoon, none in particular with the sun high. Look just downwind of the slope, up to about 1 km. In wind these thermals live less, 5 to 7 minutes at 10 kt. The sky as a whole has as much lift as without them. It only works on a day with no clouds (*Day → Blue: no clouds to read*), with *Daily cycle* on and *Good and bad areas* off; on any other day the tick changes nothing. On trial, off by default | `xp_gliding/slopes/toggle` |
+| Sunny slopes, blue days only (trial) | In the hills, part of the thermals come one after another from the slopes that face the sun: the east ones in the morning, the west ones in the afternoon, none in particular with the sun high. Look just downwind of the slope, up to about 1 km. In wind these thermals live less, 5 to 7 minutes at 10 kt. The sky as a whole has as much lift as without them. It only works on a day with no clouds (*Day → Blue: no clouds to read*), with *Daily cycle* on and *Good and bad areas* off; on any other day the tick changes nothing. On trial, off by default. See [Slopes in the sun](#slopes-in-the-sun) | `xp_gliding/slopes/toggle` |
 | Wing feel | How much a thermal lifts the wing that is in it: *As physics gives it* (x1), *Noticeable* (x2, the default), *Marked* (x3) or *Strong* (x5). Fly past a thermal's core and the wing on its side rises, telling you which way to turn; left alone, the glider banks and turns away from the thermal, more so the stronger the setting. The physics alone gives about 3° of bank, which you would feel in a real glider and hardly see here. Only the roll changes, never the climb, and only a thermal's: the mountain wave rolls the wing as physics gives it | |
 | Marker ring size | How tall the markers' rings are: large (6 m, the default), medium (4 m) or small (2 m). Circling inside a ring, a smaller one hides less of the landscape; the columns stay as they are. For *Training markers*, at the top | |
 | Sharper thermal edges | A jolt when you fly into lift and out of it, bumps at a thermal's edge (more low down), a ring of sink around each thermal, and twice the sink between thermals. Gliding between clouds costs more, and the edge tells you where the lift is. The climb in the thermal is the same. Off by default, so you can learn the thermals first; tick it when you want rougher air, and untick it in flight to compare | `xp_gliding/edge/toggle` |
@@ -426,6 +443,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **In a normal flight the day is chosen in the menu.** The strength does not follow X-Plane's weather, so the thermals are as strong on a dry day as on a humid one. The cloud base can follow it, with *Cloud base from X-Plane's weather*, off by default. In X-Plane's sky the weather sets the base, and the strength comes from its thermal rate or the difficulty, not from how dry or humid the day is.
 - **The day's shape is the same every day.** How strong and deep the thermals are at each hour follows the sun alone, worked out for the date and place, not X-Plane's weather: a day that should start late or end early after a cool night does not.
 - **The streets are new.** How much the air sinks between them, how far apart they stand and how long they run are first guesses, partly from published measurements. One street has been flown by hand, along it, a little above half the layer's height; running close under the base and crossing from one to another have been flown by script only.
+- **The sunny slopes are on trial,** on blue days only. Which slopes work, how much and for how long are first guesses, with one flight by hand behind them, in one place and in a light wind. The shadow of another ridge, the kind of ground and what grows on it do not count.
 - **A far cloud can appear in front of a near one at times,** mostly between clouds far away. A cloud you have just come near can look denser for a few minutes.
 - **In a normal flight X-Plane's own cumulus mark none of these thermals.** The two can share a sky, but to read it, leave X-Plane's off, or choose X-Plane's sky.
 - **X-Plane's sky is new.** Its widths, strengths and number of thermals per cloud are first guesses, flown by hand in a few weathers with one cumulus layer. Two layers, storms and long cross-country flights have not been tried. Under a low base, about 1200 m above the ground, the thermals have been hard to stay in by hand low down. X-Plane's small single puffs carry no thermal, and only where X-Plane's cloud map can be read do its clouds have one.

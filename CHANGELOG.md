@@ -2,6 +2,10 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## 2.12 — 2026-12-22
+
+- **Thermals from the slopes in the sun, on trial.** In the hills on a blue day, part of the thermals come one after another from the slopes that face the sun: the east ones in the morning, the west ones in the afternoon, none in particular with the sun high. Look just downwind of the slope, up to about 1 km. The plugin reads X-Plane's own ground, with nothing to download. In wind these thermals live less, 5 to 7 minutes at 10 kt, so they stay near their slope, and the sky as a whole has as much lift as before. Off by default: *Thermals → Sunny slopes, blue days only (trial)*, or `xp_gliding/slopes/toggle` on a key, with *Day → Blue*, *Daily cycle* on and *Good and bad areas* off. Unticked, the sky is the same as in 2.11. [Slopes in the sun](docs/pilot-guide.md#slopes-in-the-sun) in the pilot guide says how to use them.
+
 ## 2.11 — 2026-12-22
 
 - **Streets in wind.** With a firm wind of steady direction, the thermals line up along it under rows of cumulus, with sink between the rows, so you can fly a long way straight ahead, taking height from each lift instead of circling. None under 8 kt of wind, full streets from 18, on average 2.8 times as far apart as the day is deep: 5.6 km with a 2000 m day. The rows wander, break and start again, and when the wind changes the new ones form as thermals are born: no thermal or cloud moves. There are as many thermals as before, as wide and as strong, and in light wind the sky is the same as in 2.10.1. On by default: *Thermals → Streets in wind*, or `xp_gliding/streets/toggle` on a key. Not in X-Plane's sky or a hotspot flight. If you have never flown one, [Flying a street](docs/pilot-guide.md#flying-a-street) in the pilot guide says how.
