@@ -2,7 +2,9 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.12.2 — 2026-12-23
+
+Fixes from an outside review of 2.12.1, most of them for *Mountain wave*.
 
 - **Two short gaps in X-Plane's wind are not taken for one long one.** Wind that came back for a few seconds between them could go unnoticed, and the streets then went as if there had been none for half a minute.
 - **Lenticular clouds with the wave from X-Plane's weather.** With *Wave from X-Plane's weather* on, the clouds were placed up by the jet, at 7500 to 9000 m, where the wave no longer lifts, so on classic wave days there were few or none. They now stand at the top of the air that holds the wave, about 5000 to 5700 m at Bishop, one for each band near you. The columns of the wave's training markers now end there too.
