@@ -2,6 +2,14 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+Fixes from an outside review of 2.11 and 2.12. The first two are for *Sunny slopes*, which is off by default.
+
+- **Thermals from the slopes stand by their slopes in a flight begun again.** After loading another glider, or restarting the flight in another wind, some of them could stand where the last flight's wind had taken them, up to a few kilometres off. The thermals are now worked out again from the new flight's wind.
+- **One point of ground that X-Plane does not give at once no longer holds up the rest.** The plugin could go on waiting for ground it already had: the training markers stopped being brought up to date, and a sky chosen in flight never came. The lift itself went on.
+- **Streets go when X-Plane has no wind at all.** With every layer of wind taken out of X-Plane's weather in flight, they stayed for the rest of it. They now fade as in a calm, once there has been no wind for half a minute, so that a short gap in X-Plane's weather leaves them alone.
+
 ## 2.12 — 2026-12-22
 
 - **Thermals from the slopes in the sun, on trial.** In the hills on a blue day, part of the thermals come one after another from the slopes that face the sun: the east ones in the morning, the west ones in the afternoon, none in particular with the sun high. Look just downwind of the slope, up to about 1 km. The plugin reads X-Plane's own ground, with nothing to download. In wind these thermals live less, 5 to 7 minutes at 10 kt, so they stay near their slope, and the sky as a whole has as much lift as before. Off by default: *Thermals → Sunny slopes, blue days only (trial)*, or `xp_gliding/slopes/toggle` on a key, with *Day → Blue*, *Daily cycle* on and *Good and bad areas* off. Unticked, the sky is the same as in 2.11. [Slopes in the sun](docs/pilot-guide.md#slopes-in-the-sun) in the pilot guide says how to use them.

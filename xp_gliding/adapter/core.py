@@ -127,6 +127,7 @@ WEATHER_KEEP_M = 100.0  # a later base closer than this to the one in use is not
 MAX_LIFT_MS = 50.0
 AIR_SETTLE_S, AIR_FAR_MS = 20.0, 0.5  # X-Plane's wind can come after a flight's first frame: see `_air_settles`
 STREETS_SETTLE_S = 60.0  # a wind that changes a lot this soon after a sky begins makes it again
+STREETS_LOST_S = 30.0  # X-Plane with no layer of wind in use for this long is calm, and not a gap in its weather
 # The floors of a sky's thermals ask X-Plane for the ground five times each: at once for those this
 # near the glider, the rest a little a frame, or a new sky in flight was a hitch of 70 ms.
 FLOORS_NEAR_M = 3000.0
@@ -488,6 +489,7 @@ class Injector:
         # they shape began, and how many times its wind has made it again (part of the field's key).
         self.wind_msl = None
         self._streets_from_t = None
+        self._streets_lost_t = None  # since when X-Plane has had no layer in use; None: it has
         self._streets_made = 0
         self._new_flight = False  # X-Plane told of one: its wind may be another, or not here yet
         self.street_strength = self.street_axis_deg = self.street_spacing_m = 0.0  # published
@@ -729,7 +731,7 @@ class Injector:
         """A new flight, place or time may have another wind: nothing of the last one's is kept. A
         flight begun again at the same place and hour is no jump, so the plugin tells of it."""
         self.lean.reset()
-        self.sky_wind = self.wind_msl = None
+        self.sky_wind = self.wind_msl = self._streets_lost_t = None
         self._new_flight = True
 
     def read_streets_wind(self, altitudes_msl_m, speeds_kt, from_deg):
@@ -738,9 +740,18 @@ class Injector:
         self.wind_msl = layers if layers[0] else None
 
     def streets_update(self, s):
-        """Every few seconds, with the wind just read: do the streets need a new plan?"""
+        """Every few seconds, with the wind just read: do the streets need a new plan? With no layer
+        in use they go as in a calm, but only once it has lasted: a plan stays five minutes at least,
+        and one reading without wind would take the streets away for as long."""
         streets = None if self.field is None else self.field.streets
-        if streets is None or not self.streets_on or self.wind_msl is None:
+        if streets is None or not self.streets_on:
+            return
+        if self.wind_msl is not None:
+            self._streets_lost_t = None
+        elif self._streets_lost_t is None or s.sky_t_s < self._streets_lost_t:
+            self._streets_lost_t = s.sky_t_s
+            return
+        elif s.sky_t_s - self._streets_lost_t < STREETS_LOST_S:
             return
         wind = self._streets_wind(s, self.depth_share)
         if self._streets_from_t is not None and 0.0 <= s.sky_t_s - self._streets_from_t < STREETS_SETTLE_S:

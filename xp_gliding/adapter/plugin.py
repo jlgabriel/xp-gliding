@@ -1195,6 +1195,11 @@ class PythonInterface:
                 self.forget_cloud_map()  # another flight's clouds, maybe elsewhere: read them again
                 self.injector.weather.reset(time.monotonic())
                 self.new_wind()
+                # The slopes' thermals were worked out in the last flight's wind: they are made
+                # again, at once, as there is no sky being flown to keep meanwhile.
+                self.injector.track.restart()
+                if self.injector.slopes_on:
+                    self.injector.reset_field()
             self.guard.renew()  # maybe a new weather and its own thermal rate
             self.hud.reset_instruments()
             self.next_slow = 0.0
@@ -1355,6 +1360,7 @@ class PythonInterface:
         self.clouds.clear()  # a new flight: X-Plane may have dropped the particles
         self.forget_cloud_map()  # and X-Plane's clouds are another flight's
         self.injector.drift.reset()  # and the sky starts where the field drew it
+        self.injector.track.restart()  # so the drift's past is another sky's
         self.injector.reset_field()  # which ground each thermal was born over depends on that
         self.new_wind()
         self.injector.weather.reset(time.monotonic())  # a new flight, maybe a new day

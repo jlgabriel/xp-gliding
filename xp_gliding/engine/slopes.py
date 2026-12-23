@@ -169,6 +169,7 @@ class Ground:
                 known = self._find(i, j)
             self._sources[(i, j)] = known
             self.wanted.pop((i, j), None)
+            self._late.pop((i, j), None)  # a neighbour's reading may have answered for it
         return known
 
     def due(self, now):

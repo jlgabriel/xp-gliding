@@ -194,6 +194,20 @@ def test_ground_that_does_not_answer_is_asked_again_and_then_is_flat():
 # --- how much ------------------------------------------------------------------------------------
 
 
+def test_ground_a_neighbours_reading_answered_for_is_not_waited_for():
+    """Two tiles share the points at their edge. One that did not answer for the first tile and did for
+    the second left the first in the list of the late: always due, so no other work got a frame."""
+    ground = sl.Ground()
+    assert ground.sources(0, 0) is None
+    shared = ground.place(0, sl.SIDE)
+    ground.read(lambda lat, lon: (None if (lat, lon) == shared else 100.0, False), 40, 0.0)
+    assert ground.missing(0, 0) == [(0, sl.SIDE)] and ground.sources(0, 1) is None
+    ground.read(lambda lat, lon: (100.0, False), 40, 0.1)
+    assert ground.sources(0, 0) == () == ground.sources(0, 1)
+    assert not ground.wanted and not ground.due(1e9)
+    assert ground.sources(0, 2) is None and ground.due(0.2)  # and the next is read at once
+
+
 @pytest.mark.parametrize("t, facing", [(MORNING, 1), (EVENING, 3)])
 def test_the_slope_in_the_sun_works_and_the_other_rests(t, facing):
     slopes = sl.SunnySlopes(1, DAY, hills())

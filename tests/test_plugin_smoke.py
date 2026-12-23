@@ -3518,6 +3518,35 @@ def test_streets_with_no_layer_of_wind_in_use_are_none(plugin):
     assert dataref(xp, "active") == 1 and dataref(xp, "streets/strength") == 0.0
 
 
+def test_streets_go_when_every_layer_of_wind_does(plugin):
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    fly_on(pi, data, 120, 5)
+    blow(data, -1.0)
+    fly_on(pi, data, 25, 5)
+    assert len(pi.injector.field.streets.plans) == 1
+    fly_on(pi, data, 200, 5)
+    assert dataref(xp, "streets/strength") == 0.0
+
+
+def test_a_gap_in_the_layers_of_wind_leaves_the_streets_alone(plugin):
+    """Several of them too: the time without wind is counted anew in each."""
+    pi, xp, data = plugin
+    pi.settings.streets_enabled = True
+    blow(data, 20.0)
+    fly_on(pi, data, 120, 5)
+    field, plans = pi.injector.field, list(pi.injector.field.streets.plans)
+    for _ in range(4):
+        blow(data, -1.0)
+        fly_on(pi, data, 20, 5)
+        blow(data, 20.0)
+        fly_on(pi, data, 10, 5)
+    fly_on(pi, data, 200, 5)
+    assert pi.injector.field is field and field.streets.plans == plans
+    assert dataref(xp, "streets/strength") == 1.0
+
+
 def test_the_clouds_follow_a_change_of_wind_with_their_thermals(plugin):
     """The clouds drawn stay when the streets change, and are all thermals of the field's."""
     pi, xp, data = plugin
@@ -5870,6 +5899,59 @@ def test_ground_that_never_answers_is_flat_and_told_in_the_log(plugin, capsys, m
     slow_frame(pi, data)
     assert dataref(xp, "slopes/ground_left") == 0 and dataref(xp, "slopes/ground_missed") > 0
     assert "points of the ground here did not answer, taken as flat" in capsys.readouterr().out
+
+
+def test_one_point_that_does_not_answer_once_does_not_hold_the_next_sky(plugin, monkeypatch):
+    """What waits for a frame after the ground's reading: the next sky, the markers, loading ahead."""
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+    probe, asked = pi.injector.ground_at, []
+
+    def silent_once(lat, lon):
+        asked.append((lat, lon))
+        return (None, False) if len(asked) == 6 else probe(lat, lon)
+    pi.injector.ground_at = silent_once
+    slow_frame(pi, data)
+    slow_frame(pi, data, 2.0)
+    assert asked.count(asked[5]) == 2  # a neighbour asked for it again
+    clock = time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: clock + 3.0)
+    assert not pi.injector.ground_due(time.monotonic())
+    pi.settings.seed += 1
+    slow_frame(pi, data)
+    slow_frame(pi, data)
+    assert pi.injector.pending is None and pi.injector.field.config.seed == pi.settings.seed
+
+
+@pytest.mark.parametrize("message", ["MSG_AIRPORT_LOADED", "MSG_PLANE_LOADED"])
+@pytest.mark.parametrize("before, after", [(0.0, 3.0), (3.0, 3.0), (3.0, 0.0)])
+def test_a_flight_begun_again_has_the_slopes_of_its_own_wind(plugin, message, before, after):
+    """At the same place and hour, with the same glider or another: as if no flight had gone before."""
+    from xp_gliding.engine.geo import LocalFrame
+    pi, xp, data = plugin
+    hills(xp, data)
+    pi.settings.blue_day = pi.settings.slopes_enabled = True
+
+    def wind(ms):
+        blow(data, ms / 0.514444)
+        data["sim/weather/aircraft/wind_now_x_msc"] = ms
+
+    def over_the_ground():
+        return {(key, th.birth, th.death): pi.injector.drift.to_ground(th.lat, th.lon)
+                for key, (_, _, th) in pi.injector.field._sources_up.items() if th}
+    wind(before)
+    fly_on(pi, data, 600, 5)
+    wind(after)
+    pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
+    fly_on(pi, data, 20, 2)
+    got = over_the_ground()
+    pi.injector.reset_field()
+    pi.injector.track.restart()
+    slow_frame(pi, data)
+    alone = over_the_ground()
+    assert len(got) > 5 and got.keys() == alone.keys()
+    assert all(LocalFrame(*got[k]).distance_to_origin(*alone[k]) < 1.0 for k in got)
 
 
 def test_a_jump_makes_the_slopes_sky_again_at_the_new_place(plugin):
