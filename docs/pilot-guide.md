@@ -83,6 +83,10 @@ The rows are not ruled: they wander, some thermals stray from them, and a day ha
 
 On a blue day there is no cloud to show the way, and a pilot in the hills looks at the ground instead: which slope has had the sun square on it. *Sunny slopes*, on trial and off by default, gives that look a meaning. Part of the thermals then come from the slopes that face the sun.
 
+![Two maps of the same hills east of Santiago, Chile, at 10:00 and at 18:00 on 22 December, coloured by how much direct sun each slope gets. In the morning, with the sun in the east, the red dots, thermals that started on a sunny slope, stand on the east faces; in the afternoon, with the sun in the west, on the west faces. Small white dots, the other thermals, are spread everywhere. Under each map, a section of the ground shows on which side of the ridges the dots are](images/sunny-slopes.jpg)
+
+The colours show how much direct sun each slope gets, against flat ground. Each red dot is where a thermal of a sunny slope started, in one sky of the plugin worked out over X-Plane's ground, with 4 kt from the west: 37 of the 114 on the map at 10:00, and 52 of 125 at 18:00. At 14:00, with the sun almost overhead, there are none. The strip under each map is the ground along the dashed line, seen from the south. It helps if the morning map looks inside out: the eye expects light from the left, so with the sun on the right, ridges can look like valleys.
+
 **Setting it up.** Tick *Thermals → Sunny slopes, blue days only (trial)* and choose *Day → Blue: no clouds to read*. Leave *Daily cycle* on and *Good and bad areas* off. Start over hills, in the late morning or in the afternoon: early in the morning the thermals are still too low to work over high ground, and with the sun high no slope has an advantage. A light wind, under 5 kt, is best to begin with, and *Depth of the thermal layer* at 3000 m leaves room over the hills.
 
 **How to use them:**
