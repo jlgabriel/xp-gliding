@@ -108,6 +108,7 @@ from ..engine.sun import SUN_MIN_DEG
 from ..engine.shade import RAIN_OFF
 from ..engine.day import BASE_MAX_M, BASE_MIN_M
 from ..engine.xpsky import LEVELS as XPSKY_LEVELS, Day, SkyPlan, Weather, cloud_layers, cumulus_layer
+from ..engine.cloud_order import RINGS
 from ..engine.cloudmap import LEVEL_SPOTS, MapBuild, cloud_drift
 from ..engine.wind import AirDrift
 from ..engine.wave_terrain import Survey as WaveSurvey
@@ -296,12 +297,10 @@ DATAREFS = (
     ("clouds/destroyed", "clouds", "status.destroyed", "i", 0),
     ("clouds/rate_changes", "clouds", "status.rate_changes", "i", 0),
     ("clouds/resized", "clouds", "status.resized", "i", 0),
-    ("clouds/moved", "clouds", "status.moved", "i", 0),
+    ("clouds/visits", "clouds", "status.visits", "i", 0),
+    ("clouds/waiting", "clouds", "status.waiting", "i", 0),
     ("clouds/handed_over", "clouds", "status.handed_over", "i", 0),
     ("clouds/refilled", "clouds", "status.refilled", "i", 0),
-    ("clouds/cooling", "clouds", "status.cooling", "i", 0),
-    ("clouds/pool_idle", "clouds", "status.pool_idle", "i", 0),
-    ("clouds/pool_misses", "clouds", "status.pool_misses", "i", 0),
     ("clouds/order_us", "clouds", "status.order_us", "f", 0),
     ("clouds/tiles_missing", "clouds", "status.tiles_missing", "i", 0),
     ("clouds/update_us", "clouds", "status.update_us", "f", 0),
@@ -471,7 +470,7 @@ DATAREFS = (
     ("markers/probe_r1_m", "markers", "status.probe_r1_m", "f", 0),
     ("markers/probe_size_m", "markers", "status.probe_size_m", "f", 0),
     ("markers/probe_strength", "markers", "status.probe_strength", "i", 0),
-)
+) + tuple((f"clouds/rate_{ring}", "clouds", "status.rate_dummy", "f", 0) for ring in range(RINGS))
 
 
 RING_SIZES = tuple(RING_HEIGHTS_M)
@@ -794,8 +793,10 @@ class PythonInterface:
         self.styles = self.find_cloud_styles(OWN_STYLES)
         style = style_named(self.styles, self.settings.cloud_style)
         self.clouds = CumulusClouds(SkyObjects(), standard if style is None else style.object_path,
+                                    os.path.join(folder, "cloud-objects"),
                                     lambda text: print(f"{TAG} {text}"), fallback_path=standard)
         self.lens = Lenticular(self.clouds.sky, os.path.join(PACKAGE_DIR, "assets", "wave", "lenticular.obj"),
+                               os.path.join(folder, "wave-objects"),
                                lambda text: print(f"{TAG} {text}"))
         self.next_lens = 0.0
         self.injector.is_wet = self.clouds.sky.is_wet  # one probe for both
@@ -2675,6 +2676,8 @@ class PythonInterface:
             self.oxygen.release()  # X-Plane's own oxygen system back: off, or not a glider
         if not active or self.io.frozen():
             self.status.active = 0
+            self.clouds.rest()
+            self.lens.rest()
             self.out.clear()
             self.timed(t0)
             return -1
@@ -2801,6 +2804,10 @@ class PythonInterface:
             # The next 30 minutes' thermals, the streets' margin and the floors far away, before they
             # are due: last, in the frames that what the pilot sees leaves free.
             self.injector.load_ahead(BUILD_BUDGET_S)
+        if clouds:
+            self.clouds.feed(s.sky_t_s, self.injector.drift)
+        if lens:
+            self.lens.feed(s.sky_t_s)
         self.injector.step(s, self.out)
         self.io.apply(self.out)
         self.status.active = 1

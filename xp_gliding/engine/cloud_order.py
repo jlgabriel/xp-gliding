@@ -1,45 +1,44 @@
-"""The order clouds are drawn in: rings of distance, each with instances made in advance.
+"""The order clouds are drawn in, and whose turn it is to be fed.
 
-X-Plane 12 does not sort particles between instances. It draws instances in the reverse of the
-order they were created: the newest first, underneath, and the oldest last, on top. Setting an
-instance's position or its values again does not change its place in that order (flown
-2026-11-07 in X-Plane 12.4.3). So a far cloud created before a nearer one in the same direction
-is drawn over it, with a sharp edge.
+X-Plane 12 does not sort particles between instances, and which instance it draws on top cannot be
+known: neither the order they were created in nor their references tell it (X-Plane 12.4.4, seen
+2026-12-24: pairs made one after another came out either way round, by what had been created and
+destroyed before). Within one instance it is another matter: of its particle types, the later in its
+particle system is drawn over the earlier, always, and the particles of one type are drawn by
+distance.
 
-An instance keeps its place for life, wherever it is moved. So at the start of a sky, before any
-cloud, instances are made for rings of distance around the glider, the nearest ring first: every
-instance of a ring is drawn over every instance of the rings beyond it, and the clouds beyond
-the last ring are created as they come, after all of them. A cloud takes an instance of the ring
-it is in; one that dies gives it back. When the glider's moves take a cloud into another ring,
-an instance of that ring takes over in the same place and the old one stops feeding, and is given
-back once its particles have gone. Going away, the new one feeds at the cloud's rate: the
-turnover a cloud has anyway. Coming nearer, it fills fast, or the old particles, drawn under the
-farther clouds of the new ring, would show them over the cloud for minutes as it is approached;
-the cloud holds up to twice its particles until the old ones have gone. Within a ring, a cloud takes an instance newer than those of the clouds of its
-ring nearer than it, and older than those of the farther ones: right when it comes in, though the
-glider's moves within a ring are not followed.
+So one instance draws every cloud. Its object has a set of the style's particle types for each ring
+of distance around the glider, the farthest ring's first (`adapter/ring_object.py`), and the
+instance goes from cloud to cloud, at each one feeding the particles of the ring that cloud is in.
+A particle stays where it was emitted, so the clouds do not mind. A cloud in a nearer ring is then
+always drawn over one in a farther ring, and within a ring only the parts of different kinds, the
+body of a far cloud over the base of a near one, can come out wrong.
 
-Pure Python: no `xp`. Instances are whatever the adapter hands in.
+When the glider's moves take a cloud into another ring, its new particles are of that ring, and the
+old ones keep theirs until they die. Coming nearer past one of REFILL_M, the cloud is fed fast, or
+the old particles would show the farther clouds of its new ring over it for minutes as it is
+approached; it holds up to twice its particles meanwhile. The other edges are close enough together
+to leave it to the turnover a cloud has anyway.
+
+Pure Python: no `xp`.
 """
 
 import bisect
+import heapq
 import math
 
-# Outer edges of the rings (m). The last ring, beyond these, is all the rest of the sky: its
-# clouds are small in view, and an error between two of them is left.
-RING_EDGES_M = (1500.0, 3000.0, 5000.0, 8000.0)
-FAR = len(RING_EDGES_M)
-# A cloud changes ring only this far past an edge, so circling near one does not hand it over.
-HYSTERESIS_M = 300.0
-# Instances made for each near ring: well over the clouds it holds, fed or fading, in the
-# skies flown (about 0.2 per km2 with those fading), and those handing over: offline, flying
-# straight at 108 km/h for 12 min, (8, 16, 32, 64) ran short a few times.
-RING_SIZES = (10, 20, 40, 100)
+# Outer edges of the rings (m). The last ring, beyond these, is all the rest of the sky.
+RING_EDGES_M = (1500.0, 2100.0, 3000.0, 3900.0, 5000.0, 6300.0, 8000.0, 10500.0, 14000.0)
+RINGS = len(RING_EDGES_M) + 1
+# A cloud coming nearer than one of these is filled again.
+REFILL_M = (1500.0, 3000.0, 5000.0, 8000.0)
+# A cloud changes ring only this far past an edge, so circling near one does not change it.
+HYSTERESIS_M = 200.0
 
 
 def ring_bounds(ring):
     low = RING_EDGES_M[ring - 1] if ring > 0 else 0.0
-    high = RING_EDGES_M[ring] if ring < FAR else math.inf
+    high = RING_EDGES_M[ring] if ring < RINGS - 1 else math.inf
     return low, high
 
 
@@ -52,73 +51,91 @@ def ring_of(r, current=None):
     return bisect.bisect_right(RING_EDGES_M, r)
 
 
-class RingPool:
-    """The instances made in advance that no cloud is using, by ring, oldest first."""
+def refills(old, new):
+    """Should a cloud going from the ring `old` to `new` be filled again?"""
+    return any(ring_bounds(new)[1] <= edge < ring_bounds(old)[1] for edge in REFILL_M)
 
-    def __init__(self):
-        self.idle = [[] for _ in range(FAR)]  # per ring: [(rank, instance)], by rank
-        self.misses = 0  # a ring had none left
-        self.span = [(math.inf, -math.inf) for _ in range(FAR)]  # per ring: its first and last rank
 
-    def add(self, ring, rank, instance):
-        bisect.insort(self.idle[ring], (rank, instance), key=lambda ri: ri[0])
-        first, last = self.span[ring]
-        self.span[ring] = (min(first, rank), max(last, rank))
+class _Fed:
+    __slots__ = ("rate", "owed", "at", "due")
 
-    def take(self, r, neighbours=()):
-        """(ring, rank, instance) for a cloud at r metres, or None in the last ring.
+    def __init__(self, t):
+        self.rate = 0.0
+        self.owed = 0.0  # seconds of the steady rate it should have been given by `at`
+        self.at = t
+        self.due = math.inf  # when it is worth a visit
 
-        neighbours: (distance, rank) of the clouds already in its ring. The instance is newer
-        than those of the nearer ones and older than those of the farther ones, so that it is
-        drawn under the first and over the others, when its ring has one; with no neighbours,
-        about as old within the ring as the cloud is near. With none left in its ring, the oldest
-        of the next ring out, which is drawn under the rest of its own ring; failing that, None,
-        and the cloud is created like a far one.
-        """
-        ring = ring_of(r)
-        if ring >= FAR:
-            return None
-        for k in range(ring, FAR):
-            idle = self.idle[k]
-            if idle:
-                if k != ring:
-                    self.misses += 1
-                    i = 0
-                else:
-                    i = self._choose(idle, ring, r, neighbours)
-                rank, instance = idle.pop(i)
-                return k, rank, instance
-        self.misses += 1
+
+class Feeder:
+    """Whose turn it is: one emitter for many clouds, each with a rate of its own.
+
+    Amounts are in seconds of the steady rate, 1. What a cloud is owed adds up at its rate from one
+    visit to the next, and a visit gives all of it, so a visit that comes late only gives more. The
+    clouds due longest go first.
+    """
+
+    def __init__(self, least_s, batch_s=40.0, longest_s=60.0, most_s=240.0):
+        self.least_s = least_s  # a visit gives at least this much: a particle of each kind
+        self.batch_s = batch_s  # and this much, if the cloud's rate makes it in time
+        self.longest_s = longest_s  # or what its rate makes in this long
+        self.most_s = most_s  # and never gives more than this: a whole cloud and some
+        self.fed = {}
+        self._queue = []  # (due, serial, key): those whose due is no longer the cloud's are skipped
+        self._serial = 0
+
+    def __len__(self):
+        return len(self.fed)
+
+    def _schedule(self, key, item):
+        want = max(self.least_s, min(item.rate * self.longest_s, self.batch_s))
+        if item.owed >= want:
+            due = item.at
+        elif item.rate > 0.0:
+            due = item.at + (want - item.owed) / item.rate
+        else:
+            due = item.at if item.owed >= self.least_s else math.inf
+        if due != item.due:
+            item.due = due
+            if due < math.inf:
+                self._serial += 1
+                heapq.heappush(self._queue, (due, self._serial, key))
+
+    def set_rate(self, key, rate, t):
+        """This cloud's rate from t on; one not known yet starts here."""
+        item = self.fed.get(key)
+        if item is None:
+            item = self.fed[key] = _Fed(t)
+        item.owed += item.rate * max(t - item.at, 0.0)
+        item.rate, item.at = rate, t
+        self._schedule(key, item)
+
+    def stop(self, key):
+        """Fed no more, not even what it was owed."""
+        self.fed.pop(key, None)
+
+    def next(self, t):
+        """The cloud to visit at t, or None. It stays first until `take`."""
+        queue = self._queue
+        while queue:
+            due, _, key = queue[0]
+            item = self.fed.get(key)
+            if item is not None and item.due == due:
+                return key if due <= t else None
+            heapq.heappop(queue)
         return None
 
-    def _choose(self, idle, ring, r, neighbours):
-        """Which of a ring's idle instances, by index: of those between its neighbours' ranks,
-        the one whose place among all the ring's ranks is nearest to its place in the ring's width,
-        which leaves room for the clouds that come later on either side."""
-        low, high = ring_bounds(ring)
-        first, last = self.span[ring]
-        target = first + min(max((r - low) / (high - low), 0.0), 1.0) * (last - first)
-        below = max((rank for d, rank in neighbours if d < r), default=None)
-        above = min((rank for d, rank in neighbours if d >= r), default=None)
-        fits = [i for i, (rank, _) in enumerate(idle)
-                if (below is None or rank > below) and (above is None or rank < above)]
-        if not fits:
-            if above is None:
-                return len(idle) - 1  # under the nearer ones as far as it can be
-            if below is None:
-                return 0
-            # Nothing between them, or they are out of order already: near the middle.
-            target = (below + above) / 2.0
-            fits = range(len(idle))
-        return min(fits, key=lambda i: abs(idle[i][0] - target))
+    def take(self, key, t):
+        """What a visit at t gives this cloud, in seconds of the steady rate."""
+        item = self.fed[key]
+        owed = min(item.owed + item.rate * max(t - item.at, 0.0), self.most_s)
+        item.owed, item.at, item.due = 0.0, t, math.inf
+        self._schedule(key, item)
+        return owed
 
-    def count(self):
-        return sum(len(idle) for idle in self.idle)
+    def waiting(self, t):
+        """How many are due at t and not visited yet. For tools: it looks at all of them."""
+        return sum(item.due <= t for item in self.fed.values())
 
     def clear(self):
-        """Every idle instance, for the adapter to destroy."""
-        out = [instance for idle in self.idle for _, instance in idle]
-        for idle in self.idle:
-            idle.clear()
-        self.span = [(math.inf, -math.inf) for _ in range(FAR)]
-        return out
+        self.fed.clear()
+        self._queue.clear()

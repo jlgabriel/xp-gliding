@@ -26,6 +26,7 @@ from xp_gliding.engine.field import INHERIT_KEY, SPOT_KEY, sky_named
 from xp_gliding.engine.geo import LocalFrame
 
 DATA = {
+    "sim/operation/misc/frame_rate_period": 0.016,
     "sim/flightmodel/position/latitude": 32.6875,
     "sim/flightmodel/position/longitude": -103.217,
     "sim/flightmodel/position/y_agl": 800.0,
@@ -225,6 +226,7 @@ def make_fake_xp(tmp_path, data):
     xp.instances = {}  # reference -> [object reference, position]
     xp.calls = {"worldToLocal": 0, "loadObject": 0}
     xp.bad_object = None
+    xp.told = None  # a list keeps every position set, with its values
     xp.deliveries = None  # a list holds the async loads back until they are delivered
     counter = itertools.count(1)
 
@@ -249,7 +251,9 @@ def make_fake_xp(tmp_path, data):
     def set_position(instance, position, data=None):
         assert len(position) == 6
         xp.instances[instance][1] = tuple(position)
-        xp.instances[instance][2] = data
+        xp.instances[instance][2] = None if data is None else tuple(data)
+        if xp.told is not None:
+            xp.told.append((tuple(position), tuple(data)))
         if xp.instances[instance][3]:
             assert data is not None and len(data) == len(xp.instances[instance][3])
 
@@ -776,13 +780,21 @@ def test_lens_is_fixed_above_the_wave_with_markers_and_thermals_off(plugin):
     pi, xp, data = plugin
     lens_flight(pi, xp, data)
     # One lens on each of the fixed ridge's three marked bands.
-    assert len(xp.instances) == 3 and dataref(xp, "wave/lenses") == 3 and dataref(xp, "wave/marks") == 0
-    from xp_gliding.adapter.lenticular import FILL_RATE
-    poses = {}
-    for instance, (obj, pos, values, _) in xp.instances.items():
-        assert xp.objects[obj].endswith("assets/wave/lenticular.obj") and instance in xp.shifted
-        assert values == (FILL_RATE, 1.0) and pos[1] == 3300.0 and pos[4] == pytest.approx(69.5, abs=0.1)
-        poses[instance] = pos
+    assert len(xp.instances) == 1 and dataref(xp, "wave/lenses") == 3 and dataref(xp, "wave/marks") == 0
+    (instance, (obj, *_)), = xp.instances.items()
+    assert xp.objects[obj].endswith("wave-objects/lenticular/sky.obj") and instance in xp.shifted
+
+    def fed(seconds=6.0):
+        """The poses the lenses are fed at."""
+        xp.told = []
+        data["sim/time/zulu_time_sec"] += seconds
+        for _ in range(12):
+            frame(pi, data)
+        told, xp.told = xp.told, None
+        return {position for position, values in told if any(values[:-1])}
+    poses = fed()
+    assert len(poses) == 3
+    assert all(pos[1] == 3300.0 and pos[4] == pytest.approx(69.5, abs=0.1) for pos in poses)
     wave = pi.injector.wave
     xs = sorted(wave.position(site.lat, site.lon)[0] for site in pi.lens.sites)
     assert xs == pytest.approx([wave.band_x(band) + wave.wavelength_m / 4 for band in range(3)])
@@ -790,13 +802,16 @@ def test_lens_is_fixed_above_the_wave_with_markers_and_thermals_off(plugin):
     data["sim/flightmodel/position/latitude"] += 0.02
     pi.next_lens = 0.0
     frame(pi, data)
-    assert {instance: xp.instances[instance][1] for instance in poses} == poses
+    fed(20.0)  # through its rest
+    pi.next_lens = 0.0
+    fed()
+    assert fed() == poses
     dataref(xp, "wave_lens", 0)
     assert not xp.instances and dataref(xp, "wave/lenses") == 0 and dataref(xp, "wave/active") == 1
     dataref(xp, "wave_lens", 1)
     for _ in range(3):
         frame(pi, data)
-    assert len(xp.instances) == 3
+    assert len(xp.instances) == 1
     dataref(xp, "wave_ms", 0.0)
     assert not xp.instances
 
@@ -812,7 +827,7 @@ def test_lens_needs_clearance_at_the_cloud_itself(plugin, height):
 def test_lens_goes_in_calm_air_and_leaves_x_planes_sky_alone(plugin):
     pi, xp, data = plugin
     lens_flight(pi, xp, data)
-    assert len(xp.instances) == 3
+    assert len(xp.instances) == 1
     data["sim/weather/aircraft/wind_speed_kts"] = [0.0] * 13
     pi.next_lean = 0.0
     frame(pi, data)
@@ -838,7 +853,7 @@ def test_late_lens_load_is_released_and_missing_art_leaves_the_wave_flying(plugi
     deliver()
     assert not xp.objects and not xp.instances
     xp.deliveries = None
-    xp.bad_object = "lenticular.obj"
+    xp.bad_object = "wave-objects/lenticular"
     for _ in range(4):
         pi.next_lens = 0.0
         frame(pi, data)
@@ -1416,7 +1431,7 @@ def first_clouds(pi, data):
     """Until the first clouds: those within the tiles loaded all around (CloudCatalog.loaded_within_m)."""
     for _ in range(200):
         clouds_tick(pi, data)
-        if pi.clouds.instances:
+        if pi.clouds.drawn:
             return
     raise AssertionError("no cloud")
 
@@ -1461,7 +1476,7 @@ def test_put_me_near_a_cloud(plugin, monkeypatch):
     data["sim/flightmodel/position/latitude"], data["sim/flightmodel/position/longitude"] = lat, lon
     clouds_tick(pi, data)
     assert pi.clouds.heights.resets == resets and weather_resets == []
-    assert pi.clouds.instances
+    assert pi.clouds.drawn
     # Not with Thermals unticked.
     pi.settings.thermals_enabled = False
     near_cloud(xp)
@@ -1478,49 +1493,129 @@ def fill_sky(pi, data):
     raise AssertionError("the sky did not fill")
 
 
+def visits(pi, xp, data, seconds=60.0, step=2.0):
+    """What the instance was told in this long, by place and in order: with frames enough at each
+    `step` for every visit due. The fake's frame is always 0.016 s, whatever the clock does."""
+    pi.next_slow = pi.next_clouds = float("inf")
+    xp.told = []
+    for _ in range(int(seconds / step)):
+        data["sim/time/zulu_time_sec"] += step
+        frame(pi, data, settle=False)
+        while pi.clouds.feeder.waiting(pi.state.sky_t_s) or pi.clouds.traveller.lit is not None:
+            frame(pi, data, settle=False)
+    told, xp.told = [(p, v) for p, v in xp.told if len(v) > 2], None
+    pi.next_slow = pi.next_clouds = 0.0
+    found = {}
+    for position, values in told:
+        found.setdefault(position[:3], []).append((position, values))
+    return found, told
+
+
+def fed_now(pi):
+    """The clouds that are given particles: not those fading, nor resting after a fast fill."""
+    return {th for th, item in pi.clouds.feeder.fed.items() if item.rate > 0.0}
+
+
+def where(xp, pi, th):
+    """Where a cloud should be, in the fake's local coordinates."""
+    return xp.worldToLocal(*pi.injector.drift.to_ground(th.lat, th.lon), pi.clouds.drawn[th][0])
+
+
 def test_clouds_are_on_by_default_and_fill_the_sky_over_many_updates(plugin):
     pi, xp, data = plugin
     assert dataref(xp, "clouds_enabled") == 1
     first_clouds(pi, data)
-    assert 0 < len(xp.instances) - dataref(xp, "clouds/pool_idle") <= 2 * pi.clouds.planner.params.max_new
+    assert 0 < len(pi.clouds.drawn) <= 2 * pi.clouds.planner.params.max_new
     assert dataref(xp, "clouds/tiles_missing") > 0
     fill_sky(pi, data)
     count = dataref(xp, "clouds/count")
-    idle = dataref(xp, "clouds/pool_idle")  # made in advance for the near rings
-    assert count > 40 and len(xp.instances) == count + idle == dataref(xp, "clouds/created")
-    assert all("xp_gliding/assets/clouds/standard/cumulus.obj" in p for p in xp.objects.values())
+    assert count > 40 and count == len(pi.clouds.drawn) == dataref(xp, "clouds/created")
+    assert len(xp.instances) == 1  # one feeds them all
+    assert all("cloud-objects/standard/sky.obj" in p for p in xp.objects.values())
     assert set(xp.instances) == xp.shifted
     assert dataref(xp, "clouds/nearest_m") >= 0.0
     heights = pi.clouds.heights
-    lowest = min(heights.level_of(th) for th in pi.clouds.instances)
+    lowest = min(heights.level_of(th) for th in pi.clouds.drawn)
     assert dataref(xp, "clouds/nearest_base_m") >= lowest > 0.0 and dataref(xp, "clouds/level_m") > 0.0
     assert SCALE_RANGE[0] <= dataref(xp, "clouds/nearest_scale") <= SCALE_RANGE[1]
 
 
-def test_clouds_carry_their_rate_and_scale_at_the_base_of_the_clouds(plugin):
+def test_each_cloud_is_fed_in_its_ring_with_its_scale_at_the_base_of_the_clouds(plugin):
+    from xp_gliding.engine.cloud_order import RINGS
+    from xp_gliding.engine.clouds import SCALE_RANGE, cloud_scale
     pi, xp, data = plugin
     narrow_sky(pi)
     fill_sky(pi, data)
-    wanted = ("xp_gliding/clouds/rate", "xp_gliding/clouds/scale")
+    wanted = tuple(f"xp_gliding/clouds/rate_{k}" for k in range(RINGS)) + ("xp_gliding/clouds/scale",)
+    assert [v[3] for v in xp.instances.values()] == [wanted]
     for name in wanted:
         assert name in xp.accessors
-    # y in the fake's world_to_local is the height minus 1000; the base is above the ground
-    # under the glider: 1916 - 800, plus the top of the lift.
-    # Each thermal's own level: a little lower for one born before mid-afternoon (daily cycle).
-    from xp_gliding.engine.clouds import SCALE_RANGE, cloud_scale
-    used = {inst: th for th, (inst, _, _) in pi.clouds.instances.items()}
-    assert used
-    for ref, (_, position, values, drefs) in xp.instances.items():
-        assert drefs == wanted
-        if ref in used:
-            th = used[ref]
-            assert position[1] == pytest.approx(1916.0 - 800.0 + th.zi(2000.0) / 1.1 - 1000.0)
-            # Its size, times the share its age gives it: growing from its core, or shrinking back.
-            size = pi.clouds.planner.size_of(th)
-            assert values[0] > 0.0 and SCALE_RANGE[0] <= cloud_scale(th) <= SCALE_RANGE[1]
-            assert values[1] == pytest.approx(cloud_scale(th) * size)
-        else:  # made in advance for a ring, not used yet
-            assert values[0] == 0.0
+    found, told = visits(pi, xp, data)
+    clouds = pi.clouds
+    assert fed_now(pi) and dataref(xp, "clouds/visits") > 0
+    for th in fed_now(pi):
+        x, y, z = where(xp, pi, th)
+        # y in the fake's world_to_local is the height minus 1000; the base is above the ground
+        # under the glider: 1916 - 800, plus the top of the lift. Each thermal's own level: a little
+        # lower for one born before mid-afternoon (daily cycle).
+        assert y == pytest.approx(1916.0 - 800.0 + th.zi(2000.0) / 1.1 - 1000.0)
+        fed = [values for _, values in found[(x, y, z)] if any(values[:-1])]
+        assert fed and all(sum(v > 0.0 for v in values[:-1]) == 1 for values in fed)
+        assert all(values[clouds.rings[th]] > 0.0 for values in fed)
+        assert SCALE_RANGE[0] <= cloud_scale(th) <= SCALE_RANGE[1]
+        # Its size, times the share its age gives it: growing from its core, or shrinking back.
+        assert fed[-1][-1] == pytest.approx(cloud_scale(th) * clouds.planner.size_of(th))
+
+
+def test_a_ring_is_never_fed_at_two_places_in_two_frames_running(plugin):
+    """X-Plane would lay its particles on the way between the two."""
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    _, told = visits(pi, xp, data)
+    lit = [(position[:3], [k for k, v in enumerate(values[:-1]) if v]) for position, values in told]
+    changes = 0
+    for (place, rings), (place2, rings2) in zip(lit, lit[1:]):
+        assert len(rings) <= 1
+        changes += place != place2 and bool(rings and rings2)
+        assert place == place2 or not rings or rings != rings2
+    assert changes  # but two rings are, which saves a frame
+
+
+def test_a_visit_gives_what_is_owed_whatever_the_frames_last(plugin):
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    visits(pi, xp, data)
+    traveller = pi.clouds.traveller
+    pi.next_slow = pi.next_clouds = float("inf")
+    period = "sim/operation/misc/frame_rate_period"
+    # Steady at 60 fps, slow, sped up, and with one long frame before the one that counts.
+    for first, second, counts in ((1 / 60, 1 / 60, 1 / 60), (0.05, 0.05, 0.05), (0.27, 0.27, 0.27), (0.4, 0.02, 0.02),
+                                  (0.02, 0.4, 0.02), (0.0, float("nan"), 1 / 60)):
+        while traveller._left is None:
+            data["sim/time/zulu_time_sec"] += 0.5
+            data[period] = first
+            frame(pi, data, settle=False)
+        k = traveller._left
+        data[period] = second
+        frame(pi, data, settle=False)
+        values = xp.instances[traveller.instance][2]
+        assert k > 0.0 and values[traveller.lit] * counts == pytest.approx(k)
+
+
+def test_nothing_is_told_to_x_plane_with_no_cloud_due(plugin):
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    visits(pi, xp, data)
+    pi.next_slow = pi.next_clouds = float("inf")
+    xp.told = []
+    while dataref(xp, "clouds/count") and pi.clouds.feeder.waiting(pi.state.sky_t_s):
+        frame(pi, data, settle=False)  # the clock still: what was due is done, and then no more calls
+    for _ in range(3):
+        frame(pi, data, settle=False)
+    told = len(xp.told)
+    for _ in range(50):
+        frame(pi, data, settle=False)
+    assert len(xp.told) == told and not any(xp.instances[pi.clouds.traveller.instance][2][:-1])
 
 
 def test_clouds_keep_a_level_over_low_ground_and_clear_a_hill(plugin):
@@ -1532,7 +1627,7 @@ def test_clouds_keep_a_level_over_low_ground_and_clear_a_hill(plugin):
     xp.ground = lambda lat, lon: 4000.0 if lon > lon0 + 0.05 else 1116.0
     fill_sky(pi, data)
     assert dataref(xp, "clouds/level_m") == pytest.approx(level)
-    bases = {th: entry[1] for th, entry in pi.clouds.instances.items()}
+    bases = {th: entry[0] for th, entry in pi.clouds.drawn.items()}
     own = pi.clouds.heights.level_of  # each thermal's level, for the depth it was born with
     west = [(b, own(th)) for th, b in bases.items() if th.lon < lon0 + 0.04]
     east = [b for th, b in bases.items() if th.lon > lon0 + 0.06]
@@ -1542,9 +1637,9 @@ def test_clouds_keep_a_level_over_low_ground_and_clear_a_hill(plugin):
     assert dataref(xp, "clouds/raised") == sum(b > own(th) + 1.0 for th, b in bases.items()) >= len(east)
     assert dataref(xp, "clouds/base_max_m") == pytest.approx(4300.0)
     assert dataref(xp, "clouds/base_us") > 0.0
-    # What was asked for is where the instance is.
-    for th, (instance, base, _) in pi.clouds.instances.items():
-        assert xp.instances[instance][1][1] == pytest.approx(base - 1000.0)
+    # What was asked for is where it is fed.
+    found, _ = visits(pi, xp, data)
+    assert fed_now(pi) and all(where(xp, pi, th) in found for th in fed_now(pi))
 
 
 def test_a_cloud_is_high_enough_for_the_hill_it_will_drift_into(plugin):
@@ -1556,13 +1651,13 @@ def test_a_cloud_is_high_enough_for_the_hill_it_will_drift_into(plugin):
     xp.ground = lambda lat, lon: 4000.0 if start < lon < end else 1116.0
     data["sim/weather/aircraft/wind_now_x_msc"] = 10.0  # toward the east
     fill_sky(pi, data)
-    upwind = {th: e[1] for th, e in pi.clouds.instances.items() if th.lon < start - 0.01}
+    upwind = {th: e[0] for th, e in pi.clouds.drawn.items() if th.lon < start - 0.01}
     # Downwind: formed past the hill. One already past it now that formed before it drifted over
     # the hill keeps the height that cleared it: one height for its whole life.
     params, drift = pi.clouds.planner.params, pi.injector.drift
     formed_at = {th: drift.to_ground_at(th.lat, th.lon, feeding_window(th, params)[0])[1]
-                 for th in pi.clouds.instances}
-    downwind = {th: e[1] for th, e in pi.clouds.instances.items() if formed_at[th] > end + 0.01}
+                 for th in pi.clouds.drawn}
+    downwind = {th: e[0] for th, e in pi.clouds.drawn.items() if formed_at[th] > end + 0.01}
     assert any(b == pytest.approx(4300.0) for b in upwind.values())
     own = pi.clouds.heights.level_of  # each thermal's level, for the depth it was born with
     assert any(b == pytest.approx(own(th)) for th, b in upwind.items())
@@ -1577,8 +1672,8 @@ def test_with_no_ground_loaded_a_cloud_stays_at_the_level(plugin):
     fill_sky(pi, data)
     level = 1916.0 - 800.0 + 2000.0 / 1.1
     own = pi.clouds.heights.level_of
-    assert all(e[1] == pytest.approx(own(th)) for th, e in pi.clouds.instances.items())
-    assert all(level - 200.0 < own(th) <= level for th in pi.clouds.instances)
+    assert all(e[0] == pytest.approx(own(th)) for th, e in pi.clouds.drawn.items())
+    assert all(level - 200.0 < own(th) <= level for th in pi.clouds.drawn)
     assert dataref(xp, "clouds/ground_misses") >= 5 * dataref(xp, "clouds/created") > 0
     assert dataref(xp, "clouds/raised") == 0
 
@@ -1592,7 +1687,7 @@ def test_the_level_stays_for_a_sky_and_is_new_with_the_next(plugin):
     fill_sky(pi, data)
     assert dataref(xp, "clouds/level_m") == level
     own = pi.clouds.heights.level_of  # each at its own thermal's depth, from the sky's level
-    assert all(e[1] == pytest.approx(own(th)) for th, e in pi.clouds.instances.items())
+    assert all(e[0] == pytest.approx(own(th)) for th, e in pi.clouds.drawn.items())
     pi.injector.reset_field()
     clouds_tick(pi, data)
     assert dataref(xp, "clouds/level_m") == pytest.approx(level + 300.0)
@@ -1644,12 +1739,12 @@ def test_a_filled_cloud_settles_to_its_steady_rate(plugin):
     pi, xp, data = plugin
     fill_sky(pi, data)
     params = pi.clouds.planner.params
-    assert any(v[2][0] > 1.0 for v in xp.instances.values())  # filling fast
+    assert any(rate > 1.0 for _, rate in pi.clouds.drawn.values())  # filling fast
     data["sim/time/zulu_time_sec"] += params.ttl_s / params.prewarm + 1.0
     fill_sky(pi, data)
     data["sim/time/zulu_time_sec"] += 1.0
     clouds_tick(pi, data)
-    near = [(v[2][0], th) for th, (inst, _, _) in pi.clouds.instances.items() for v in [xp.instances[inst]]]
+    near = [(rate, th) for th, (_, rate) in pi.clouds.drawn.items()]
     assert dataref(xp, "clouds/rate_changes") > 0
     assert all(rate <= 1.0 + 1e-9 or pi.clouds.planner.shown[th].fast_until
                > data["sim/time/zulu_time_sec"] for rate, th in near)
@@ -1662,7 +1757,7 @@ def settled_sky(pi, data):
         data["sim/time/zulu_time_sec"] += 60.0
         clouds_tick(pi, data)
     shown = pi.clouds.planner.shown
-    steady = [rate == shown[th].level for th, (_, _, rate) in pi.clouds.instances.items()]
+    steady = [rate == shown[th].level for th, (_, rate) in pi.clouds.drawn.items()]
     assert sum(steady) > 0.9 * len(steady)  # but the clouds of new thermals
 
 
@@ -1677,18 +1772,18 @@ def test_clouds_grow_from_their_core_and_shrink_back_to_it(plugin):
         data["sim/time/zulu_time_sec"] += 30.0
         clouds_tick(pi, data)
     assert dataref(xp, "clouds/resized") > 0
+    found, _ = visits(pi, xp, data)
     sizes = []
-    for th, (inst, _, _) in pi.clouds.instances.items():
-        item = planner.shown[th]
-        if item.stopped_at is None:  # fading clouds are fed no more: their size no longer matters
-            assert xp.instances[inst][2][1] == pytest.approx(cloud_scale(th) * item.size)
-            sizes.append(item.size)
+    for th in fed_now(pi):  # fading clouds are fed no more: their size no longer matters
+        size = planner.size_of(th)
+        assert found[where(xp, pi, th)][-1][1][-1] == pytest.approx(cloud_scale(th) * size)
+        sizes.append(size)
     assert min(sizes) < 1.0 and max(sizes) == 1.0
     assert 0.0 < dataref(xp, "clouds/nearest_size") <= 1.0
 
 
 def order_tick(pi, data):
-    """The frame of a cloud update that hands clouds over between rings."""
+    """The frame of a cloud update that takes clouds to the ring they are in now."""
     pi.next_slow = float("inf")
     pi.next_clouds = 0.0
     pi.clouds._next_plan = float("inf")
@@ -1697,104 +1792,68 @@ def order_tick(pi, data):
     pi.next_slow = 0.0
 
 
-def made(ref):
-    """The order the fake X-Plane created an instance in."""
-    return int(ref[len("inst"):])
-
-
 def distances(pi, data):
     clouds = pi.clouds
     e, n = clouds.frame.to_enu(data["sim/flightmodel/position/latitude"],
                                data["sim/flightmodel/position/longitude"])
-    return {th: math.hypot(th.e - e, th.n - n) for th in clouds.instances}
+    return {th: math.hypot(th.e - e, th.n - n) for th in clouds.drawn}
 
 
-def test_a_nearer_ring_is_always_drawn_over_a_farther_one(plugin):
-    from xp_gliding.engine.cloud_order import FAR, RING_SIZES, ring_of
-    pi, xp, data = plugin
-    # The hour these were written for: its sky has a cloud in every ring.
-    data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"] = 72000.0, 46800.0
-    fill_sky(pi, data)
-    clouds = pi.clouds
-    assert len(clouds.instances) > 100
-    assert dataref(xp, "clouds/pool_idle") + sum(1 for i, _, _ in clouds.instances.values() if i in clouds.owner) \
-        == sum(RING_SIZES)
-    assert dataref(xp, "clouds/pool_misses") == 0
-    rings = {th: ring_of(r) for th, r in distances(pi, data).items()}
-    assert set(rings.values()) == set(range(FAR + 1))
-    # Created earlier is drawn later, on top: every instance of a ring before any of the next.
-    made_in = {}
-    for th, ring in rings.items():
-        made_in.setdefault(ring, []).append(made(clouds.instances[th][0]))
-    for ring in range(FAR):
-        assert max(made_in[ring]) < min(made_in[ring + 1])
-    # Within a near ring too, as a new sky is created nearest first.
-    r = distances(pi, data)
-    for ring in range(FAR):
-        by_distance = sorted((r[th], made(clouds.instances[th][0])) for th, k in rings.items() if k == ring)
-        assert [m for _, m in by_distance] == sorted(m for _, m in by_distance)
-    assert len(xp.instances) == len(clouds.instances) + dataref(xp, "clouds/pool_idle")
-
-
-def test_a_cloud_the_glider_moves_into_another_ring_is_handed_over(plugin):
-    from xp_gliding.engine.cloud_order import ring_of
+def test_a_cloud_the_glider_moves_into_another_ring_is_fed_there(plugin):
+    from xp_gliding.engine.cloud_order import RINGS, refills, ring_of
     pi, xp, data = plugin
     # The hour these were written for: its sky has a cloud in every ring.
     data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"] = 72000.0, 46800.0
     settled_sky(pi, data)
     clouds = pi.clouds
-    old = {th: inst for th, (inst, _, _) in clouds.instances.items()}
-    before = {th: (xp.instances[inst][1], xp.instances[inst][2]) for th, inst in old.items()}
-    rings_before = dict(clouds.rings)
+    assert len(clouds.drawn) > 100
+    before = dict(clouds.rings)
+    assert len(set(before.values())) >= RINGS - 1
     for _ in range(3):  # 3 km east, a slow update at each step: not a jump
         data["sim/flightmodel/position/longitude"] += 1000.0 / (111320.0 * math.cos(math.radians(32.6875)))
         clouds_tick(pi, data)
-    for _ in range(20):
-        order_tick(pi, data)
-    handed = [th for th, (inst, _, _) in clouds.instances.items() if th in old and inst != old[th]]
-    assert handed and dataref(xp, "clouds/handed_over") == len(handed) == dataref(xp, "clouds/cooling")
-    assert dataref(xp, "clouds/order_us") > 0.0
+    rates = {th: rate for th, (_, rate) in clouds.drawn.items()}
+    order_tick(pi, data)
     r = distances(pi, data)
-    for th in handed:
-        new = xp.instances[clouds.instances[th][0]]
-        assert new[1][:3] == before[th][0][:3] and new[2][0] == clouds.instances[th][2] > 0.0
-        assert xp.instances[old[th]][2][0] == 0.0  # the old one fed no more
-        assert clouds.rings[th] == ring_of(r[th])
-    # Coming nearer, the new instance fills fast; going away, it goes on at the cloud's rate.
-    nearer = [th for th in handed if clouds.rings[th] < rings_before[th]]
-    assert nearer and dataref(xp, "clouds/refilled") == len(nearer) < len(handed)
+    fading = {th for th, item in clouds.planner.shown.items() if item.stopped_at is not None}
+    moved = [th for th in clouds.drawn if th in before and clouds.rings[th] != before[th]]
+    assert moved and dataref(xp, "clouds/handed_over") == len(moved) and not fading & set(moved)
+    assert dataref(xp, "clouds/order_us") > 0.0
+    assert all(clouds.rings[th] == ring_of(r[th]) for th in moved)
+    # Coming nearer past some of the edges, it is filled fast; the rest go on at the cloud's rate.
+    nearer = [th for th in moved if refills(before[th], clouds.rings[th])]
+    assert nearer and dataref(xp, "clouds/refilled") == len(nearer) < len(moved)
     prewarm = clouds.planner.params.prewarm
     # As the planner has it: fast for most, not for a cloud too young to need it.
-    assert all(clouds.instances[th][2] == clouds.planner.shown[th].rate for th in nearer)
-    assert sum(clouds.instances[th][2] == prewarm for th in nearer) > len(nearer) / 2
-    assert all(clouds.instances[th][2] < prewarm * 0.3 for th in handed if th not in nearer)
-    # Every cloud is in its ring now: nothing more to hand over.
+    assert all(clouds.drawn[th][1] == clouds.planner.shown[th].rate == clouds.feeder.fed[th].rate for th in nearer)
+    assert sum(clouds.drawn[th][1] == prewarm for th in nearer) > len(nearer) / 2
+    assert all(clouds.drawn[th][1] == rates[th] for th in moved if th not in nearer)
     order_tick(pi, data)
-    assert dataref(xp, "clouds/handed_over") == len(handed)
-    # Once its particles have gone, an instance of a ring goes back to it; one of the far sky goes.
-    params = clouds.planner.params
-    idle = dataref(xp, "clouds/pool_idle")
-    pooled = [th for th in handed if old[th] in clouds.owner]
-    for _ in range(4):
-        data["sim/time/zulu_time_sec"] += (params.ttl_s - 1.0) / 4
-        clouds_tick(pi, data)
-    assert all(old[th] in xp.instances for th in handed)
-    data["sim/time/zulu_time_sec"] += 2.0
-    clouds_tick(pi, data)
-    assert dataref(xp, "clouds/cooling") == 0
-    assert all((old[th] in xp.instances) == (th in pooled) for th in handed)
-    assert dataref(xp, "clouds/pool_idle") >= idle + len(pooled) - dataref(xp, "clouds/handed_over") + len(handed)
+    assert dataref(xp, "clouds/handed_over") == len(moved)  # each in its ring now
+    visits(pi, xp, data, seconds=2.0)  # the visit under way as it moved
+    found, _ = visits(pi, xp, data)
+    for th in set(moved) & fed_now(pi):
+        assert all(values[clouds.rings[th]] > 0.0 for _, values in found[where(xp, pi, th)] if any(values[:-1]))
 
 
-def test_instances_waiting_or_idle_go_with_the_clouds(plugin):
+def test_a_fading_cloud_is_fed_no_more(plugin):
     pi, xp, data = plugin
     settled_sky(pi, data)
-    data["sim/flightmodel/position/longitude"] += 0.02
-    clouds_tick(pi, data)
-    order_tick(pi, data)
-    assert pi.clouds.cooling and pi.clouds.pool.count()
+    fading = [th for th, item in pi.clouds.planner.shown.items() if item.stopped_at is not None]
+    assert fading and not set(fading) & set(pi.clouds.feeder.fed)
+    assert set(pi.clouds.feeder.fed) == set(pi.clouds.drawn) - set(fading)
+
+
+def test_everything_goes_with_the_clouds(plugin):
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    visits(pi, xp, data, seconds=5.0)
     pi.clouds.clear()
-    assert not xp.instances and not pi.clouds.cooling and not pi.clouds.owner and not pi.clouds.pool.count()
+    assert not xp.instances and not pi.clouds.drawn and not pi.clouds.rings and not len(pi.clouds.feeder)
+    assert not pi.clouds.holding
+    frame(pi, data, settle=False)
+    first_clouds(pi, data)
+    assert len(xp.instances) == 1
 
 
 def test_clouds_go_when_switched_off_and_with_the_thermals(plugin):
@@ -1814,14 +1873,19 @@ def test_clouds_go_when_switched_off_and_with_the_thermals(plugin):
     assert not xp.instances
 
 
-def test_clouds_stay_put_while_paused(plugin):
+def test_nothing_is_fed_while_paused(plugin):
     pi, xp, data = plugin
-    clouds_tick(pi, data)
-    before = {k: (v[1], v[2]) for k, v in xp.instances.items()}
+    fill_sky(pi, data)
+    while pi.clouds.traveller._left is None:  # in the middle of a visit
+        data["sim/time/zulu_time_sec"] += 0.5
+        frame(pi, data)
     calls = xp.calls["worldToLocal"]
     data["sim/time/paused"] = 1
     clouds_tick(pi, data)
-    assert {k: (v[1], v[2]) for k, v in xp.instances.items()} == before
+    before = xp.instances[pi.clouds.traveller.instance][:3]
+    assert not any(before[2][:-1])
+    clouds_tick(pi, data)
+    assert xp.instances[pi.clouds.traveller.instance][:3] == before
     assert xp.calls["worldToLocal"] == calls
 
 
@@ -1878,7 +1942,7 @@ def test_no_sun_no_thermals_and_no_clouds(plugin):
     assert dataref(xp, "thermals_alive") == 0 and dataref(xp, "lift_ms") == 0.0
     for _ in range(20):
         clouds_tick(pi, data)
-    assert not pi.clouds.instances
+    assert not pi.clouds.drawn
     # With the sun not read, as in 0.1: thermals at any hour.
     dataref(xp, "sun_enabled", 0)
     pi.next_slow = 0.0
@@ -1891,11 +1955,11 @@ def test_the_sky_does_not_change_at_zulu_midnight(plugin):
     pi.settings.sun_enabled = False  # zulu midnight is at sunset in Hobbs, and the sun is not tested here
     data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"] = 86390.0, 61190.0
     first_clouds(pi, data)
-    before = set(xp.instances)
+    before = set(pi.clouds.drawn)
     assert before
     data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"] = 10.0, 61210.0
     clouds_tick(pi, data)
-    assert before <= set(xp.instances)
+    assert before <= set(pi.clouds.drawn)
     assert pi.state.sky_t_s == 86410.0
 
 
@@ -1911,54 +1975,32 @@ def test_a_cloud_object_that_will_not_load_leaves_the_flight_alone(plugin, capsy
 
 # --- the wind ---------------------------------------------------------------------
 
-def test_in_calm_air_the_clouds_are_not_moved(plugin):
+def test_in_calm_air_a_cloud_is_fed_in_one_place(plugin):
     pi, xp, data = plugin
     fill_sky(pi, data)
-    assert pi.clouds.instances
-    for _ in range(8):
-        data["sim/time/zulu_time_sec"] += 1.0
-        clouds_tick(pi, data)
-    assert dataref(xp, "clouds/moved") == 0
+    found, _ = visits(pi, xp, data)
+    places = {where(xp, pi, th) for th in pi.clouds.drawn}
+    assert {where(xp, pi, th) for th in fed_now(pi)} <= set(found) - {(0.0, 0.0, 0.0)} <= places
 
 
-def test_the_wind_moves_every_cloud_about_once_a_second_downwind(plugin):
+def test_in_wind_a_cloud_is_fed_where_the_wind_has_taken_it(plugin):
     pi, xp, data = plugin
     fill_sky(pi, data)
-    before = {th: xp.instances[entry[0]][1] for th, entry in pi.clouds.instances.items()}
+    visits(pi, xp, data, seconds=30.0)
+    before = {th: where(xp, pi, th) for th in pi.clouds.drawn}
     data["sim/weather/aircraft/wind_now_x_msc"] = 10.0
-    pi.next_clouds = 0.0
     frame(pi, data)  # the clock starts for the wind
     for _ in range(5):
         data["sim/time/zulu_time_sec"] += 1.0
         frame(pi, data)
     assert dataref(xp, "wind/e_ms") == 10.0 and dataref(xp, "wind/dlon_deg") > 0.0
-    pi.clouds._next_plan = float("inf")
-    pi.next_slow = float("inf")
-    for _ in range(4 + 1):  # slices of a round, and the round's start
-        pi.next_clouds = 0.0
-        frame(pi, data)
-    pi.next_slow = 0.0
-    assert dataref(xp, "clouds/moved") >= len(before)
-    after = {th: xp.instances[entry[0]][1] for th, entry in pi.clouds.instances.items()}
-    assert all(after[th] != before[th] for th in before if th in after)
-
-
-def test_a_moved_cloud_keeps_its_rate_and_scale(plugin):
-    pi, xp, data = plugin
-    fill_sky(pi, data)
-    th, entry = next(iter(pi.clouds.instances.items()))
-    rate = xp.instances[entry[0]][2]
-    data["sim/weather/aircraft/wind_now_x_msc"] = 10.0
-    frame(pi, data)
-    data["sim/time/zulu_time_sec"] += 1.0
-    frame(pi, data)
-    pi.clouds._next_plan = float("inf")
-    pi.next_slow = float("inf")
-    for _ in range(5):
-        pi.next_clouds = 0.0
-        frame(pi, data)
-    pi.next_slow = 0.0
-    assert xp.instances[pi.clouds.instances[th][0]][2] == rate
+    xp.told = []
+    while not xp.told or not any(xp.told[-1][1][:-1]):  # the next visit
+        data["sim/time/zulu_time_sec"] += 1.0
+        frame(pi, data, settle=False)
+    x, y, z = xp.told[-1][0][:3]
+    assert (x, y, z) in {where(xp, pi, th) for th in pi.clouds.drawn} - set(before.values())
+    assert any(abs(z - z0) < 1e-6 and y == y0 and x - x0 > 40.0 for x0, y0, z0 in before.values())
 
 
 def test_a_new_flight_puts_the_sky_back(plugin):
@@ -2182,7 +2224,7 @@ def test_the_height_of_a_cloud_reads_the_wind_that_carries_the_sky(plugin):
     start, end = lon0 + 0.10, lon0 + 0.15
     xp.ground = lambda lat, lon: 4000.0 if start < lon < end else 1116.0
     fill_sky(pi, data)
-    upwind = [e[1] for th, e in pi.clouds.instances.items() if th.lon < start - 0.01]
+    upwind = [e[0] for th, e in pi.clouds.drawn.items() if th.lon < start - 0.01]
     assert any(b == pytest.approx(4300.0) for b in upwind)
 
 
@@ -2446,7 +2488,7 @@ def test_a_blue_day_has_the_lift_and_no_clouds(plugin):
     choose(xp, "Day", "Blue: no clouds to read")
     for _ in range(5):
         clouds_tick(pi, data)
-    assert not pi.clouds.instances and not pi.clouds.holding
+    assert not pi.clouds.drawn and not pi.clouds.holding
     # Every thermal's lift goes by the level, as a thermal with no cloud does.
     heights = pi.injector.heights
     some = next(th for th in pi.injector.field.thermals() if carries_cloud(th, pi.clouds.planner.params))
@@ -2515,10 +2557,10 @@ def test_choosing_a_new_day_keeps_the_numbers_as_numbers(plugin):
 def test_a_new_depth_starts_the_clouds_over_at_their_new_base(plugin):
     pi, xp, data = plugin
     fill_sky(pi, data)
-    assert pi.clouds.instances
+    assert pi.clouds.drawn
     choose(xp, "Depth of the thermal layer (zi)", "1500 m")
     assert pi.settings.zi_m == 1500.0
-    assert not pi.clouds.instances
+    assert not pi.clouds.drawn
 
 
 def test_a_switch_is_saved_too(plugin):
@@ -2739,11 +2781,11 @@ def test_the_lift_at_a_drawn_cloud_ends_by_the_height_that_cloud_was_drawn_at(pl
     zi = pi.settings.zi_m
     base_zzi = pi.injector.field.config.sky.cloud_base_zzi
     by_key = {(th.lat, th.lon, th.birth): th for th in pi.injector.field.thermals()}
-    both = [(c, by_key[(c.lat, c.lon, c.birth)]) for c in pi.clouds.instances
+    both = [(c, by_key[(c.lat, c.lon, c.birth)]) for c in pi.clouds.drawn
             if (c.lat, c.lon, c.birth) in by_key]
     assert both and any(c.lon > edge + 0.01 for c, _ in both)
     for cloud, th in both:
-        assert th.floor_m == pytest.approx(pi.clouds.instances[cloud][1] - base_zzi * th.zi(zi))
+        assert th.floor_m == pytest.approx(pi.clouds.drawn[cloud][0] - base_zzi * th.zi(zi))
 
 
 def test_on_flat_ground_the_force_is_what_it_was_with_no_floors(plugin):
@@ -2986,15 +3028,15 @@ def test_a_base_from_the_weather_starts_the_clouds_over(plugin):
     pi, xp, data = plugin
     weather_day(data)
     fill_sky(pi, data)
-    assert pi.clouds.instances
+    assert pi.clouds.drawn
     switch(xp, WEATHER_SWITCH)
     frame(pi, data)
-    assert not pi.clouds.instances
+    assert not pi.clouds.drawn
     fill_sky(pi, data)
     own = pi.clouds.heights.level_of
     assert pi.clouds.heights.level_m == pytest.approx(1116.0 + 1250.0)
-    assert all(base >= own(th) for th, (_, base, _) in pi.clouds.instances.items())
-    assert any(base == pytest.approx(own(th)) for th, (_, base, _) in pi.clouds.instances.items())
+    assert all(base >= own(th) for th, (base, _) in pi.clouds.drawn.items())
+    assert any(base == pytest.approx(own(th)) for th, (base, _) in pi.clouds.drawn.items())
 
 
 def test_the_weather_is_read_once_more_later_and_then_kept(plugin):
@@ -3107,7 +3149,7 @@ def test_a_thermal_born_in_the_blue_morning_goes_by_the_level(plugin):
     assert heights.blue is not None
     born_early = [th for th in pi.injector.field.thermals() if heights.blue(th)]
     assert born_early
-    assert not pi.clouds.instances
+    assert not pi.clouds.drawn
     for th in born_early[:5]:
         # Its own level: the sky's lowered by the depth the day lacked at its birth.
         assert heights.base_m(th, pi.state.sky_t_s, pi.injector.drift) == heights.level_of(th) < heights.level_m
@@ -3225,15 +3267,15 @@ def test_under_a_closed_deck_fewer_and_smaller_clouds_and_none_in_rain(plugin):
     spoken = []
     xp.speakString = spoken.append
     fill_sky(pi, data)
-    clear = len(pi.clouds.instances)
+    clear = len(pi.clouds.drawn)
     assert pi.clouds.share == 1.0 and clear > 40
 
     def fed():
         return [th for th, item in pi.clouds.planner.shown.items() if item.stopped_at is None]
 
     def drawn_scales():
-        refs = {inst for th, (inst, _, _) in pi.clouds.instances.items() if th in set(fed())}
-        return [values[1] for ref, (_, _, values, _) in xp.instances.items() if ref in refs]
+        found, _ = visits(pi, xp, data)
+        return [found[where(xp, pi, th)][-1][1][-1] for th in fed_now(pi)]
 
     data["sim/weather/aircraft/cloud_type"] = [1.0, 0.0, 0.0]  # a closed stratus deck
     data["sim/weather/aircraft/cloud_coverage_percent"] = [1.0, 0.0, 0.0]
@@ -3251,7 +3293,7 @@ def test_under_a_closed_deck_fewer_and_smaller_clouds_and_none_in_rain(plugin):
     for _ in range(25):
         slow_frame(pi, data, 60.0)
         clouds_tick(pi, data)
-    assert not fed() and not pi.clouds.instances
+    assert not fed() and not pi.clouds.drawn
     near_cloud(xp)
     assert "raining" in spoken[-1]
     # A clear sky again: the clouds return at their full size.
@@ -3623,10 +3665,10 @@ def test_the_clouds_follow_a_change_of_wind_with_their_thermals(plugin):
     clouds = pi.clouds
     for _ in range(3000):
         clouds_tick(pi, data)
-        if clouds.instances and not clouds.catalog.missing:
+        if clouds.drawn and not clouds.catalog.missing:
             break
     catalog = clouds.catalog
-    drawn = set(clouds.instances)
+    drawn = set(clouds.drawn)
     assert drawn
     blow(data, 20.0, 0.0)
     fly_on(pi, data, 10)
@@ -3671,7 +3713,7 @@ def test_standard_is_drawn_and_ticked_by_default_and_the_folder_for_the_pilot_is
                                                                   "VR Grain (faint texture, steady in VR)"]
     assert checked(xp, "Cloud style") == ["Standard"]  # the default: Billow light from 1.1.1 to 2.4
     first_clouds(pi, data)
-    assert all(p.endswith("xp_gliding/assets/clouds/standard") for p in drawn_from(xp))
+    assert all(p.endswith("cloud-objects/standard") for p in drawn_from(xp))
     assert os.path.isdir(os.path.join(xp.getSystemPath(), OWN_STYLES))
 
 
@@ -3689,26 +3731,40 @@ def test_a_pilots_style_is_listed_drawn_ticked_and_saved_and_back(styled):
     assert not xp.instances and not xp.objects  # the old clouds and their object went at once
     assert saved(pi)["cloud_style"] == "soft"
     first_clouds(pi, data)
-    assert drawn_from(xp) == {"xp-gliding-cloud-styles/soft"}
+    assert drawn_from(xp) == {"Output/xp-gliding/cloud-objects/soft"}
     assert checked(xp, "Cloud style") == ["Soft cumulus, by Ana Perez"]
     assert not standard & set(xp.instances)
     choose(xp, "Cloud style", "Standard")
     first_clouds(pi, data)
-    assert all(p.endswith("xp_gliding/assets/clouds/standard") for p in drawn_from(xp))
+    assert all(p.endswith("cloud-objects/standard") for p in drawn_from(xp))
     assert checked(xp, "Cloud style") == ["Standard"] and saved(pi)["cloud_style"] == "standard"
 
 
 def test_a_style_that_does_not_load_gives_the_standard_one_and_the_choice_stays(styled, capsys):
     pi, xp, data = styled
-    xp.bad_object = "cloud-styles/broken"
+    xp.bad_object = "cloud-objects/broken"
     choose(xp, "Cloud style", "Broken")
     first_clouds(pi, data)
-    assert all(p.endswith("xp_gliding/assets/clouds/standard") for p in drawn_from(xp))
+    assert all(p.endswith("cloud-objects/standard") for p in drawn_from(xp))
     assert "the standard style instead" in capsys.readouterr().out
     pi.refresh_menu()
     assert checked(xp, "Cloud style") == ["Standard"]  # what is drawn
     assert saved(pi)["cloud_style"] == "broken"  # what was chosen, for when it is mended
     assert not pi.clouds.failed
+
+
+def test_a_style_whose_clouds_do_not_follow_the_rate_gives_the_standard_one(styled, capsys):
+    pi, xp, data = styled
+    path = os.path.join(next(style.folder for style in pi.styles if style.key == "soft"), "cumulus.pss")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("xp_gliding/clouds/rate", "sim/time/paused"))
+    choose(xp, "Cloud style", "Soft cumulus, by Ana Perez")
+    first_clouds(pi, data)
+    assert all(p.endswith("cloud-objects/standard") for p in drawn_from(xp))
+    out = capsys.readouterr().out
+    assert "does not read xp_gliding/clouds/rate; the standard style instead" in out
 
 
 def test_a_style_chosen_while_another_loads_is_the_one_drawn(styled):
@@ -3723,7 +3779,7 @@ def test_a_style_chosen_while_another_loads_is_the_one_drawn(styled):
     xp.deliveries.pop()()
     xp.deliveries = None
     first_clouds(pi, data)
-    assert drawn_from(xp) == {"xp-gliding-cloud-styles/soft"}
+    assert drawn_from(xp) == {"Output/xp-gliding/cloud-objects/soft"}
 
 
 def test_a_chosen_style_that_is_gone_draws_the_standard_one_and_is_kept(tmp_path, monkeypatch, capsys):
@@ -3734,7 +3790,7 @@ def test_a_chosen_style_that_is_gone_draws_the_standard_one_and_is_kept(tmp_path
     pi, xp, data = next(run)
     assert "cloud style 'gone' not found; drawing standard" in capsys.readouterr().out
     first_clouds(pi, data)
-    assert all(p.endswith("xp_gliding/assets/clouds/standard") for p in drawn_from(xp))
+    assert all(p.endswith("cloud-objects/standard") for p in drawn_from(xp))
     assert pi.settings.cloud_style == "gone" and checked(xp, "Cloud style") == ["Standard"]
     next(run, None)
 
@@ -3757,7 +3813,7 @@ def test_the_next_style_after_one_that_failed_is_the_one_after_it(styled):
     # Seen in X-Plane 12.4.3 (2026-11-13): counted from the style drawn, the standard one, the
     # command chose the broken style again and never got past it.
     pi, xp, data = styled
-    xp.bad_object = "cloud-styles/broken"
+    xp.bad_object = "cloud-objects/broken"
     handler, refcon = xp.handlers["xp_gliding/clouds/style/next"]
     choose(xp, "Cloud style", "Broken")
     first_clouds(pi, data)
@@ -3765,7 +3821,7 @@ def test_the_next_style_after_one_that_failed_is_the_one_after_it(styled):
     handler("xp_gliding/clouds/style/next", xp.CommandBegin, refcon)
     first_clouds(pi, data)
     assert pi.settings.cloud_style == "soft"
-    assert drawn_from(xp) == {"xp-gliding-cloud-styles/soft"}
+    assert drawn_from(xp) == {"Output/xp-gliding/cloud-objects/soft"}
 
 
 # --- the example task (nav/cup.py add_examples) ---

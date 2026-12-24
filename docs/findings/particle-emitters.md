@@ -1,6 +1,6 @@
 # What X-Plane 12's particle emitters do, found by building clouds
 
-Found in X-Plane 12.4.3 under Vulkan, in November 2026, by building cumulus clouds from instanced objects that hold a particle emitter and no geometry. The method works, and each cloud can be driven on its own. Almost everything here was judged by eye from screenshots, usually in a single flight. Only the cost is a timed measurement, and it does not cover the settings a full scene would use.
+Found in X-Plane 12.4.3 under Vulkan, in November 2026, and for the draw order and the emission of short visits in 12.4.4, in December 2026, by building cumulus clouds from instanced objects that hold a particle emitter and no geometry. The method works, and each cloud can be driven on its own. Almost everything here was judged by eye from screenshots, usually in a single flight. Only the cost is a timed measurement, and it does not cover the settings a full scene would use.
 
 | Question | Answer | Evidence |
 | --- | --- | --- |
@@ -14,13 +14,15 @@ Found in X-Plane 12.4.3 under Vulkan, in November 2026, by building cumulus clou
 | **Which wind, when it changes with height?** | They appear to move at about the wind at the aircraft, not at their own height | An inference from screenshots, in speed shear only |
 | **What do 200 of them cost?** | Nothing that can be told from the noise on the GPU estimate, and up to about 1 ms per frame on the main thread | Timed, at a 60 fps cap, with drag 0 and no wind |
 | **Does the graphics menu change them?** | Not between the two ends compared, with Cloud Quality at Low in both | By eye, one paused flight |
-| **In what order are instances drawn?** | In the reverse of the order they were created, whatever their distance: the oldest last, on top. Setting a position again does not change it | Screenshots of tinted clouds, one look per case |
+| **In what order are instances drawn?** | Not by distance, and in no order that could be predicted: neither the order of creation nor the instance's reference gives it | Screenshots of tinted clouds, over 100 pairs |
+| **And the particles of one instance?** | A later particle type in the particle system file is drawn over an earlier one. Within one type, by distance | Screenshots of tinted clouds, 8 pairs a case and 4 |
+| **Can one emitter feed many clouds?** | Yes, by moving its instance from one to the next | Screenshots |
 
 ## How it was tested
 
 | Item | Value |
 | --- | --- |
-| Simulator | X-Plane 12.4.3 (Vulkan), Windows 11 |
+| Simulator | X-Plane 12.4.3 (Vulkan), Windows 11. 12.4.4 for the draw order and for one emitter feeding many clouds |
 | Glider | Laminar Schleicher ASK 21 |
 | Flying | A scripted autopilot through X-Plane's local web API, unless a result says by hand |
 | Site | Over Hobbs, New Mexico (KHOB), flat terrain, unless a result says otherwise |
@@ -77,26 +79,50 @@ The generator's record adds that a dataref in a slot must exist when the object 
 
 ## Draw order
 
-X-Plane does not sort particles between instances. It draws instances in the reverse of the order they were created: the newest first, underneath, and the oldest last, on top. So a far cloud created before a nearer one in the same direction is drawn over it, with a sharp edge and the haze of its own distance, and from the seat it looks like a small cloud stuck on the face of a big one. Laminar's particle article, the OBJ8 specification and the XPLMInstance page say nothing about sorting or depth for particles.
+X-Plane does not sort particles between instances. Which of two instances it draws on top is not a matter of their distance, and no rule was found to tell it beforehand. When it is the farther one, that cloud is drawn over the nearer one with a sharp edge and the haze of its own distance, and from the seat it looks like a small cloud stuck on the face of a big one. Laminar's particle article, the OBJ8 specification and the XPLMInstance page say nothing about sorting or depth for particles.
 
-Tested with copies of the cloud object tinted red and blue, so that which one is in front can be read from a screenshot. Two or three clouds were placed ahead of the glider, 2.5 to 7 km away, overlapping in view, created in different orders, and photographed 14 s later. One look per case:
+Tested with copies of the cloud object tinted by colour, so that which one is in front can be read from a screenshot: pairs of clouds overlapping in view, a near and a far one, created in one order or the other.
+
+**Between instances.** The order of creation decides nothing for good:
+
+| Case, in X-Plane 12.4.4 | Seen |
+| --- | --- |
+| Pairs created in a new session, three pictures | The first created on top, in every pair that could be read |
+| The same after instances had been created and destroyed | The last created on top, 8 of 8 |
+| 40 pairs in five rows, each row created after the last one's | Rows of 8 alike, some with the first on top and some with the last |
+| One row of 8 pairs, created together | Four with the last on top and four with the first |
+| Thousands of idle instances created first, to settle the order | No change in this: it did not settle |
+| The number behind the instance's reference | No relation with the order |
+
+This looks like places in memory being used again, which is a guess. In X-Plane 12.4.3 two or three clouds created in a new session came out with the first created on top each time, which is the first row of the table, and was taken for a rule.
+
+**Within one instance** the order can be chosen. Objects were made with a copy of the cloud's particle types and emitters for each of four rings, each ring with a colour and a rate dataref of its own:
 
 | Case | Seen |
 | --- | --- |
-| Near created first, then far | The far cloud hidden behind the near one |
-| Far created first, then near | The far cloud drawn over the near one |
-| Three clouds, in four orders of creation | Each time the first created on top and the last underneath |
-| One particle type per cloud instead of three | The same |
-| The far cloud's position set again after both were created | No change |
-| A third instance created first, then destroyed, then the far cloud created | The far cloud underneath: a new instance does not take the place of a destroyed one |
-| The far cloud destroyed and created again in the same place | It refilled underneath |
-| One object with two emitters 6 km apart, listed in either order | The same emitter on top both times. It was listed after the other in the particle system file and used later particle types; which of the two decides was not separated |
+| The far ring's types and emitters listed first in the particle system file | The near cloud on top, 8 of 8 |
+| The near ring's listed first | The far cloud on top, in all, in two sessions |
+| One ring's emitters feeding a near and a far cloud, in either order | The near cloud on top, 4 of 4, but for a patch: the far cloud's body over the near one's base, as the body is a later type than the base |
 
-Instances of different objects followed the order of creation together.
+The last row says that X-Plane does sort the particles of one type by distance. Types and emitters were listed in the same order, so which of the two lists decides was not separated.
 
-**Working with it.** The order is fixed when an instance is created, and moving an instance keeps its place, so a plugin can choose it. One way, used here: at the start, before any cloud, make idle instances for rings of distance around the aircraft, the nearest ring first, and give each cloud an idle instance of its ring. A nearer ring is then always drawn over a farther one. When the aircraft's moves take a cloud into another ring, an instance of the new ring starts feeding in the same place and the old one stops, and goes back to its ring once its particles have died. Over one particle life the old particles keep their old place in the order, so after a cloud comes nearer, clouds of its new ring a little farther away showed over it for minutes. Filling the new instance fast when a cloud comes nearer covers the old particles within seconds, at the cost of a cloud up to twice as dense until they have died. Within a ring the order is only right when a cloud comes in.
+## One emitter for many clouds
 
-Drawing a far cloud again whenever a nearer one in front of it was created after it was tried first and dropped: a cloud drawn again goes under everything, also under the clouds beyond it, and fixing those in turn took around a hundred new instances a minute when flying straight.
+A particle stays where it was emitted (or drifts with the wind, with drag 1), so the instance can go on to the next cloud. What it leaves at each one depends on frames, not on time:
+
+| Frames at a cloud with the rate up | Particles of each type |
+| --- | --- |
+| One | 1, whatever the rate |
+| Two | 1 + rate × the second frame's time |
+| N | 1 + rate × the time of all but the first |
+
+- **It must stop between two clouds.** Feeding in one frame here and in the next there scattered particles on the way between the two. With a frame at rate 0 in between, or with emitters of another rate dataref feeding in the next frame, there was no trail.
+- **A whole cloud can be given in two frames:** 60 s of the steady rate given at one visit looked like a cloud fed by its own instance.
+- **`MAX_PARTICLES`** then counts for all the clouds an emitter feeds. 16384 for each type worked.
+
+**Working with it.** The clouds of this plugin are drawn this way: one instance, with ten rings of distance around the aircraft written in its object, the farthest first. It visits each cloud when it is owed some 40 s of its steady rate, and feeds it from the emitters of the ring the cloud is in. The table of each type's rate is written so that such a visit gives the types in the proportions of the steady cloud. When the aircraft's moves take a cloud into another ring, its old particles keep their old place in the order for up to a particle's life, so a cloud that comes nearer is filled again fast to cover them, at the cost of being up to twice as dense until they have died. About 25 clouds can be visited in a second at 60 fps.
+
+What is left: two clouds of one ring can show the patch of the table's last row, and nothing orders two instances of different objects, such as two kinds of cloud with a texture each.
 
 ## Wind
 
@@ -209,8 +235,8 @@ Nothing between these two was looked at, nor dawn, nor a low sun in front of the
 - **A shift of X-Plane's local origin:** one, flying east in calm air. Instances here use `instanceSetAutoShift`, and the particles already in the sky stayed in place, by eye: the same clouds 13 s before and 1 s after it, and a marker placed through `worldToLocal` under the cloud ahead 10 s after. Not looked at: north or south, in wind, or in a climb.
 - **Time acceleration** above 2× was not tried.
 - **Only one object design:** long-lived billboards with no speed and no gravity, at cloud sizes. A smaller or faster effect may behave differently.
-- **The draw order was seen with up to three clouds in the lab,** and with about 200 to 400 instances only through the result: near clouds in front once instances were made in that order. Additive and pre-multiplied blending were not tried.
-- **Only X-Plane 12.4.3 under Vulkan on Windows,** on one machine.
+- **The draw order between instances** is known only as far as the cases above: that it changes was seen, and why it does was not found. It was seen for alpha-blended particles only.
+- **Only X-Plane 12.4.3 and 12.4.4 under Vulkan on Windows,** on one machine.
 - **Laminar's article does not describe** the wind behaviour above, so a later version could change it without contradicting anything documented.
 
 ## What it means in practice
@@ -224,8 +250,8 @@ Nothing between these two was looked at, nor dawn, nor a low sun in front of the
 - **Do not take a distance limit measured on geometry as true for an emitter,** or the reverse.
 - **Do not read the cost from the frame rate under a cap.** Compare the GPU estimate and the main thread's time, and expect noise.
 - **Fade each puff inside its texture cell,** or its edge shows from close up.
-- **Create instances in the order they should be drawn:** what is to be on top first. Moving an instance does not change its place, and a new one always goes underneath, so make the instances for near effects in advance and reuse them.
+- **Where the order matters, draw it all with one instance:** one object, the types of what is to be on top listed last, and the instance moved from one place to the next. Do not count on the order of creation.
 
 ## Repeating it
 
-The lab plugin and the scripts named under the method place the test emitters and fly the passes. [How it works](../how-it-works.md#clouds) shows how the plugin draws its clouds with what was found here.
+The lab plugin and the scripts named under the method place the test emitters and fly the passes. [`ring_object.py`](../../xp_gliding/adapter/ring_object.py) writes an object with rings from a cloud's, and [`traveller.py`](../../xp_gliding/adapter/traveller.py) moves its instance from cloud to cloud. [How it works](../how-it-works.md#clouds) shows how the plugin draws its clouds with what was found here.

@@ -784,30 +784,75 @@ def test_lens_downwind_of_a_felt_band_on_bishops_terrain():
     assert wave.kind == "rising" and site_for(wave, None, lat, lon, 3.0, lens) is None
 
 
-def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again():
+class LensSky:
+    """What the lenses use of X-Plane: it keeps every (lat, lon), values and heading it was told."""
+
+    def __init__(self, ground):
+        self.ground_m, self.told, self.instances, self.unloaded = ground, [], set(), 0
+
+    def load_file_async(self, path, callback):
+        callback("obj", path)
+
+    def unload(self, obj):
+        self.unloaded += 1
+
+    def create(self, obj, refs):
+        assert refs[-1] == "xp_gliding/clouds/scale" and len(refs) == 5
+        self.instances.add(f"inst{len(self.told)}")
+        return f"inst{len(self.told)}"
+
+    def destroy(self, instance):
+        self.instances.remove(instance)
+
+    def auto_shift(self, instance):
+        pass
+
+    def frame_s(self):
+        return 0.02
+
+    def world_to_local(self, lat, lon, msl_m):
+        return lat, msl_m, lon
+
+    def set_position(self, instance, x, y, z, values, heading=0.0):
+        assert instance in self.instances
+        self.told.append(((x, z, y, heading), tuple(values)))
+
+
+def bishops_lenses(tmp_path, **kwargs):
     from types import SimpleNamespace
-    from unittest.mock import Mock
 
     from xp_gliding.adapter.lenticular import Lenticular
-
     ground = grid_ground("bishop")
     wave = wt.TerrainWave()
     s = SimpleNamespace(lat=37.35, lon=-118.45)
+    plan = surveyed(wave, s.lat, s.lon, ground, **kwargs)
+    path = os.path.join(os.path.dirname(wt.__file__), "..", "assets", "wave", "lenticular.obj")
+    return wave, s, ground, plan, Lenticular(LensSky(ground), path, str(tmp_path))
+
+
+def fed_places(lens, t, frames=50):
+    """Runs frames at time t: {pose: the places in the drawing order it was fed in}."""
+    lens.sky.told.clear()
+    for _ in range(frames):
+        lens.feed(t)
+    found = {}
+    for pose, values in lens.sky.told:
+        lit = [k for k, v in enumerate(values[:-1]) if v]
+        assert len(lit) <= 1 and values[-1] == 1.0
+        if lit:
+            found.setdefault(pose, set()).update(lit)
+    return found
+
+
+def test_lens_keeps_its_place_and_pose_when_bishops_terrain_is_surveyed_again(tmp_path):
     angle, speed = math.radians(70.0), 30.0 * wv.KT_TO_MS
     winds = (WEST[0], [speed * math.sin(angle)] * len(WEST[0]), [speed * math.cos(angle)] * len(WEST[0]))
-    old_plan = surveyed(wave, s.lat, s.lon, ground, winds)
+    wave, s, ground, old_plan, lens = bishops_lenses(tmp_path, winds=winds)
     old_crest = wave.crest_msl_m
-    sky = Mock(ground_m=ground)
-    sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
-    sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
-    created = iter(range(100))
-    sky.create.side_effect = lambda obj, refs: f"inst{next(created)}"
-    lens = Lenticular(sky, "lenticular.obj")
     lens.update(wave, None, s, 3.0, 0.0)
-    old_sites = lens.sites
-    instances = [one.instance for one in lens.lenses]
+    old_sites, old_lenses = lens.sites, list(lens.lenses)
     assert len(old_sites) >= 2 and all(site.key[0] == old_plan.plan_id for site in old_sites)
-    first_poses = {c.args[0]: c.args[1:4] for c in sky.set_position.call_args_list}
+    assert len(lens.sky.instances) == 1 and lens.count == len(old_sites)
 
     s.lat, s.lon = wave.frame.to_latlon(-8300.0 * wave.axis_e, -8300.0 * wave.axis_n)
     plan = wave.wants_plan(s.lat, s.lon, 1250.0, *winds)
@@ -818,7 +863,6 @@ def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again(
     assert wave.crest_msl_m != old_crest and wave.previous is not None
     t = 100.0  # long filled: fed at the steady rate
     lens.update(wave, None, s, 3.0, t)
-    sky.set_position.reset_mock()
     for _ in range(int(wt.HANDOVER_S)):
         lens.update(wave, None, s, 3.0, t)
         assert lens.sites[:len(old_sites)] == old_sites
@@ -827,38 +871,22 @@ def test_lens_keeps_its_emitter_and_pose_when_bishops_terrain_is_surveyed_again(
     wave.advance(0.001)
     lens.update(wave, None, s, 3.0, t)
     # Every lens still in range of the new plan stands where it stood, with the new plan's key,
-    # on the same emitter, neither moved nor filled again.
-    kept = [(one, old) for one, old in zip(lens.lenses, old_sites) if one.instance in instances]
+    # neither moved nor filled again.
+    kept = [(one, old) for one, old in zip(old_lenses, old_sites) if one in lens.lenses]
     assert kept and all(one.site == old._replace(key=one.site.key) for one, old in kept)
-    assert all(one.site.key[0] == plan.plan_id for one, _ in kept)
-    moved = {c.args[0] for c in sky.set_position.call_args_list}
-    assert not moved & {one.instance for one, _ in kept}
-    gone = {c.args[0] for c in sky.destroy.call_args_list}
-    assert not gone & {one.instance for one, _ in kept}
-    for one, old in kept:
-        assert first_poses[one.instance] == (old.lat, old.msl_m, old.lon)
+    assert all(one.site.key[0] == plan.plan_id and one.rate == 1.0 for one, _ in kept)
+    found = fed_places(lens, t)
+    assert all(tuple(old[1:]) in found for _, old in kept)
+    # One that has gone is fed no more.
+    assert set(found) <= {tuple(site[1:]) for site in lens.sites}
 
     lens.update(wave, None, s, 0.0, t)
-    assert not lens.lenses
-    assert {c.args[0] for c in sky.destroy.call_args_list} >= set(instances) & {one.instance for one, _ in kept}
+    assert not lens.lenses and not lens.sky.instances and lens.count == 0
 
 
-def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily():
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
+def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily(tmp_path):
     from xp_gliding.adapter import lenticular as lt
-
-    ground = grid_ground("bishop")
-    wave = wt.TerrainWave()
-    s = SimpleNamespace(lat=37.35, lon=-118.45)
-    surveyed(wave, s.lat, s.lon, ground)
-    sky = Mock(ground_m=ground)
-    sky.load_file_async.side_effect = lambda path, callback: callback(sky.obj, path)
-    sky.world_to_local.side_effect = lambda lat, lon, msl: (lat, msl, lon)
-    created = iter(range(100))
-    sky.create.side_effect = lambda obj, refs: f"inst{next(created)}"
-    lens = lt.Lenticular(sky, "lenticular.obj")
+    wave, s, _, _, lens = bishops_lenses(tmp_path)
     rates, filled = [], [lens.filled]
     for t in range(0, 20):
         lens.update(wave, None, s, 3.0, float(t))
@@ -869,12 +897,28 @@ def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily():
     count = len(rates[0])
     assert count >= 2
     assert rates == [[r] * count for r in [lt.FILL_RATE] * fill + [0.0] * rest + [1.0] * (20 - fill - rest)]
-    # One call per change of rate for each lens, each always at its own pose.
-    calls = sky.set_position.call_args_list
-    for one in lens.lenses:
-        mine = [c for c in calls if c.args[0] == one.instance]
-        assert [c.args[4] for c in mine] == [(lt.FILL_RATE, 1.0), (0.0, 1.0), (1.0, 1.0)]
-        assert len({c.args[1:4] for c in mine}) == 1
+    assert all(lens.feeder.fed[one].rate == 1.0 for one in lens.lenses)
+    # The sky's clock back: the same lenses, fed on.
+    lens.update(wave, None, s, 3.0, 5.0)
+    assert len(lens.lenses) == count and all(lens.feeder.fed[one].rate == 1.0 for one in lens.lenses)
+    assert len(fed_places(lens, 10.0)) == count
+
+
+def test_a_nearer_lens_is_drawn_over_a_farther_one(tmp_path):
+    from xp_gliding.adapter import lenticular as lt
+    wave, s, _, _, lens = bishops_lenses(tmp_path)
+    lens.update(wave, None, s, 3.0, 0.0)
+    e, n = wave.frame.to_enu(s.lat, s.lon)
+    found = fed_places(lens, 10.0)
+    assert len(found) == len(lens.lenses) >= 2 and all(len(k) == 1 for k in found.values())
+    by_distance = sorted((math.dist((e, n), wave.frame.to_enu(*pose[:2])), k.copy().pop()) for pose, k in found.items())
+    assert [k for _, k in by_distance] == sorted(k for _, k in by_distance)  # the ring 0's drawn last
+    # The places are kept while they are right, or nearly.
+    assert lt.places([(5000.0, None), (1000.0, None), (9000.0, None)]) == [1, 0, 2]
+    assert lt.places([(5000.0, 1), (4600.0, 2)]) == [1, 2]
+    assert lt.places([(5000.0, 1), (4400.0, 2)]) == [1, 0]
+    assert lt.places([(5000.0, 1), (9000.0, None), (1000.0, None)]) == [1, 2, 0]
+    assert lt.places([(5000.0, 0), (1000.0, None)]) == [1, 0]  # no room before it
 
 
 def test_one_lens_a_band_on_bishops_terrain():

@@ -1,5 +1,7 @@
 """Optional lenses on a trapped wave, one over each band near the glider. No xp. Uses the same sky
-service as the cumulus.
+service as the cumulus, and like them one instance feeds them all (`traveller.py`), so that a
+nearer lens is drawn over a farther one: its object has a set of the lens's particles for each
+place in that order.
 
 A visual experiment with an assumed moist layer. For a sinusoidal train the
 displacement crest is a quarter wavelength downwind of the strongest climb.
@@ -7,11 +9,14 @@ This is approximate over terrain. Never use the pilot's height as the cloud leve
 """
 
 import math
+import os
 from typing import NamedTuple
 
 from ..engine.wave import felt_marks
 from ..engine.wave_terrain import STRIP_SPACING_M, TerrainWave
-from .clouds import DATAREFS
+from ..engine.cloud_order import Feeder
+from . import ring_object
+from .traveller import Traveller
 
 REACH_M = 32000.0  # inside the object's 40 km LOD
 CLEARANCE_M = 500.0
@@ -20,6 +25,7 @@ CLEARANCE_M = 500.0
 # (wave.BAND_MARKS), so four is room for every band they show.
 BAND_SHARE = 0.5
 MAX_LENSES = 4
+NEARER_M = 500.0  # two lenses out of order by less than this stay as they are
 # A new survey moves its strip grid with the pilot. Allow half a strip of
 # change along the ridge, with tighter limits across the wave and in height.
 MATCH_ALONG_M = 0.5 * STRIP_SPACING_M + 250.0
@@ -32,6 +38,7 @@ MATCH_HEADING_DEG = 8.0
 # instead of filling in as loose puffs over a whole life, then rests for REST_S, while those
 # particles of one age go, and is fed at rate 1 after that (as the cumulus are, engine/clouds.py).
 TTL_S = 20.0
+MAX_PARTICLES = 2048  # of a kind: the lens's own file has the same
 FILL_RATE = 5.0
 FILL_S = TTL_S / FILL_RATE
 REST_S = 0.4 * TTL_S
@@ -148,20 +155,47 @@ def site_for(wave, handover, lat, lon, peak_ms, previous=None):
     return found[0][1] if found else None
 
 
+def places(lenses):
+    """The place of each lens in the drawing order, 0 the nearest: [(distance, its place or None)] to
+    a list of places. They stay as they are while they are in order, give or take NEARER_M, and there
+    is room for the new ones: a lens that changes place shows its old particles for their life."""
+    order = sorted(range(len(lenses)), key=lambda i: lenses[i][0])
+    had = [i for i in order if lenses[i][1] is not None]
+    right = all(lenses[i][1] < lenses[j][1] or lenses[j][0] - lenses[i][0] < NEARER_M
+                for a, i in enumerate(had) for j in had[a + 1:])
+    if right and len(set(lenses[i][1] for i in had)) == len(had):
+        found = [place for _, place in lenses]
+        for at, i in enumerate(order):
+            if found[i] is None:
+                low = max((found[j] for j in order[:at]), default=-1)
+                high = min((found[j] for j in order[at + 1:] if found[j] is not None), default=MAX_LENSES)
+                if high - low < 2:
+                    break
+                found[i] = low + 1
+        else:
+            return found
+    found = [0] * len(lenses)
+    for at, i in enumerate(order):
+        found[i] = at
+    return found
+
+
 class _Lens:
-    """One placed lens: its site, its instance and how it is fed."""
+    """One placed lens: its site, its place in the drawing order and how it is fed."""
 
     def __init__(self):
-        self.site = self.instance = None
-        self.rate = 0.0  # what the instance is fed at, in multiples of the steady rate
+        self.site = self.place = None
+        self.rate = 0.0  # in multiples of the steady rate
         self.fill_until = self.rest_until = 0.0
 
 
 class Lenticular:
-    def __init__(self, sky, path, log=print):
-        self.sky, self.path, self.log = sky, path, log
+    def __init__(self, sky, path, folder, log=print):
+        """folder: where the object for them all is written, made from the lens's at path."""
+        self.sky, self.path, self.folder, self.log = sky, path, folder, log
         self.lenses = []  # _Lens, in the order sites_for keeps them
-        self.obj = None
+        self.obj = self.made = None
+        self.traveller = self.feeder = None
         self.loading = self.failed = False
         self._last_now = -math.inf
 
@@ -172,7 +206,17 @@ class Lenticular:
     @property
     def count(self):
         """Lenses standing in X-Plane (dataref wave/lenses)."""
-        return sum(lens.instance is not None for lens in self.lenses)
+        return 0 if self.traveller is None else len(self.lenses)
+
+    def _load(self):
+        self.loading = True
+        try:
+            whole, self.made = ring_object.write(self.path, os.path.join(self.folder, "lenticular"), MAX_LENSES,
+                                                 MAX_PARTICLES)
+        except (OSError, ValueError) as error:
+            self._loaded(None, f"{self.path} ({error})")
+        else:
+            self.sky.load_file_async(whole, self._loaded)
 
     @property
     def filled(self):
@@ -192,13 +236,16 @@ class Lenticular:
 
     def update(self, wave, handover, s, peak_ms, now):
         """At most once a second; now: the sky's clock (s), as X-Plane's particles live in the sim's
-        time and not the wall's: paused, neither goes on, and sped up, both do. A moved emitter leaves
-        its old particles to expire in place and fills fast where it goes."""
+        time and not the wall's: paused, neither goes on, and sped up, both do. A lens that moves
+        leaves its old particles to expire in place and fills fast where it goes."""
         if self.failed:
             return
         if now < self._last_now:  # the clock moved back: the lenses stand, fed as usual
             for lens in self.lenses:
                 lens.fill_until = lens.rest_until = now
+                lens.rate = 0.0
+            if self.feeder is not None:
+                self.feeder.clear()
         self._last_now = now
         targets = sites_for(wave, handover, s.lat, s.lon, peak_ms, self.sites)
         lenses = []
@@ -215,42 +262,63 @@ class Lenticular:
             lens.site = target
             lenses.append(lens)
             moved.append(change)
-        kept = set(map(id, lenses))
-        for lens in self.lenses:
-            if id(lens) not in kept and lens.instance is not None:
-                self.sky.destroy(lens.instance)
+        if self.feeder is not None:
+            kept = set(map(id, lenses))
+            for lens in self.lenses:
+                if id(lens) not in kept:
+                    self.feeder.stop(lens)  # it fades where it is
         self.lenses = lenses
         if not lenses:
+            self._no_instance()
             return
         if self.obj is None and not self.loading:
-            self.loading = True
-            self.sky.load_file_async(self.path, self._loaded)
+            self._load()
         if self.obj is None:
             return
+        if self.traveller is None:
+            self.feeder = Feeder(self.made.least_s, batch_s=self.made.least_s)
+            self.traveller = Traveller(self.sky, self.obj, self.made, self.feeder)
+            if self.traveller.instance is None:
+                self.log("could not create lenticular instance")
+                self.clear()
+                self.failed = True
+                return
+            moved = [True] * len(lenses)
+        e, n = wave.frame.to_enu(s.lat, s.lon)
+        there = [wave.frame.to_enu(lens.site.lat, lens.site.lon) for lens in lenses]
+        far = [(math.hypot(le - e, ln - n), lens.place) for lens, (le, ln) in zip(lenses, there)]
+        for lens, place in zip(lenses, places(far)):
+            lens.place = place
         for lens, change in zip(lenses, moved):
-            if lens.instance is None:
-                lens.instance = self.sky.create(self.obj, DATAREFS)
-                if lens.instance is None:
-                    self.log("could not create lenticular instance")
-                    self.clear()
-                    self.failed = True
-                    return
-                self.sky.auto_shift(lens.instance)
-                change = True
             if change:
                 lens.fill_until = now + FILL_S
                 lens.rest_until = lens.fill_until + REST_S
             rate = FILL_RATE if now < lens.fill_until else 0.0 if now < lens.rest_until else 1.0
             if change or rate != lens.rate:
                 lens.rate = rate
-                # From the site each time: X-Plane may have shifted its local origin since the move.
-                xyz = self.sky.world_to_local(lens.site.lat, lens.site.lon, lens.site.msl_m)
-                self.sky.set_position(lens.instance, *xyz, (rate, 1.0), heading=lens.site.heading)
+                self.feeder.set_rate(lens, rate, now)
+
+    def feed(self, now):
+        """In every frame, at the sky's clock: one step of the instance's round of the lenses."""
+        if self.traveller is not None:
+            self.traveller.feed(now, self._where)
+
+    def _where(self, lens):
+        # From the site each time: X-Plane may have shifted its local origin since the last visit.
+        site = lens.site
+        return site.lat, site.lon, site.msl_m, site.heading, 1.0, lens.place
+
+    def rest(self):
+        if self.traveller is not None:
+            self.traveller.rest()
+
+    def _no_instance(self):
+        if self.traveller is not None:
+            self.traveller.destroy()
+            self.traveller = self.feeder = None
 
     def clear(self):
-        for lens in self.lenses:
-            if lens.instance is not None:
-                self.sky.destroy(lens.instance)
+        self._no_instance()
         self.lenses = []
         self.failed = False
 
