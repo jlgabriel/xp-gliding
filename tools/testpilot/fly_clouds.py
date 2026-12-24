@@ -65,8 +65,7 @@ SCREENSHOT = "sim/operation/screenshot"
 FRONT_VIEW, COCKPIT_VIEW = "sim/view/forward_with_nothing", "sim/view/3d_cockpit_cmnd_look"
 BACK_VIEW = "sim/view/back"
 STATUS_NAMES = ("count", "created", "destroyed", "rate_changes", "tiles_missing", "update_us",
-                "update_us_max", "plan_us", "nearest_m", "handed_over", "refilled", "cooling", "pool_idle",
-                "pool_misses",
+                "update_us_max", "plan_us", "nearest_m", "handed_over", "refilled", "visits", "waiting",
                 "order_us")
 WATCH = (LIFT, GPU_TIME, *(PREFIX + name for name in STATUS_NAMES))
 

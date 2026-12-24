@@ -106,13 +106,13 @@ class CloudParams:
         self.refill_factor = refill_factor  # extra rate when a cloud has to catch up
         self.min_fast_s = min_fast_s  # shorter than this it is not worth a fast emission
         self.tiles_per_update = tiles_per_update  # ~200 us each, flown
-        self.max_new = max_new  # new clouds per step: each costs two SDK calls in that frame
+        self.max_new = max_new  # new clouds per step
         # Growing from the core and shrinking back to it (`life_size`), against the cloud's size.
         # First guesses (2026-11-29): a forming cloud a third of its size, and a dying one too.
         self.grow_from = grow_from  # the scale it starts forming at
         self.grow_s = grow_s  # and grows to full over: one particle life, as long as it fills
         self.shrink_to = shrink_to  # the scale it is fed at when its thermal dies
-        self.size_step = size_step  # the emitter's scale changes in steps this large: 2 SDK calls each
+        self.size_step = size_step  # its scale changes in steps this large
 
 
 def carries_cloud(thermal, params):
@@ -517,8 +517,7 @@ class CloudPlanner:
         for th in [th for th in self.shown if th not in seen]:
             self._fade(self.shown[th], t, actions)
         actions.sort(key=lambda a: (a[0], a[1].lat, a[1].lon))
-        # New clouds last, the nearest first: X-Plane draws the newest instance underneath, so
-        # created in this order the far ones are drawn under the near ones (cloud_order.py).
+        # New clouds last, the nearest first: the sky fills from the glider out.
         new.sort(key=lambda rt: (rt[0], rt[1].lat, rt[1].lon))
         self.more_waiting = self.more_waiting or len(new) > p.max_new
         for r, th in new[:p.max_new]:

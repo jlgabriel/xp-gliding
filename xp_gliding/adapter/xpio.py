@@ -763,6 +763,13 @@ class SkyObjects:
             raise RuntimeError(f"xp_gliding's assets ({assets}) are on another drive than X-Plane "
                                f"({xp.getSystemPath()}): install the plugin inside X-Plane's folder") from None
         self._probe = None
+        self._period = xp.findDataRef("sim/operation/misc/frame_rate_period")
+
+    def frame_s(self):
+        """How long this frame is, in the sim's time (s): at twice the sim's speed X-Plane gives
+        twice the wall's (seen 2026-12-24). As at 60 a second where it gives none, paused."""
+        period = xp.getDataf(self._period)
+        return period if 0.0 < period < 10.0 else 1.0 / 60.0
 
     def ground_m(self, lat, lon):
         """The ground's height at a place, m MSL; None where no ground is loaded, which begins
