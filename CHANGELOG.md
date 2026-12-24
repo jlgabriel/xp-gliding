@@ -4,6 +4,7 @@ What changes for a pilot in each version. Each release on [GitHub](https://githu
 
 ## Unreleased
 
+- **Soaring Adventures, a first trial.** *Soaring Adventures (trial)...* in the menu opens the card of one prepared flight, *Bishop: First Wave*: the ASK 21 in the air east of the Sierra Nevada, a 30 kt wind, the first band of mountain wave and its lenticular cloud ahead. *Fly Adventure* loads the glider, the place, the hour, the wind and the plugin's settings; the flight waits paused until you take the stick, and *Fly again* starts it over. Your own settings come back with your next flight. It needs X-Plane 12.4 and XPPython3 4.8.0.
 - **A flight begun again has the same thermals in the same places.** Restarted with the same glider, at the same place, hour and wind, a flight kept its sky where the last one's wind had carried it: a few hundred metres after two minutes, some 15 km after an hour in 8 kt. Each new flight now begins with its sky in place, as loading another glider already did. *Put me near a cloud* goes on in the sky you are flying.
 - **What a script sets is no longer saved with your next choice in the menu.** Settings changed through the plugin's datarefs could end up as yours for good.
 

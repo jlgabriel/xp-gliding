@@ -113,7 +113,7 @@ DATA = {
 XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty" for level in ("low", "medium", "high")]
 OWN_STYLES = "xp-gliding-cloud-styles"  # in the fake X-Plane's folder, for the pilot's cloud styles
 ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.computer",
-                   "xp_gliding.adapter.styles",
+                   "xp_gliding.adapter.styles", "xp_gliding.adapter.briefing",
                    "xp_gliding.adapter.plugin")
 
 
@@ -2278,7 +2278,7 @@ def test_the_menu_shows_the_current_choices(plugin):
 # choices' labels and values.
 MENU_TREE = {
     "XP-Gliding": ["Enabled", "Oxygen for the pilot", "Training markers", "Look at the clouds from above",
-                   "Put me near a cloud", "-",
+                   "Put me near a cloud", "Soaring Adventures (trial)...", "-",
                    "Kind of flight", "Day", "Thermals", "Mountain wave", "Clouds", "Instruments", "Aerotow", "Winch", "-",
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
@@ -6148,3 +6148,176 @@ def test_a_flight_begun_again_asks_again_for_the_ground_that_did_not_answer(plug
     pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
     fly_on(pi, data, 2)
     assert dataref(xp, "slopes/ground_missed") == 0 and slope_places(pi)
+
+
+# --- adventures (adapter/adventure.py, adapter/briefing.py) ------------------------------------
+
+BISHOP_ACF = "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf"
+
+
+@pytest.fixture
+def bishop(plugin, tmp_path):
+    """The plugin in an X-Plane that starts flights, and what the window needs of it."""
+    pi, xp, data = plugin
+    acf = tmp_path.joinpath(*BISHOP_ACF.split("/"))
+    acf.parent.mkdir(parents=True)
+    acf.write_text("")
+    data.update({
+        "sim/flightmodel/position/" + name: 0.0 for name in ("local_vx", "local_vy", "local_vz", "P", "Q", "R")})
+    data.update({"sim/flightmodel/position/q": [1.0, 0.0, 0.0, 0.0], "sim/aircraft/weight/acf_m_empty": 360.6,
+                 "sim/cockpit2/controls/elevator_trim": 0.0, "sim/joystick/joystick_axis_assignments": [0] * 20})
+    xp.flights = []
+
+    def init_flight(init):
+        xp.flights.append(init)
+        start = init["lle_air_start"]
+        data.update({
+            "acf_path": str(acf), "sim/flightmodel/position/latitude": start["latitude"],
+            "sim/flightmodel/position/longitude": start["longitude"],
+            "sim/flightmodel/position/elevation": start["elevation_in_meters"],
+            "sim/time/local_date_days": init["local_time"]["day_of_year"],
+            "sim/time/local_time_sec": 3600.0 * init["local_time"]["time_in_24_hours"],
+            "sim/flightmodel/weight/m_total": 541.0, "sim/flightmodel/position/indicated_airspeed": 0.0,
+            "sim/weather/aircraft/wind_now_x_msc": 14.5026, "sim/weather/aircraft/wind_now_z_msc": -5.2785})
+        pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+
+    xp.initFlight = init_flight
+
+    def get_vector_i(ref, values, offset, count):
+        if values is None:
+            return len(data[ref])
+        values.extend(data[ref][offset:offset + count])
+        return count
+
+    def set_vector_f(ref, values, offset, count):
+        data[ref][offset:offset + count] = values[:count]
+
+    xp.getDatavi, xp.setDatavf = get_vector_i, set_vector_f
+    xp.Font_Proportional, xp.MouseDown = "font", "down"
+    xp.WindowDecorationRoundRectangle = xp.WindowLayerFloatingWindows = "x"
+    xp.measureString = lambda font, text: 6.0 * len(text)
+    xp.getScreenBoundsGlobal = lambda: (0, 1080, 1920, 0)
+    xp.wins, xp.drawn = {}, []
+
+    def create_window(left, top, right, bottom, visible=0, **kw):
+        xp.wins["w"] = {"rect": (left, top, right, bottom), "visible": visible, **kw}
+        return "w"
+
+    xp.createWindowEx = create_window
+    xp.destroyWindow = lambda w: xp.wins.pop(w)
+    xp.setWindowTitle = lambda w, title: None
+    xp.getWindowIsVisible = lambda w: xp.wins[w]["visible"]
+    xp.setWindowIsVisible = lambda w, on: xp.wins[w].__setitem__("visible", on)
+    xp.getWindowGeometry = lambda w: xp.wins[w]["rect"]
+    xp.setWindowGeometry = lambda w, *rect: xp.wins[w].__setitem__("rect", rect)
+    xp.drawTranslucentDarkBox = lambda *rect: None
+    xp.drawString = lambda colour, x, y, text, wrap, font: xp.drawn.append(text)
+    return pi, xp, data
+
+
+def drawn(xp):
+    xp.drawn.clear()
+    xp.wins["w"]["draw"]("w", None)
+    return " ".join(xp.drawn)
+
+
+def press(pi, xp, label):
+    drawn(xp)
+    x0, y0, x1, y1 = next(b[2:] for b in pi.briefing._buttons if b[0] == label)
+    left, top, _, _ = xp.wins["w"]["rect"]
+    assert xp.wins["w"]["click"]("w", left + (x0 + x1) // 2, top - (y0 + y1) // 2, xp.MouseDown, None) == 1
+
+
+def command(xp, name):
+    handler, refcon = xp.handlers["xp_gliding/adventures/" + name]
+    handler(name, xp.CommandBegin, refcon)
+
+
+def run_adventure(pi, xp, data, monkeypatch, until=3, frames=400):
+    """Frames, a sixtieth apart, until the adventure's stage; the airspeed comes up after a while."""
+    clock = {"now": time.monotonic()}
+    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+    pi.adventure_start.wave_stands = pi.adventure_start.cloud_stands = lambda: True
+    for k in range(frames):
+        clock["now"] += 1.0 / 60.0
+        if k == 100:
+            data["sim/flightmodel/position/indicated_airspeed"] = 85.0 / 1.852
+        again = pi.adventure_flight_loop(0, 0, 0, None)
+        if xp.commands_run and xp.commands_run[-1].endswith("pause_on"):
+            data["sim/time/paused"] = 1
+        if dataref(xp, "adventures/stage") == until:
+            return again
+    raise AssertionError(f"stage {dataref(xp, 'adventures/stage')}: {pi.adventure_start.checks}")
+
+
+def test_an_adventure_from_the_card_to_the_pilots_hands(bishop, monkeypatch, tmp_path):
+    pi, xp, data = bishop
+    config = tmp_path / "Output" / "xp-gliding" / "config.json"
+    his = {"wave_ms": pi.settings.wave_ms, "thermals_enabled": True, "seed": pi.settings.seed}
+    command(xp, "toggle")
+    text = drawn(xp)
+    assert "Bishop: First Wave" in text and "The flight you are in will end" in text
+    assert not xp.flights and pi.settings.wave_ms == his["wave_ms"]  # looking at the card changes nothing
+    press(pi, xp, "Fly Adventure")
+    assert not xp.flights and "Loading the flight" in drawn(xp)  # only asked: never loaded from a click
+    assert run_adventure(pi, xp, data, monkeypatch) == -1
+    assert len(xp.flights) == 1 and xp.commands_run[-1] == "sim/operation/pause_on"
+    assert pi.settings.wave_ms == 3.0 and not pi.settings.thermals_enabled and pi.settings.seed == 7
+    assert data["sim/cockpit2/controls/elevator_trim"] == 0.7
+    vx, vz = data["sim/flightmodel/position/local_vx"], data["sim/flightmodel/position/local_vz"]
+    tas = math.hypot(vx - 14.5026, vz + 5.2785)
+    assert tas == pytest.approx(85.0 / 3.6 * math.sqrt(1.225 / data["sim/weather/rho"]), rel=1e-6)
+    # A setting saved meanwhile leaves the adventure's out of the file.
+    pi.save()
+    saved = json.loads(config.read_text(encoding="utf-8"))
+    assert {key: saved[key] for key in his} == his
+    press(pi, xp, "Take over")
+    assert xp.commands_run[-1] == "sim/operation/pause_off" and dataref(xp, "adventures/stage") == 4
+    assert not xp.wins["w"]["visible"]
+    # Another flight of the pilot's: the settings are the pilot's again.
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert dataref(xp, "adventures/stage") == 0
+    assert {key: getattr(pi.settings, key) for key in his} == his and not pi.settings.lent
+
+
+def test_an_adventure_flown_again_and_the_trim_left_to_its_axis(bishop, monkeypatch):
+    pi, xp, data = bishop
+    seed = pi.settings.seed
+    data["sim/joystick/joystick_axis_assignments"][5] = 17
+    command(xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch)
+    assert data["sim/cockpit2/controls/elevator_trim"] == 0.0
+    data["sim/time/paused"] = 0  # with X-Plane's own key
+    assert pi.adventure_flight_loop(0, 0, 0, None) == 0 and dataref(xp, "adventures/stage") == 4
+    command(xp, "toggle")
+    if not pi.briefing.visible:
+        command(xp, "toggle")
+    xp.commands_run.clear()
+    press(pi, xp, "Fly again")
+    run_adventure(pi, xp, data, monkeypatch)
+    assert len(xp.flights) == 2 and xp.flights[0] == xp.flights[1] and dataref(xp, "adventures/flights") == 2
+    pi.XPluginReceiveMessage(0, xp.MSG_PLANE_LOADED, 0)
+    assert pi.settings.seed == seed and not pi.settings.lent
+
+
+def test_an_adventure_without_its_glider_never_touches_the_flight(bishop, tmp_path):
+    pi, xp, data = bishop
+    tmp_path.joinpath(*BISHOP_ACF.split("/")).unlink()
+    command(xp, "fly")
+    assert "is not installed" in drawn(xp) and [b[0] for b in pi.briefing._buttons] == ["Close"]
+    assert dataref(xp, "adventures/stage") == 0 and not xp.flights and not pi.settings.lent
+    press(pi, xp, "Close")
+    assert not xp.wins["w"]["visible"]
+
+
+def test_an_adventure_x_plane_refuses_gives_the_settings_back(bishop, monkeypatch):
+    pi, xp, data = bishop
+    wave = pi.settings.wave_ms
+
+    def refuse(init):
+        raise RuntimeError("no such place")
+
+    xp.initFlight = refuse
+    command(xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch, until=5)
+    assert "no such place" in drawn(xp) and pi.settings.wave_ms == wave and not pi.settings.lent

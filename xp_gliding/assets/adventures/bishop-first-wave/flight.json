@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "id": "bishop-first-wave",
+  "revision": 1,
+  "author": "XP-Gliding",
+  "name": "Bishop: First Wave",
+  "place": "Sierra Nevada, California (KBIH)",
+  "briefing": {
+    "about": "A 30 kt wind blows across the Sierra Nevada, and in its lee the air stands in waves. You start in the air, upwind of the first band, with the long lens-shaped cloud ahead.",
+    "goal": "Find the first band, stay in it, and see where the climb is: under the cloud's upwind edge, not under its middle.",
+    "tips": [
+      "Turn on Oxygen for the pilot in the XP-Gliding menu first: at this height the screen goes dark within a minute.",
+      "Fly on at 80 to 85 km/h. When the vario rises, turn left, nose well into the wind (about 300 to 330).",
+      "If the climb fades, the wind has carried you out: turn 10 degrees more into it."
+    ],
+    "lift": "Mountain wave",
+    "level": "First wave",
+    "minutes": 20
+  },
+  "glider": {
+    "name": "Schleicher ASK 21",
+    "path": "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf",
+    "payload_kg": [90.2, 90.2]
+  },
+  "start": {
+    "kind": "air",
+    "latitude": 37.28,
+    "longitude": -118.64,
+    "altitude_msl_m": 4100,
+    "heading_true_deg": 70,
+    "indicated_airspeed_kmh": 85,
+    "pitch_deg": 5.4,
+    "sink_ms": 1.0,
+    "trim": 0.7
+  },
+  "time": {"month": 12, "day": 12, "local_hour": 13.0},
+  "weather": {
+    "ground_msl_m": 1257,
+    "visibility_km": 60,
+    "wind": [
+      {"altitude_msl_ft": 5000, "speed_kt": 30, "from_true_deg": 250},
+      {"altitude_msl_ft": 30000, "speed_kt": 30, "from_true_deg": 250}
+    ]
+  },
+  "sky": {
+    "seed": 7,
+    "thermals_enabled": false,
+    "wave_ms": 3.0,
+    "wave_terrain": true,
+    "wave_weather": false,
+    "wave_lens": true
+  }
+}

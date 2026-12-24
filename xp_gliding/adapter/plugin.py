@@ -51,6 +51,10 @@ Commands (also in the menu):
                                by its .acf name in `also_gliders`
   xp_gliding/airstart/near_cloud  put the glider in the air near a cloud worth flying to
                                (`engine/airstart.py`)
+  xp_gliding/adventures/toggle  the Soaring Adventures window (`briefing.py`): a prepared flight, in a
+                               file, started and started again (`adventure.py`; on trial)
+  xp_gliding/adventures/fly    start the adventure on its card, or start it again, without the window
+  xp_gliding/adventures/take_over  when it is ready and paused: the pilot has the stick
   xp_gliding/view/from_above   the view from high above the glider, straight down at the clouds,
                                the nose up; again, or any view of X-Plane's, back (`xpio.SkyView`)
   xp_gliding/xpsky/read        read X-Plane's weather and say back what it means for X-Plane's sky,
@@ -90,6 +94,8 @@ import traceback
 import xp
 
 from .. import __version__
+from .adventure import SKY_KEYS, AdventureError, Start, missing, read_adventure
+from .briefing import Briefing
 from .aircraft import DEFAULT_GEOMETRY, read_acf_geometry
 from .computer import Computer
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, LIMITS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
@@ -120,7 +126,7 @@ from .winch import CABLE_MIN_M, WinchControl
 from ..engine.hotspots import find_files as hotspot_files_in, load as load_hotspots
 from ..nav.cup import add_examples as add_task_examples
 from .styles import FALLBACK_STYLE, OBJECT_FILE, OWN_FOLDER, find_styles, style_named
-from .xpio import LaunchIO, Oxygen, SkyObjects, SkyView, TowIO, XPlaneIO
+from .xpio import FlightIO, LaunchIO, Oxygen, SkyObjects, SkyView, TowIO, XPlaneIO
 
 SLOW_PERIOD_S = 1.0
 LEAN_PERIOD_S = 5.0  # X-Plane's layers of wind are read this often
@@ -193,6 +199,9 @@ PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLOUD_STYLES = os.path.join(PACKAGE_DIR, "assets", "clouds")
 # CUP files put in an empty tasks folder, so that the Flight Computer has a task to fly at once.
 EXAMPLE_TASKS = os.path.join(PACKAGE_DIR, "assets", "tasks")
+# The adventure on the card, the only one yet: a folder with its flight.json (`adventure.py`).
+ADVENTURE = os.path.join(PACKAGE_DIR, "assets", "adventures", "bishop-first-wave")
+ADVENTURES_LABEL = "Soaring Adventures (trial)..."
 # The pilot's cloud styles, beside the package in PythonPlugins/ (`styles.py`).
 OWN_STYLES = os.path.join(os.path.dirname(PACKAGE_DIR), OWN_FOLDER)
 AUDIO_LABEL = "X-Plane's audio vario"
@@ -206,6 +215,10 @@ FAILED_LABEL = "Enabled: stopped by an error, see XPPython3Log.txt"
 DATAREFS = (
     ("enabled", "settings", "enabled", "i", 1),
     ("tow_rope_enabled", "settings", "tow_rope_enabled", "i", 1),
+    # A prepared flight (adventure.py): its stage (0 none, 1 asked, 2 held, 3 ready and paused, 4 flying,
+    # 5 failed), and those begun since the plugin started.
+    ("adventures/stage", "adventure_start", "stage", "i", 0),
+    ("adventures/flights", "adventure_start", "flights", "i", 0),
     ("tow/state", "tow", "status.state", "i", 0),  # 0 no rope, 1 on the tow, 2 released
     ("tow/frame_us", "tow", "status.frame_us", "f", 0),
     ("tow/sag_m", "tow", "status.sag_m", "f", 0),
@@ -817,6 +830,10 @@ class PythonInterface:
             # choice until something else is saved.
             self.settings.computer_enabled = False
             self.settings.hud_enabled = True
+        self.adventure_start = Start(FlightIO(), self.lend_settings, self.take_settings_back, self.wave_stands,
+                                     lambda: self.lens.filled,
+                                     lambda text: print(f"{TAG} {text}"))
+        self.briefing = Briefing(self.adventure_start, self.adventure_act, lambda text: print(f"{TAG} {text}"))
         self.eligible = False
         self.acf_path = ""
         self.acf = ""  # the user's aircraft file name, "" when none is loaded
@@ -925,6 +942,13 @@ class PythonInterface:
         self.near_cloud_cmd = xp.createCommand("xp_gliding/airstart/near_cloud",
                                                "XP-Gliding: put the glider in the air near a cloud")
         xp.registerCommandHandler(self.near_cloud_cmd, self.on_near_cloud, 1, None)
+        self.adventure_cmds = tuple((xp.createCommand(f"xp_gliding/adventures/{name}", f"XP-Gliding: {text}"), name)
+                                    for name, text in (
+                                        ("toggle", "the Soaring Adventures window on/off"),
+                                        ("fly", "start the adventure, or start it again"),
+                                        ("take_over", "take over an adventure that is ready")))
+        for cmd, name in self.adventure_cmds:
+            xp.registerCommandHandler(cmd, self.on_adventure, 1, name)
         self.read_sky_cmd = xp.createCommand("xp_gliding/xpsky/read",
                                              "XP-Gliding: read X-Plane's weather and say what it means")
         xp.registerCommandHandler(self.read_sky_cmd, self.on_read_sky, 1, None)
@@ -962,6 +986,8 @@ class PythonInterface:
         # The tug and the winch before the flight model, so that X-Plane's line pulls from where
         # the tug is this frame, at the winch's power for this frame.
         self.launch_loop = xp.createFlightLoop(self.launch_flight_loop, xp.FlightLoop_Phase_BeforeFlightModel, None)
+        # Runs only while an adventure is on its way (`adventure_act`).
+        self.adventure_loop = xp.createFlightLoop(self.adventure_flight_loop, xp.FlightLoop_Phase_BeforeFlightModel, None)
         return self.Name, self.Sig, self.Desc
 
     def build_menu(self):
@@ -1014,6 +1040,7 @@ class PythonInterface:
         switch(top, "markers_enabled")
         self.sky_view_item = xp.appendMenuItemWithCommand(top, SKY_VIEW_LABEL, self.sky_view_cmd)
         xp.appendMenuItemWithCommand(top, "Put me near a cloud", self.near_cloud_cmd)
+        xp.appendMenuItemWithCommand(top, ADVENTURES_LABEL, self.adventure_cmds[0][0])
         xp.appendMenuSeparator(top)
 
         _, menu = submenu(top, HOTSPOTS_TITLE, self.on_choice)
@@ -1091,6 +1118,9 @@ class PythonInterface:
         xp.destroyFlightLoop(self.tow_prepare_loop)
         xp.destroyFlightLoop(self.tow_loop)
         xp.destroyFlightLoop(self.launch_loop)
+        xp.destroyFlightLoop(self.adventure_loop)
+        for cmd, name in self.adventure_cmds:
+            xp.unregisterCommandHandler(cmd, self.on_adventure, 1, name)
         self.tow.shutdown()
         self.launch_io.release()
         self.computer.stop()
@@ -1137,6 +1167,9 @@ class PythonInterface:
 
     def XPluginDisable(self):
         self.stop_radar()  # first: nothing after it can leave X-Plane sending
+        xp.scheduleFlightLoop(self.adventure_loop, 0, 1)
+        self.adventure_start.stop()
+        self.briefing.close()
         xp.scheduleFlightLoop(self.loop, 0, 1)
         xp.scheduleFlightLoop(self.tow_prepare_loop, 0, 1)
         xp.scheduleFlightLoop(self.tow_loop, 0, 1)
@@ -1159,6 +1192,11 @@ class PythonInterface:
         new_flight = inMessage == xp.MSG_AIRPORT_LOADED or (inMessage == xp.MSG_PLANE_LOADED and inParam == 0)
         self.view_message(inMessage, inParam)
         own_move = inMessage == xp.MSG_AIRPORT_LOADED and self.placing and self.just_placed(time.monotonic())
+        if new_flight and not own_move:
+            try:  # first: the pilot's own settings are back before the new flight's sky is made
+                self.adventure_start.new_flight()
+            except Exception:
+                print(f"{TAG} error ending an adventure, ignored:\n" + traceback.format_exc())
         if new_flight and not own_move:  # the glider put near a cloud is the same flight
             self.oxygen_off()
             self.forget_wave_terrain()
@@ -1547,6 +1585,79 @@ class PythonInterface:
             except Exception:
                 print(f"{TAG} error reading X-Plane's weather, ignored:\n" + traceback.format_exc())
         return 1
+
+    # --- adventures -----------------------------------------------------------
+
+    def on_adventure(self, commandRef, phase, name):
+        """The window opened or closed, or what its buttons do."""
+        if phase == xp.CommandBegin:
+            try:
+                if name != "toggle":
+                    self.adventure_act(name)
+                elif self.briefing.visible:
+                    self.briefing.close()
+                else:
+                    self.briefing.show(*self.adventure_card())
+            except Exception:
+                print(f"{TAG} error in an adventure's command, ignored:\n" + traceback.format_exc())
+        return 1
+
+    def adventure_card(self):
+        """(the adventure or None, what keeps it from starting or ""). Read each time, so that a file
+        changed is seen without a restart. Nothing of the flight is touched."""
+        try:
+            adventure = read_adventure(ADVENTURE)
+        except AdventureError as exc:
+            return None, f"The adventure's file cannot be used: {exc}."
+        if not self.adventure_start.io.can_start():
+            return adventure, "it needs X-Plane 12.4 and XPPython3 4.8.0 or later"
+        return adventure, missing(adventure, xp.getSystemPath()) or ""
+
+    def adventure_act(self, action):
+        """A button: only asks. The loading itself is done before the flight model."""
+        if action == "take_over":
+            self.adventure_start.take_over()
+            self.briefing.close_later()
+            return
+        adventure, lacking = self.adventure_card()
+        if adventure is None or lacking:
+            print(f"{TAG} adventure not started: {lacking}")
+            self.briefing.show(adventure, lacking)
+            return
+        if self.adventure_start.ask(adventure, time.monotonic()):
+            self.briefing.show(adventure, "")
+            xp.scheduleFlightLoop(self.adventure_loop, -1, 1)
+
+    def adventure_flight_loop(self, sinceLast, elapsedTime, counter, refCon):
+        try:
+            return -1 if self.adventure_start.step(time.monotonic()) else 0
+        except Exception:
+            print(f"{TAG} error starting an adventure:\n" + traceback.format_exc())
+            try:
+                self.adventure_start.fail("an error, see XPPython3Log.txt")
+            except Exception:
+                print(f"{TAG} and giving the settings back failed too:\n" + traceback.format_exc())
+            return 0
+
+    def lend_settings(self, values):
+        """An adventure's settings in use, all at once; the pilot's own stay what is saved."""
+        hotspots = self.settings.hotspots
+        for attr, value in values.items():
+            self.apply_setting(attr, value, lent=True)
+        if self.settings.hotspots != hotspots:
+            self.use_hotspots()
+
+    def take_settings_back(self):
+        """The pilot's own again, those an adventure had lent."""
+        hotspots = self.settings.hotspots
+        for attr, value in self.settings.give_back(SKY_KEYS).items():
+            self.apply_setting(attr, value)
+        if self.settings.hotspots != hotspots:
+            self.use_hotspots()
+
+    def wave_stands(self):
+        """The wave of the flight begun now: its ground probed, and standing."""
+        return self.wave_survey is None and self.wave_survey_status.left == 0 and self.injector.wave.active
 
     def on_sky_view(self, commandRef, phase, refcon):
         """The view from above X-Plane's clouds, or back to the pilot's view."""

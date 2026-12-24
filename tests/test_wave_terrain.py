@@ -859,10 +859,12 @@ def test_lens_fills_fast_where_it_appears_then_rests_then_is_fed_steadily():
     created = iter(range(100))
     sky.create.side_effect = lambda obj, refs: f"inst{next(created)}"
     lens = lt.Lenticular(sky, "lenticular.obj")
-    rates = []
+    rates, filled = [], [lens.filled]
     for t in range(0, 20):
         lens.update(wave, None, s, 3.0, float(t))
         rates.append([one.rate for one in lens.lenses])
+        filled.append(lens.filled)
+    assert filled == [False] * (1 + int(lt.FILL_S)) + [True] * (20 - int(lt.FILL_S))
     fill, rest = int(lt.FILL_S), int(lt.REST_S)
     count = len(rates[0])
     assert count >= 2

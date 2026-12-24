@@ -174,6 +174,11 @@ class Lenticular:
         """Lenses standing in X-Plane (dataref wave/lenses)."""
         return sum(lens.instance is not None for lens in self.lenses)
 
+    @property
+    def filled(self):
+        """There are lenses, and each has had its fast feeding: they stand whole."""
+        return self.count == len(self.lenses) > 0 and all(lens.fill_until <= self._last_now for lens in self.lenses)
+
     def _loaded(self, obj, path):
         self.loading = False
         if not self.lenses:

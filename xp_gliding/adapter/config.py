@@ -361,6 +361,10 @@ class Settings:
         his, lent = self.lent.get(key, (value, value))
         return his if value == lent else value
 
+    def give_back(self, keys):
+        """{key: the pilot's own value} of the settings among keys that are lent now."""
+        return {key: self.pilots(key) for key in keys if self.pilots(key) != getattr(self, key)}
+
     def as_dict(self):
         values = {key: self.pilots(key) for key in DEFAULTS}
         if self.pilot_screen is not None:
@@ -375,6 +379,12 @@ class Settings:
         """Add or remove the aircraft file `acf` (its name) in the list of aircraft treated as gliders."""
         others = [name for name in self.also_gliders if name.lower() != acf.lower()]
         self.also_gliders = others + [acf] if wanted else others
+
+
+def setting_ok(key, value):
+    """Can a setting have this value as it is, with nothing left out or moved?"""
+    checked = _checked(key, value)
+    return checked is not None and not checked[1]
 
 
 def _checked(key, value):

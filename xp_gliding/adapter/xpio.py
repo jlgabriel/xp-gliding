@@ -1,4 +1,5 @@
-"""X-Plane datarefs and objects of the adapter. With `plugin` and `hud`, the only modules with `xp`.
+"""X-Plane datarefs and objects of the adapter. With `plugin`, `hud`,
+`computer` and `briefing`, the only modules with `xp`.
 
 Every dataref is looked up once, when the plugin starts. Per frame the adapter
 makes 17 reads of the aircraft state and the wind and reads and writes the four force
@@ -1012,3 +1013,86 @@ class LaunchIO:
         if self._probe is not None:
             xp.destroyProbe(self._probe)
             self._probe = None
+
+
+KT_TO_MS = 0.514444
+TRIM_AXIS = 17  # what `joystick_axis_assignments` calls an axis with the elevator trim
+
+
+class FlightReading:
+    """What a prepared flight is checked by (`adventure.Start`), in SI units."""
+
+    __slots__ = ("acf", "lat", "lon", "msl_m", "load_kg", "day", "local_s", "wind_e", "wind_n", "ias_ms")
+
+
+class FlightIO:
+    """X-Plane for `adventure.Start`: a flight begun, read, and the glider held in the air."""
+
+    def __init__(self):
+        ref = xp.findDataRef
+        position = "sim/flightmodel/position/"
+        self._place = ref(position + "latitude"), ref(position + "longitude"), ref(position + "elevation")
+        self._total, self._empty = ref("sim/flightmodel/weight/m_total"), ref("sim/aircraft/weight/acf_m_empty")
+        self._day, self._local = ref("sim/time/local_date_days"), ref("sim/time/local_time_sec")
+        self._wind_x, self._wind_z = (ref("sim/weather/aircraft/wind_now_x_msc"),
+                                      ref("sim/weather/aircraft/wind_now_z_msc"))
+        self._ias, self._rho = ref(position + "indicated_airspeed"), ref("sim/weather/rho")
+        self._velocity = tuple(ref(position + "local_v" + c) for c in "xyz")
+        self._rates = tuple(ref(position + c) for c in "PQR")
+        self._q = ref(position + "q")
+        self._paused = ref("sim/time/paused")
+        self._trim, self._axes = ref("sim/cockpit2/controls/elevator_trim"), ref("sim/joystick/joystick_axis_assignments")
+        self._pause = {on: xp.findCommand("sim/operation/pause_" + name) for on, name in ((True, "on"), (False, "off"))}
+        self._reading = FlightReading()
+
+    @staticmethod
+    def can_start():
+        """Has this X-Plane and XPPython3 the Flight Initialization API (12.4, 4.8.0)?"""
+        return hasattr(xp, "initFlight")
+
+    @staticmethod
+    def init_flight(init):
+        """Load the flight; X-Plane comes back when it is done. Seconds it took; raises if refused,
+        and then the flight there was goes on."""
+        began = time.perf_counter()
+        xp.initFlight(init)
+        return time.perf_counter() - began
+
+    def read(self):
+        r = self._reading
+        r.acf = xp.getNthAircraftModel(0)[1]
+        r.lat, r.lon, r.msl_m = (xp.getDatad(ref) for ref in self._place)
+        r.load_kg = xp.getDataf(self._total) - xp.getDataf(self._empty)
+        r.day, r.local_s = xp.getDatai(self._day), xp.getDataf(self._local)
+        r.wind_e, r.wind_n = xp.getDataf(self._wind_x), -xp.getDataf(self._wind_z)
+        r.ias_ms = xp.getDataf(self._ias) * KT_TO_MS
+        return r
+
+    def paused(self):
+        return bool(xp.getDatai(self._paused))
+
+    def pause(self, on):
+        xp.commandOnce(self._pause[on])
+
+    def hold(self, heading_deg, pitch_deg, ias_ms, sink_ms):
+        """This frame in steady flight: wings level, this speed through the air there is, no rates."""
+        rho = xp.getDataf(self._rho)
+        tas = ias_ms * math.sqrt(1.225 / rho) if 0.2 < rho < 1.6 else ias_ms
+        h, p = math.radians(heading_deg), math.radians(pitch_deg)
+        x, y, z = self._velocity
+        xp.setDataf(x, tas * math.sin(h) + xp.getDataf(self._wind_x))
+        xp.setDataf(y, -sink_ms)
+        xp.setDataf(z, -tas * math.cos(h) + xp.getDataf(self._wind_z))
+        ch, sh, cp, sp = math.cos(0.5 * h), math.sin(0.5 * h), math.cos(0.5 * p), math.sin(0.5 * p)
+        xp.setDatavf(self._q, [ch * cp, -sh * sp, ch * sp, sh * cp], 0, 4)
+        for ref in self._rates:
+            xp.setDataf(ref, 0.0)
+
+    def trim(self, ratio):
+        """Set the elevator trim, unless one of the pilot's axes has it. True if set."""
+        axes = []
+        xp.getDatavi(self._axes, axes, 0, xp.getDatavi(self._axes, None, 0, 0))
+        if TRIM_AXIS in axes:
+            return False
+        xp.setDataf(self._trim, ratio)
+        return True
