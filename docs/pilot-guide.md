@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.12.2. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.13. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky, or fly under X-
 
 ## Installing
 
-1. Download `xp-gliding-2.12.2.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-2.13.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -452,7 +452,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **The day's shape is the same every day.** How strong and deep the thermals are at each hour follows the sun alone, worked out for the date and place, not X-Plane's weather: a day that should start late or end early after a cool night does not.
 - **The streets are new.** How much the air sinks between them, how far apart they stand and how long they run are first guesses, partly from published measurements. One street has been flown by hand, along it, a little above half the layer's height; running close under the base and crossing from one to another have been flown by script only.
 - **The sunny slopes are on trial,** on blue days only. Which slopes work, how much and for how long are first guesses, with one flight by hand behind them, in one place and in a light wind. The shadow of another ridge, the kind of ground and what grows on it do not count.
-- **A far cloud can appear in front of a near one at times,** mostly between clouds far away. A cloud you have just come near can look denser for a few minutes.
+- **Between two clouds at nearly the same distance,** a small patch of the farther one can show over the nearer one's base. Which of a lenticular and a cumulus is drawn in front is X-Plane's choice, so the farther can be. A cloud you have just come near can look denser for a few minutes.
 - **In a normal flight X-Plane's own cumulus mark none of these thermals.** The two can share a sky, but to read it, leave X-Plane's off, or choose X-Plane's sky.
 - **X-Plane's sky is new.** Its widths, strengths and number of thermals per cloud are first guesses, flown by hand in a few weathers with one cumulus layer. Two layers, storms and long cross-country flights have not been tried. Under a low base, about 1200 m above the ground, the thermals have been hard to stay in by hand low down. X-Plane's small single puffs carry no thermal, and only where X-Plane's cloud map can be read do its clouds have one.
 - **The Laminar ASK 21 is the reference.** Other gliders get the lift, but no netto, speed to fly, `DDH` or `TTG`, except the ASG29 B21 for X-Plane 12 and its NG, whose polars were measured with the flaps their checklist sets for each speed: with other flaps these readings are off by the difference. A glider whose wings are not in the usual parts of its file is treated as an ASK 21 for the roll. An aircraft with engines gets nothing unless you treat it as a glider from the menu, which is how a motor glider gets the lift, with its engine running or not, since the air rises for it either way.

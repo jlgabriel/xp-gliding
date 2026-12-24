@@ -2,11 +2,11 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
-## Unreleased
+## 2.13 — 2026-12-24
 
-- **A flight begun again has the same thermals in the same places.** Restarted with the same glider, at the same place, hour and wind, a flight kept its sky where the last one's wind had carried it: a few hundred metres after two minutes, some 15 km after an hour in 8 kt. Each new flight now begins with its sky in place, as loading another glider already did. *Put me near a cloud* goes on in the sky you are flying.
 - **Near clouds are drawn in front of far ones.** Small far clouds could show stuck on the face of big near ones, most of all along a street: X-Plane draws the clouds of a plugin in an order of its own, which changes from one moment to the next. The plugin now draws them all as one X-Plane object, with a set of particles for each distance, which X-Plane does draw in order. Between two clouds at nearly the same distance, a small patch of the farther one can still show over the nearer one's base.
 - **Lenticular clouds too:** a nearer one is drawn in front of a farther one. Between a lenticular and a cumulus the order is still X-Plane's own.
+- **A flight begun again has the same thermals in the same places.** Restarted with the same glider, at the same place, hour and wind, a flight kept its sky where the last one's wind had carried it: a few hundred metres after two minutes, some 15 km after an hour in 8 kt. Each new flight now begins with its sky in place, as loading another glider already did. *Put me near a cloud* goes on in the sky you are flying.
 - **A cloud style whose emitters do not follow the clouds' feed rate is no longer drawn:** the standard style is drawn in its place, and X-Plane's `XPPython3Log.txt` says why. The nine styles that come with the plugin look as they did.
 - **What a script sets is no longer saved with your next choice in the menu.** Settings changed through the plugin's datarefs could end up as yours for good.
 
