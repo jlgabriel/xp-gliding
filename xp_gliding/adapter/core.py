@@ -563,7 +563,7 @@ class Injector:
     @sky_index.setter
     def sky_index(self, index):
         if 0 <= index < len(SKY_NAMES):
-            self.settings.sky = SKY_NAMES[index]
+            self.settings.lend({"sky": SKY_NAMES[index]})  # a script's: only the dataref writes it
 
     # --- what X-Plane's sky sets in place of the settings -------------------------
 

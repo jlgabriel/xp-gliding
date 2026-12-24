@@ -2,6 +2,11 @@
 
 What changes for a pilot in each version. Each release on [GitHub](https://github.com/jlgabriel/xp-gliding/releases) has the zip and the same notes, with how to update.
 
+## Unreleased
+
+- **A flight begun again has the same thermals in the same places.** Restarted with the same glider, at the same place, hour and wind, a flight kept its sky where the last one's wind had carried it: a few hundred metres after two minutes, some 15 km after an hour in 8 kt. Each new flight now begins with its sky in place, as loading another glider already did. *Put me near a cloud* goes on in the sky you are flying.
+- **What a script sets is no longer saved with your next choice in the menu.** Settings changed through the plugin's datarefs could end up as yours for good.
+
 ## 2.12.2 — 2026-12-23
 
 Fixes from an outside review of 2.12.1, most of them for *Mountain wave*.

@@ -1972,6 +1972,31 @@ def test_a_new_flight_puts_the_sky_back(plugin):
     assert dataref(xp, "wind/dlon_deg") == 0.0
 
 
+@pytest.mark.parametrize("message", ["MSG_AIRPORT_LOADED", "MSG_PLANE_LOADED"])
+def test_a_flight_begun_again_finds_the_same_sky(plugin, message):
+    """The same place, day, hour and wind, with the same glider (only MSG_AIRPORT_LOADED comes) or loaded
+    again: every thermal and cloud over the same ground, wherever the last flight's wind took them."""
+    pi, xp, data = plugin
+    blow(data, 10.0 / 0.514444)
+    data["sim/weather/aircraft/wind_now_x_msc"] = 10.0
+    start = data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"]
+
+    def flown():
+        fly_on(pi, data, 60, 2)
+        ground = pi.injector.drift.to_ground
+        return ({(th.birth, *ground(th.lat, th.lon)) for th in pi.injector.field.thermals()},
+                dataref(xp, "wind/dlon_deg"))
+    pi.XPluginReceiveMessage(0, xp.MSG_PLANE_LOADED, 0)
+    first, carried = flown()
+    fly_on(pi, data, 120, 2)  # more wind behind the first flight than the second starts with
+    data["sim/time/zulu_time_sec"], data["sim/time/local_time_sec"] = start
+    pi.XPluginReceiveMessage(0, getattr(xp, message), 0)
+    assert dataref(xp, "wind/dlon_deg") == 0.0
+    again, carried_again = flown()
+    assert carried > 0.0 and carried_again == carried
+    assert len(first) > 5 and again == first
+
+
 def test_the_wind_can_be_switched_off(plugin):
     pi, xp, data = plugin
     handler, attr = xp.handlers["xp_gliding/wind/toggle"]
@@ -2501,6 +2526,24 @@ def test_a_switch_is_saved_too(plugin):
     handler, attr = xp.handlers["xp_gliding/hud/toggle"]
     handler("xp_gliding/hud/toggle", xp.CommandBegin, attr)
     assert saved(pi)["hud_enabled"] is False
+
+
+def test_a_scripts_settings_are_not_saved_with_the_pilots_choice(plugin):
+    """Every save writes the whole file: a choice in the menu saved a script's seed, route and
+    height with it, and they were the pilot's from then on (seen in X-Plane, 2026-12-23)."""
+    pi, xp, data = plugin
+    choose(xp, "Tow release height", "900 m (3000 ft)")
+    before = saved(pi)
+    dataref(xp, "seed", 7)
+    dataref(xp, "tow/route_choice", 1)
+    dataref(xp, "tow_release_m", 400.0)
+    dataref(xp, "sky_index", 0)
+    handler, attr = xp.handlers["xp_gliding/hud/toggle"]
+    handler("xp_gliding/hud/toggle", xp.CommandBegin, attr)
+    assert pi.settings.seed == 7 and pi.settings.tow_route == "straight" and pi.settings.tow_release_m == 400.0
+    assert saved(pi) == {**before, "hud_enabled": not before["hud_enabled"]}
+    choose(xp, "Seed of the sky", "3")  # the pilot's own choice, of a setting lent: saved
+    assert saved(pi)["seed"] == 3 and saved(pi)["tow_release_m"] == 900.0
 
 
 def test_a_value_outside_the_menu_checks_nothing_and_stays(plugin):

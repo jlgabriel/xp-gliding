@@ -95,6 +95,29 @@ def test_settings_take_numbers_out_of_range_to_the_nearest_end():
             assert config.Settings().update({attr: value}) == []
 
 
+def test_settings_lent_are_in_use_and_the_pilots_are_saved():
+    s = config.Settings({"seed": 2, "zi_m": 1500.0})
+    assert s.lend({"seed": 7, "zi_m": 9000.0, "tow_route": "nowhere", "bogus": 1}) == [
+        "zi_m 9000.0 taken to 5000.0", "tow_route 'nowhere' left out"]
+    s.lend({"seed": 8})  # lent twice: still the pilot's under it
+    assert (s.seed, s.zi_m) == (8, 5000.0)
+    assert (s.as_dict()["seed"], s.as_dict()["zi_m"]) == (2, 1500.0)
+    assert s.as_dict().keys() == config.DEFAULTS.keys()
+    s.lend({"seed": s.pilots("seed")})  # given back
+    assert s.seed == 2 and "seed" not in s.lent
+    s.update({"zi_m": 5000.0})  # chosen by the pilot, though it is the value lent
+    assert s.as_dict()["zi_m"] == 5000.0 and not s.lent
+
+
+def test_a_lent_setting_changed_by_an_instruments_window_is_the_pilots():
+    s = config.Settings({"computer_enabled": False})
+    s.lend({"computer_enabled": True, "maccready_ms": 3.0})
+    s.maccready_ms = 3.5  # set in place, as the MacCready commands and the windows do
+    assert s.as_dict()["maccready_ms"] == 3.5 and s.as_dict()["computer_enabled"] is False
+    s.lend({"maccready_ms": 1.0})
+    assert s.as_dict()["maccready_ms"] == 3.5
+
+
 def test_a_hand_edited_settings_file_says_what_it_left_out(tmp_path):
     path = tmp_path / "config.json"
     path.write_text('{"wstar_ms": NaN, "zi_m": 9000, "sky": "default"}')

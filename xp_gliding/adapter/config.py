@@ -3,7 +3,8 @@
 The file is `Output/xp-gliding/config.json` under X-Plane's folder; it is
 created with the defaults the first time the plugin starts. What the pilot chooses
 in the menu is written back, so the next session starts from it. Changes made through
-the `xp_gliding/...` datarefs, as the test pilot does, are not written by themselves.
+the `xp_gliding/...` datarefs, as the test pilot does, are lent (`Settings.lend`): in use now, and
+never written over what the pilot had chosen, whatever else is saved meanwhile.
 
 Day parameters. The convective velocity scale w* and the mixed-layer depth zi (m above
 ground) are fixed numbers. Allen's thermals stop about 10% below zi. With `weather_base_enabled`
@@ -304,19 +305,25 @@ class Settings:
     """Current settings; attributes named as in DEFAULTS.
 
     `pilot_screen` is not saved: while the Glide Computer shows THERMAL by itself, the screen the
-    pilot had chosen, which is what gets saved in place of THERMAL (None when there is none)."""
+    pilot had chosen, which is what gets saved in place of THERMAL (None when there is none).
 
-    __slots__ = tuple(DEFAULTS) + ("pilot_screen",)
+    `lent` is not saved either: the settings in use that are a script's and not the pilot's, each as
+    (the pilot's value, the lent one). Every save writes the whole file, so without it one choice in
+    the menu made a script's settings the pilot's (seen 2026-12-23)."""
+
+    __slots__ = tuple(DEFAULTS) + ("pilot_screen", "lent")
 
     def __init__(self, values=None):
         for key, default in DEFAULTS.items():
             setattr(self, key, list(default) if isinstance(default, list) else default)
         self.pilot_screen = None
+        self.lent = {}
         if values:
             self.update(values)
 
     def update(self, values):
-        """Apply known keys from a dict, coerced to the default's kind and kept within LIMITS.
+        """Apply the pilot's choices from a dict: known keys, coerced to the default's kind and kept
+        within LIMITS. A setting chosen is the pilot's from then on, lent or not.
 
         Unknown keys are ignored. Returns what was left out or changed, one note per setting,
         for the log.
@@ -333,10 +340,29 @@ class Settings:
             if moved:
                 notes.append(f"{key} {value!r} taken to {kept!r}")
             setattr(self, key, kept)
+            self.lent.pop(key, None)
         return notes
 
+    def lend(self, values):
+        """Put settings in use without making them the pilot's: checked as in `update`, and what the
+        pilot had is what gets saved. Lending the pilot's own value back ends the loan. Returns
+        the same notes as `update`."""
+        his = {key: self.pilots(key) for key in values if key in DEFAULTS}
+        notes = self.update(values)
+        for key, value in his.items():
+            if getattr(self, key) != value:
+                self.lent[key] = value, getattr(self, key)
+        return notes
+
+    def pilots(self, key):
+        """The pilot's own value of a setting. One changed since it was lent, from the menu or an
+        instrument's window, is the pilot's as it is now."""
+        value = getattr(self, key)
+        his, lent = self.lent.get(key, (value, value))
+        return his if value == lent else value
+
     def as_dict(self):
-        values = {key: getattr(self, key) for key in DEFAULTS}
+        values = {key: self.pilots(key) for key in DEFAULTS}
         if self.pilot_screen is not None:
             values["computer_screen"] = self.pilot_screen
         return values

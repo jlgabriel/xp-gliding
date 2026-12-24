@@ -480,7 +480,7 @@ class RouteChoice:
     @index.setter
     def index(self, value):
         if 0 <= value < len(ROUTE_CHOICES) and self.settings.tow_route != ROUTE_CHOICES[value]:
-            self.settings.tow_route = ROUTE_CHOICES[value]
+            self.settings.lend({"tow_route": ROUTE_CHOICES[value]})
             if self.changed is not None:
                 self.changed()
 
@@ -501,7 +501,7 @@ class RingChoice:
     @index.setter
     def index(self, value):
         if 0 <= value < len(RING_SIZES) and self.settings.marker_ring != RING_SIZES[value]:
-            self.settings.marker_ring = RING_SIZES[value]
+            self.settings.lend({"marker_ring": RING_SIZES[value]})
             if self.changed is not None:
                 self.changed()
 
@@ -709,14 +709,14 @@ def _write_int(refcon, value):
 def _write_setting_int(refcon, value):
     plugin, attr = refcon
     old = getattr(plugin.settings, attr)
-    plugin.apply_setting(attr, bool(value) if isinstance(old, bool) else int(value))
+    plugin.apply_setting(attr, bool(value) if isinstance(old, bool) else int(value), lent=True)
 
 
 def _write_setting_float(refcon, value):
     plugin, attr = refcon
     value = float(value)
     if math.isfinite(value):
-        plugin.apply_setting(attr, value)
+        plugin.apply_setting(attr, value, lent=True)
 
 
 def _read_float(refcon):
@@ -1194,12 +1194,7 @@ class PythonInterface:
             else:
                 self.forget_cloud_map()  # another flight's clouds, maybe elsewhere: read them again
                 self.injector.weather.reset(time.monotonic())
-                self.new_wind()
-                # The slopes' thermals were worked out in the last flight's wind: they are made
-                # again, at once, as there is no sky being flown to keep meanwhile.
-                self.injector.forget_past()
-                if self.injector.slopes_on:
-                    self.injector.reset_field()
+                self.new_sky()
             self.guard.renew()  # maybe a new weather and its own thermal rate
             self.hud.reset_instruments()
             self.next_slow = 0.0
@@ -1357,12 +1352,8 @@ class PythonInterface:
         self.injector.set_geometry(geometry or DEFAULT_GEOMETRY)
         engines = self.io.engine_count()
         glider = self.io.is_glider()
-        self.clouds.clear()  # a new flight: X-Plane may have dropped the particles
-        self.forget_cloud_map()  # and X-Plane's clouds are another flight's
-        self.injector.drift.reset()  # and the sky starts where the field drew it
-        self.injector.forget_past()  # so the drift's past is another sky's
-        self.injector.reset_field()  # which ground each thermal was born over depends on that
-        self.new_wind()
+        self.forget_cloud_map()  # X-Plane's clouds are another flight's
+        self.new_sky()
         self.injector.weather.reset(time.monotonic())  # a new flight, maybe a new day
         self.guard.renew()  # and its weather's own thermal rate
         # At the main menu the "aircraft" is X-Plane's own folder: stay inert until
@@ -1376,6 +1367,16 @@ class PythonInterface:
               f"{'treated as a glider' if self.settings.treated_as_glider(self.acf) else 'not in also_gliders'}, "
               f"{'eligible' if self.eligible else 'not a glider, inactive'}; "
               f"{self.injector.geometry}")
+
+    def new_sky(self):
+        """A new flight, with this glider or another, starts from the sky as the field drew it: at the
+        same place, day, hour and wind it is the same sky, wherever the last flight's wind had taken
+        it. Kept with the same glider, two minutes in 8 kt put every thermal 345 m off (2026-12-23)."""
+        self.clouds.clear()  # X-Plane may have dropped the particles
+        self.injector.drift.reset()
+        self.injector.forget_past()  # the drift's past is another sky's
+        self.injector.reset_field()  # which ground each thermal was born over depends on that
+        self.new_wind()
 
     def new_wind(self):
         """A new flight, place or time may have another wind: its lean at once, not eased in over
@@ -1418,14 +1419,15 @@ class PythonInterface:
             self.save()
         return 1
 
-    def apply_setting(self, attr, value):
+    def apply_setting(self, attr, value, lent=False):
         """A setting from a switch's command or its dataref: within the menu's limits, and what
-        changing it starts. Not saved: a command saves, a dataref is a script's, for now.
+        changing it starts. Not saved here: a command saves. lent: a dataref's, so a script's: in
+        use for now, and never saved in place of the pilot's (`Settings.lend`).
 
         Only a change starts anything, so a script writing the same value every frame does not
         start the weather's reading over and over."""
         old = getattr(self.settings, attr)
-        self.settings.update({attr: value})
+        (self.settings.lend if lent else self.settings.update)({attr: value})
         if getattr(self.settings, attr) == old:
             return
         if attr == "enabled" and self.settings.enabled:

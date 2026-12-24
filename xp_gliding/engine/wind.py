@@ -16,8 +16,8 @@ ground's, which is about 0.1% for every 2 km of north-south travel at 33 deg: no
 glider circling a thermal can tell.
 
 With no wind the offset stays at zero and this changes nothing, thermal for thermal.
-Same seed, date, place, time and offset: same sky. The offset starts at zero when the
-aircraft is loaded, and the adapter publishes it so the test pilot's oracles can rebuild the sky.
+Same seed, date, place, time and offset: same sky. The offset starts at zero at each
+new flight, and the adapter publishes it so the test pilot's oracles can rebuild the sky.
 
 The lean (`Lean`, off by default): the field holds the sky as it is at the
 clouds' base, and at a height z the lift is that sky shifted upwind by
