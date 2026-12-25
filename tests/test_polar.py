@@ -8,6 +8,12 @@ from xp_gliding.adapter.vario import SpeedToFly
 from xp_gliding.nav.polar import ASG29_B21, ASG29_B21_NG, ASK21_LAMINAR, Polar, fit_polynomial
 
 POLARS = (ASK21_LAMINAR, ASG29_B21, ASG29_B21_NG)
+VNE_KMH = ((ASK21_LAMINAR, 280.0), (ASG29_B21, 269.0), (ASG29_B21_NG, 269.0))
+
+
+def level_sink(polar, ias_kmh):
+    """The netto's sink in level flight at sea level and the table's mass."""
+    return polar.sink(ias_kmh, ias_kmh / 3.6, 0.0, polar.mass_kg)
 
 
 def best_by_search(polar, mc_ms, netto_ms=0.0, mass_kg=None, tas_per_ias=1.0):
@@ -84,6 +90,40 @@ def test_at_height_the_indicated_speed_to_fly_is_a_little_lower():
     high = ASK21_LAMINAR.speed_to_fly(2.0, tas_per_ias=1.3)
     assert high < low
     assert high == pytest.approx(best_by_search(ASK21_LAMINAR, 2.0, tas_per_ias=1.3), abs=0.3)
+
+
+# --- the netto's sink, within the table and above it ----------------------------------------------------
+
+@pytest.mark.parametrize("polar", POLARS)
+def test_within_the_table_the_sink_is_straight_lines_between_the_measured_points(polar):
+    for (v0, s0), (v1, s1) in zip(polar.table, polar.table[1:]):
+        assert level_sink(polar, v0) == pytest.approx(s0)
+        assert level_sink(polar, 0.75 * v0 + 0.25 * v1) == pytest.approx(0.75 * s0 + 0.25 * s1)
+        assert level_sink(polar, v1) == pytest.approx(s1)
+
+
+@pytest.mark.parametrize("polar", POLARS)
+def test_the_sink_has_no_step_where_the_table_ends(polar):
+    last, sink = polar.table[-1]
+    assert level_sink(polar, last + 1e-6) == pytest.approx(sink, abs=1e-6)
+
+
+@pytest.mark.parametrize("polar, vne_kmh", VNE_KMH)
+def test_above_the_table_the_sink_keeps_growing_up_to_the_never_exceed_speed(polar, vne_kmh):
+    last, sink = polar.table[-1]
+    before = sink
+    for v in range(int(last) + 1, int(vne_kmh) + 1):
+        now = level_sink(polar, v)
+        assert before < now < before + 0.2  # and no step on the way
+        before = now
+    assert before == pytest.approx(sink * (vne_kmh / last) ** 3, rel=0.02)  # the same drag coefficient
+
+
+@pytest.mark.parametrize("ias_kmh, sink", [(175.0, 2.95), (180.0, 3.23), (190.0, 3.85), (200.0, 4.52), (215.0, 5.70),
+                                           (230.0, 7.07)])
+def test_above_the_table_the_ask21_sinks_as_it_did_in_dives(ias_kmh, sink):
+    # The mean of three dives in calm air, X-Plane 12.4.4, 2026-12-25.
+    assert level_sink(ASK21_LAMINAR, ias_kmh) == pytest.approx(sink, abs=0.15)
 
 
 # --- the HUD's speed command ------------------------------------------------------------------------
