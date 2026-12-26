@@ -77,6 +77,10 @@ glider has turned one way for AUTO_IN_S, so a turn onto a new course does not; a
 screen it was on once it has flown straight for AUTO_OUT_S, as the thermal's average ends
 (`ThermalAverage.LEAVE_S`). A screen the pilot chooses meanwhile is kept.
 
+An instrument in the cockpit, XP-Soar, can ask for the same work with no window open and neither computer
+chosen (`link.py`): the task's progress, the target and the final glide then go to it through datarefs.
+What it asks for changes the same task, target and setting that the computers show.
+
 Where X-Plane or XPPython3 is older, there is no Flight Computer (`browser_available`): the menu
 greys it out and the HUD is the instrument. An error here stops the Flight Computer only: it is
 logged, the window goes at the next tick (never from its own callback), and the thermals go on.
@@ -91,12 +95,15 @@ import traceback
 
 import xp
 
+from ..nav import link as link_text
 from ..nav import taskfiles
 from ..nav.glide import GlideRatio, arrival, height_over, required_ld, vmg
+from ..nav.polar import Polar
 from ..nav.snapshot import snapshot_json, track, wind_from
 from ..nav.task import TAKEOFF, Progress, Task, find_task, task_key
 from ..nav.track import Track
 from .config import COMPUTER_SCREENS, speed_unit
+from .link import Link
 
 PERIOD_S = 0.1  # as the HUD's sampling
 SNAPSHOT_EVERY = 2  # ticks: 5 Hz
@@ -143,6 +150,7 @@ TASK_ACTIONS = ("list_tasks", "load_task", "clear_task", "next_point", "prev_poi
 NO_TASK = '{"rev":%d,"name":null}'
 # The target's readings that come from where the glider is, with no such place: unknown
 NO_PREDICTION = dict.fromkeys(("dh_m", "req_ld", "ddh_m", "ttg_s", "glide_ias_ms", "needs", "under"))
+REFUSED_S = 15.0  # simulator time a refused start, turn point or finish is told of
 GONE_NOTE = "That task is no longer in its file as listed: pick it again."
 
 
@@ -169,6 +177,9 @@ class Computer:
         self.available = browser_available()
         self.window = None
         self.failed = False
+        self.link = Link(log)
+        self._rows = []  # the link's list of tasks: (file, index, key) of each row
+        self._refused = None  # (simulator time, "index why") of the last refusal, for the link
         self.open_failures = 0  # tries in a row that did not open the window
         self._open_after = 0.0  # no try before this (time.monotonic)
         self.loaded = 0  # 1 once the window's page has loaded
@@ -264,12 +275,14 @@ class Computer:
     def disable(self):
         xp.scheduleFlightLoop(self.loop, 0, 1)
         self.hud.also_wanted = False
+        self.link.clear()
         self._close()
 
     def stop(self):
         xp.destroyFlightLoop(self.loop)
         for cmd, name in self.commands:
             xp.unregisterCommandHandler(cmd, self.on_command, 1, name)
+        self.link.stop()
         self._close()
 
     @property
@@ -282,9 +295,15 @@ class Computer:
         return (st.enabled and st.computer_enabled and self.hud.eligible and self.available
                 and not self.failed)
 
+    @property
+    def linked(self):
+        """An instrument in the cockpit asks for the readings, whichever of ours is chosen."""
+        return self.settings.enabled and self.hud.eligible and not self.failed and self.link.asked()
+
     def _fail(self, where):
         self.failed = True
         self.hud.also_wanted = False
+        self.link.clear()
         self.log(f"Flight Computer stopped, error in {where}:\n" + traceback.format_exc())
 
     # --- ten times a second -------------------------------------------------------
@@ -306,8 +325,10 @@ class Computer:
         if self._save_settings:  # the saved task found elsewhere in its file at start
             self._save_settings = False
             self.on_settings_changed()
-        wanted = self.wanted
-        self.hud.also_wanted = wanted
+        wanted, linked = self.wanted, self.linked
+        self.hud.also_wanted = wanted or linked
+        if not linked:
+            self.link.clear()
         window = self.window
         self._looks += 1
         look = self._looks >= LOOK_EVERY
@@ -323,9 +344,12 @@ class Computer:
             return
         if not wanted:
             self._close()
-            return
+            if not linked:
+                return
         self._record()
-        if self.settings.computer_layout == "glide" and self.settings.computer_auto_thermal:
+        if linked:
+            self._do_requests()
+        if wanted and self.settings.computer_layout == "glide" and self.settings.computer_auto_thermal:
             self._auto_screen(xp.getDataf(self._time))
         elif self.auto_thermal:
             # The Flight Computer, or THERMAL by itself turned off, while circling: the pilot's
@@ -336,14 +360,26 @@ class Computer:
             self._auto_back = None
         if self._actions:
             self._do_actions()
+        if (self._tick_window(now, look) if wanted else True) or linked:
+            self._ticks += 1
+            if self._ticks >= SNAPSHOT_EVERY:
+                self._ticks = 0
+                values = self.values()
+                self._state = snapshot_json(values)
+                if linked:
+                    self._publish(values)
+
+    def _tick_window(self, now, look):
+        """The window's part of the tick; False while it could not be opened."""
+        window = self.window
         if window is None:
             if now < self._open_after:
-                return
+                return False
             try:
                 self._open(now)
             except Exception:
                 self._open_failed(now)
-                return
+                return False
             if self.open_failures:
                 self.log(f"Flight Computer opened, after {self.open_failures} tries that did not")
                 self.open_failures = 0
@@ -362,10 +398,50 @@ class Computer:
             self._watch_geometry(window, now)
         self._watch_load(window, now)
         self._watch_page(window, now)
-        self._ticks += 1
-        if self._ticks >= SNAPSHOT_EVERY:
-            self._ticks = 0
-            self._state = self.snapshot()
+        return True
+
+    # --- the link to an instrument in the cockpit -------------------------------------------
+
+    def _publish(self, values):
+        link = self.link
+        extra = []
+        if self._refused is not None and 0.0 <= values["t"] - self._refused[0] <= REFUSED_S:
+            extra.append(("refused", self._refused[1]))
+        link.seq += 1
+        link.put("state", link_text.state_text(values, link.seq, extra))
+
+    def _do_requests(self):
+        requests, self.link.requests = self.link.requests, []
+        for text in requests:
+            request = link_text.parse_request(text)
+            if request is None:
+                self.log(f"link: not understood: {text[:80]!r}")
+                continue
+            word, args = request
+            if word == "polar":
+                self._use_polar(*args)
+            elif word == "target":
+                self._actions.append({"cmd": "target", "delta": args[0]})
+            elif word == "step":
+                self._actions.append({"cmd": "next_point" if args[0] > 0 else "prev_point"})
+            elif word == "load":
+                row, rev = args
+                if rev == self.tasks_rev and row <= len(self._rows):
+                    file, index, key = self._rows[row - 1]
+                    self._actions.append({"cmd": "load_task", "file": file, "index": index, "key": key})
+                else:  # chosen from a list that is no longer this one
+                    self._actions.append({"cmd": "list_tasks", "note": GONE_NOTE})
+            else:
+                self._actions.append({"cmd": "list_tasks" if word == "list" else "clear_task"})
+
+    def _use_polar(self, table, mass_kg, turn_k_ms):
+        """The instrument's polar for its glider, where we measured none: with it the final glide, and
+        the HUD's netto and speed to fly, are known there too, until another aircraft is loaded."""
+        vario = self.hud.vario
+        if vario.polar is None:
+            vario.polar = Polar(table, mass_kg, turn_k_ms, link_text.TURN_V_KMH)
+            vario.has_netto = True
+            self.log(f"link: the polar of the instrument in the cockpit is used, {len(table)} points at {mass_kg:g} kg")
 
     def _open(self, now):
         st = self.settings
@@ -617,6 +693,7 @@ class Computer:
 
     def _log_taken(self):
         index, how = self.progress.taken[-1]
+        self._refused = None  # taken now: no longer worth telling
         name = self.task.points[index].name
         if self.progress.finished:
             what = "finish"
@@ -628,6 +705,7 @@ class Computer:
 
     def _log_refused(self):
         index, why, msl = self.progress.refused[-1]
+        self._refused = (xp.getDataf(self._time), f"{index} {why}")
         zone = self.task.zones[index]
         what = "start" if index == 0 else "finish" if index == len(self.task.points) - 1 else f"point {index}"
         limit = zone.max_m if why == "high" else zone.min_m
@@ -692,6 +770,8 @@ class Computer:
         self._tasks_json = json.dumps({"rev": self.tasks_rev, "folder": self.tasks_folder or "",
                                        "files": files, "current": current, "note": self._list_note},
                                       separators=(",", ":"))
+        text, self._rows = link_text.tasks_text(self.tasks_rev, files, current, self._list_note)
+        self.link.put("tasks", text)
         self._list_note = ""
 
     def _load_task(self, file, index, key, saved=False):
@@ -740,11 +820,18 @@ class Computer:
         self.task_rev += 1
         self._task_json = task.to_json(self.task_rev) if task is not None else NO_TASK % self.task_rev
         self._nav = None
+        self._refused = None
         self.nav_index = -1
+        self.link.put("task", link_text.task_text(task, self.task_rev))
 
     # --- the snapshot ---------------------------------------------------------------
 
     def snapshot(self):
+        """The readings as the page takes them."""
+        return snapshot_json(self.values())
+
+    def values(self):
+        """The readings now, by the names of `nav/snapshot.py`."""
         hud = self.hud
         vario, thermal, aid = hud.vario, hud.thermal, hud.aid
         getf = xp.getDataf
@@ -789,7 +876,7 @@ class Computer:
         self.ld = ld or 0.0
         self.ddh_m, self.ttg_s = ddh or 0.0, ttg or 0.0
         stf = hud.stf  # the HUD's speed to fly, never a second copy
-        values = {
+        return {
             "t": t, "local_s": getf(self._local),
             "valid": vario.valid and not hud.failed,
             "units": st.hud_units, "speed_units": speed_unit(st),
@@ -815,7 +902,6 @@ class Computer:
             "task_rev": self.task_rev, "tasks_rev": self.tasks_rev,
             "nav": nav,
         }
-        return snapshot_json(values)
 
     def _predict(self, target, polar, mc_ms, lat, lon, msl, wind_deg, wind_ms, tas_per_ias):
         """The final glide to the target (`nav/glide.py`, `arrival`): the polar at the glider's mass and
@@ -887,7 +973,7 @@ class Computer:
     def on_command(self, commandRef, phase, name):
         if phase == xp.CommandBegin:
             try:
-                if self.wanted:
+                if self.wanted or self.linked and name in ("target_next", "target_prev"):
                     self.command(name)
             except Exception:
                 self._fail(f"its command {name}")

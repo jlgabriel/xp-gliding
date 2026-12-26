@@ -2,8 +2,8 @@
 Computer reads nothing of where the thermals are.
 
 The project's design rule: the atmospheric engine is pure Python and testable outside
-X-Plane, and only the adapter talks to the SDK. Of the adapter, only `xpio`, `plugin`, `hud` and
-`computer` may import `xp`; the rest say "no `xp`" in their docstrings and are tested without it.
+X-Plane, and only the adapter talks to the SDK. Of the adapter, only `xpio`, `plugin`, `hud`,
+`computer` and `link` may import `xp`; the rest say "no `xp`" in their docstrings and are tested without it.
 `nav/` is to the Flight Computer what `engine/` is to the thermals, and the Flight Computer shows
 what the glider can observe: neither `nav/` nor `adapter/computer.py` may read the engine's field,
 its thermals, clouds, markers or hotspots.
@@ -12,7 +12,7 @@ import ast
 import pathlib
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "xp_gliding"
-ADAPTER_WITH_XP = {"xpio.py", "plugin.py", "hud.py", "computer.py"}
+ADAPTER_WITH_XP = {"xpio.py", "plugin.py", "hud.py", "computer.py", "link.py"}
 # The engine's modules that know where the thermals are, or what they look like.
 ENGINE_KNOWS_THERMALS = {"field", "updraft", "clouds", "markers", "hotspots", "areas", "airstart", "cloudmap",
                          "overview", "streets", "slopes"}

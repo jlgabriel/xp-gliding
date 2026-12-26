@@ -1,0 +1,262 @@
+"""The link to an instrument in the cockpit (nav/link.py, adapter/link.py): the computers' work with no
+window, texts in which a reading not known differs from one that is zero, and what may be asked."""
+
+import json
+import math
+import time
+
+import pytest
+
+from test_computer import ASK21, start
+from xp_gliding.nav import link, taskfiles
+from xp_gliding.nav.geodesy import bearing_deg, destination
+from xp_gliding.nav.task import Task
+
+TASKS = "Output/xp-gliding/tasks"
+EXAMPLE = "xp_gliding/assets/tasks/santiago-short-triangle.cup"
+KT = 0.514444
+
+
+def fields(text):
+    return dict(line.split("\t", 1) for line in text.splitlines())
+
+
+class Cockpit:
+    """What the instrument does: asks, reads the texts, writes requests; and time going by."""
+
+    def __init__(self, pi, xp, data):
+        self.pi, self.xp, self.data = pi, xp, data
+
+    def read(self, name):
+        read, _, refcon, _ = self.xp.accessors["xp_gliding/link/" + name]
+        size, out = read(refcon, None, 0, 0), []
+        assert read(refcon, out, 0, size) == size == len(out)
+        return bytes(out).decode("utf-8")
+
+    def do(self, *words):
+        sent = list("\t".join(str(w) for w in words).encode("utf-8"))
+        self.xp.accessors["xp_gliding/link/do"][1](None, sent, 0, len(sent))
+
+    def fly(self, ticks=4, ask=True):
+        for _ in range(ticks):
+            if ask:
+                self.xp.accessors["xp_gliding/link/ask"][1](None, 1)
+            self.data["sim/time/total_running_time_sec"] += 0.1
+            self.pi.hud.tick()
+            self.pi.computer.tick(time.monotonic())
+        return fields(self.read("state"))
+
+
+@pytest.fixture
+def cockpit(tmp_path, monkeypatch):
+    folder = tmp_path / TASKS
+    folder.mkdir(parents=True)
+    with open(EXAMPLE, encoding="utf-8") as f:
+        (folder / "triangle.cup").write_text(f.read(), encoding="utf-8")
+    (folder / "empty.cup").write_text("name,code,country,lat,lon,elev,style\n", encoding="utf-8")
+    pi, xp, data = start(tmp_path, monkeypatch, config={"hud_enabled": False, "computer_enabled": False})
+    yield Cockpit(pi, xp, data)
+    pi.XPluginDisable()
+    pi.XPluginStop()
+    assert not [name for name in xp.accessors if "/link/" in name]
+
+
+def load(cockpit):
+    cockpit.fly()
+    cockpit.do("list")
+    cockpit.fly()
+    head = cockpit.read("tasks").splitlines()[0].split("\t")
+    cockpit.do("load", 1, head[1])
+    return cockpit.fly()
+
+
+def test_nobody_asking_nothing_is_worked_out(cockpit):
+    assert cockpit.fly(ask=False) == {}
+    assert cockpit.pi.hud.also_wanted is False
+
+
+def test_asked_it_works_with_no_window_and_nothing_chosen_in_the_menu(cockpit):
+    state = cockpit.fly()
+    assert state["units"] == "metric" and "nav_index" not in state
+    assert not cockpit.xp.windows and not cockpit.pi.settings.computer_enabled
+    before = state["seq"]
+    assert cockpit.fly()["seq"] != before
+
+
+@pytest.mark.parametrize("stop", ["asking", "plugin", "glider", "error"])
+def test_when_it_ends_the_readings_go(cockpit, monkeypatch, stop):
+    assert cockpit.fly()
+    if stop == "asking":
+        cockpit.pi.computer.link._asked_at -= 10.0
+    elif stop == "plugin":
+        cockpit.pi.settings.enabled = False
+    elif stop == "glider":
+        cockpit.pi.hud.eligible = False
+    else:
+        monkeypatch.setattr(cockpit.pi.computer, "values", lambda: 1 / 0)
+        cockpit.pi.computer.on_loop(0, 0, 0, None)
+        cockpit.pi.computer.on_loop(0, 0, 0, None)
+    assert cockpit.fly(ask=stop != "asking") == {}
+
+
+def test_the_list_a_task_loaded_and_unloaded(cockpit):
+    state = load(cockpit)
+    lines = [line.split("\t") for line in cockpit.read("tasks").splitlines()]
+    assert lines[0][0] == "tasks" and lines[0][2] == "1"  # the row loaded
+    assert ["bad", "empty.cup", "no tasks in this file"] in lines
+    row = next(line for line in lines if line[0] == "row")
+    assert row[2] == "4" and float(row[3]) == pytest.approx(29470, abs=20) and row[4:] == ["triangle.cup", "Santiago short triangle"]
+    assert (state["nav_index"], state["nav_started"], state["target_label"]) == ("0", "0", "S")
+    task = [line.split("\t") for line in cockpit.read("task").splitlines()]
+    assert [t[0] for t in task] == ["task", "takeoff", "point", "line", "point", "circle", "point", "circle", "point", "circle"]
+    assert task[2][9:] == ["line 2 km", "Tobalaba"] and task[4][9] == "cylinder 500 m"
+    cockpit.do("clear")
+    assert "nav_index" not in cockpit.fly()
+    assert cockpit.read("task").split("\t")[0] == "task" and len(cockpit.read("task").splitlines()) == 1
+
+
+def test_a_row_of_an_old_list_loads_nothing(cockpit):
+    cockpit.fly()
+    cockpit.do("list")
+    cockpit.fly()
+    cockpit.do("load", 1, 99)
+    assert "nav_index" not in cockpit.fly()
+    assert "pick it again" in cockpit.read("tasks").splitlines()[0]
+
+
+def place(cockpit, lat, lon, msl, ias_ms=30.0, tas_per_ias=1.10):
+    cockpit.data.update({
+        "sim/flightmodel/position/latitude": lat, "sim/flightmodel/position/longitude": lon,
+        "sim/flightmodel/position/elevation": msl, "sim/flightmodel/position/indicated_airspeed": ias_ms / KT,
+        "sim/flightmodel/position/true_airspeed": ias_ms * tas_per_ias, "sim/flightmodel/weight/m_total": 399.2,
+        "sim/weather/aircraft/wind_now_x_msc": 0.0, "sim/weather/aircraft/wind_now_z_msc": 0.0})
+
+
+def on_the_first_leg(cockpit):
+    """Juan Luis's reference flight: 1,025 m from the start towards Manquehue, 2,000 m, ASG29 NG, MC 1."""
+    from xp_gliding.nav.polar import ASG29_B21_NG
+    cockpit.pi.hud.vario.polar = ASG29_B21_NG
+    load(cockpit)
+    a, b = cockpit.pi.computer.task.points[:2]
+    place(cockpit, *destination(a.lat, a.lon, bearing_deg(a.lat, a.lon, b.lat, b.lon), 1025.0), 2000.0)
+    cockpit.do("step", "+1")
+    return cockpit.fly()
+
+
+def test_the_reference_flight_looked_at_from_the_first_leg(cockpit):
+    state = on_the_first_leg(cockpit)
+    looks = [("1", 10.48, 344.5, 117, 4 * 60 + 15), ("2", 19.77, 344.5, 652, 8 * 60 + 1), ("F", 28.44, 344.5, 677, 11 * 60 + 32)]
+
+    def matches(state, label, km, course, ddh, ttg):
+        assert state["target_label"] == label and state["nav_index"] == "1"  # Manquehue stays the point flown to
+        assert float(state["target_dist_m"]) / 1000 == pytest.approx(km, abs=0.01)
+        assert float(state["target_bearing_deg"]) == pytest.approx(course, abs=0.1)
+        assert float(state["target_ddh_m"]) == pytest.approx(ddh, abs=1.0)
+        assert float(state["target_ttg_s"]) == pytest.approx(ttg, abs=1.0)
+
+    matches(state, *looks[0])
+    for look in looks[1:]:
+        cockpit.do("target", "+1")
+        matches(cockpit.fly(), *look)
+    for _ in range(3):
+        cockpit.do("target", "-1")
+    matches(cockpit.fly(), "T", 1.03, 164.5, 1326, 25)
+
+
+def test_a_minimum_on_the_way_costs_time_and_not_height(cockpit):
+    on_the_first_leg(cockpit)
+    cockpit.pi.computer.task.zones[1].min_m = 1900.0
+    cockpit.do("target", "+1")
+    cockpit.do("target", "+1")
+    state = cockpit.fly()
+    assert float(state["target_ddh_m"]) == pytest.approx(677, abs=1.0)
+    assert state["target_needs_label"] == "1" and float(state["target_needs_m"]) == pytest.approx(148, abs=1.0)
+    assert float(state["target_ttg_s"]) == pytest.approx(14 * 60, abs=5.0)
+
+
+def test_arriving_with_nothing_left_is_zero_and_no_polar_is_no_line(cockpit):
+    state = on_the_first_leg(cockpit)
+    cockpit.data["sim/flightmodel/position/elevation"] -= float(state["target_ddh_m"])
+    assert float(cockpit.fly()["target_ddh_m"]) == pytest.approx(0.0, abs=0.1)
+    cockpit.pi.hud.vario.polar = None
+    state = cockpit.fly()
+    assert "target_ddh_m" not in state and "target_ttg_s" not in state and state["has_polar"] == "0"
+
+
+def test_the_instruments_polar_serves_a_glider_without_ours_only(cockpit):
+    vario = cockpit.pi.hud.vario
+    ours = vario.polar  # the ASK 21's, measured
+    polar = ("polar", 541, 0.85, 77, 0.86, 80, 0.86, 90, 0.86, 100, 0.90, 120, 1.11, 140, 1.50, 150, 1.82, 160, 2.23, 170, 2.80)
+    cockpit.do(*polar)
+    cockpit.fly()
+    assert vario.polar is ours is not None
+    vario.polar, vario.has_netto = None, False
+    cockpit.do(*polar)
+    assert cockpit.fly()["has_polar"] == "1" and vario.has_netto
+    for mc in (0.0, 1.0, 3.0):
+        assert vario.polar.speed_to_fly(mc) == pytest.approx(ours.speed_to_fly(mc), abs=1e-6)
+    cockpit.pi.hud.set_aircraft(ASK21, True)
+    assert vario.polar is ours
+
+
+def test_the_maccready_set_is_the_one_used(cockpit):
+    slow = float(on_the_first_leg(cockpit)["target_glide_ias_ms"])
+    cockpit.xp.accessors["xp_gliding/maccready_ms"][1](cockpit.xp.accessors["xp_gliding/maccready_ms"][3], 3.0)
+    state = cockpit.fly()
+    assert state["mc_ms"] == "3" and float(state["target_glide_ias_ms"]) > slow + 3.0
+
+
+def test_a_refused_point_is_told_for_a_while(cockpit):
+    on_the_first_leg(cockpit)
+    zone = cockpit.pi.computer.task.zones[1]
+    zone.max_m = 1500.0
+    cockpit.fly(ticks=10)  # a place seen outside
+    p = cockpit.pi.computer.task.points[1]
+    place(cockpit, p.lat, p.lon, 2000.0)
+    cockpit.pi.computer.progress._last = None  # flown there, not put
+    assert cockpit.fly()["refused"] == "1 high"
+    cockpit.data["sim/time/total_running_time_sec"] += 20.0
+    assert "refused" not in cockpit.fly()
+
+
+# --- the texts ----------------------------------------------------------------------------
+
+
+def test_what_is_not_known_has_no_line_and_zero_has_one():
+    text = link.state_text({"ld": None, "mc_ms": 0.0, "vmg_ms": float("nan"), "thm_ms": 1.0, "thm_valid": False,
+                            "nav": {"index": 0, "name": "A\tB\nC", "height": None,
+                                    "target": {"ddh_m": 0.0, "ttg_s": None, "needs": {"label": "1", "m": 5.0}}}}, 7)
+    assert fields(text) == {"seq": "7", "mc_ms": "0", "nav_index": "0", "nav_name": "A B C", "target_ddh_m": "0",
+                            "target_needs_label": "1", "target_needs_m": "5"}
+
+
+@pytest.mark.parametrize("text", ["", "go", "target", "target\t2", "target\t1", "step\t+2", "load\t1", "load\t0\t1",
+                                  "load\ta\t1", "list\t1", "polar", "polar\t500\t1\t80\t1",
+                                  "polar\t500\t1\t80\t1\t90\t1\t85\t1\t100\t2",  # speeds that go back
+                                  "polar\t500\t1\t80\t4\t90\t3\t100\t2\t110\t1",  # nothing past its least sink
+                                  "polar\t0\t1\t80\t1\t90\t2\t100\t3\t110\t4", "polar\t500\tnan\t80\t1\t90\t2\t100\t3\t110\t4"])
+def test_what_is_no_request_is_refused(text):
+    assert link.parse_request(text) is None
+
+
+def test_the_requests():
+    assert link.parse_request("target\t-1") == ("target", (-1,))
+    assert link.parse_request("load\t3\t12") == ("load", (3, 12))
+    word, (table, mass, turn) = link.parse_request("polar\t500\t0.5\t80\t1\t90\t1.1\t100\t1.3\t110\t1.6")
+    assert word == "polar" and table[0] == (80.0, 1.0) and (mass, turn) == (500.0, 0.5)
+
+
+def test_every_zone_of_the_test_files_can_be_written():
+    import glob
+    for path in glob.glob("tests/data/**/*.*", recursive=True):
+        if path.lower().endswith((".cup", ".pln")):
+            for taskdef in taskfiles.load(path).tasks:
+                task = Task(taskdef, path)
+                lines = [line.split("\t") for line in link.task_text(task, 1).splitlines()]
+                points = [line for line in lines if line[0] == "point"]
+                assert len(points) == len(task.points) and all(len(line) == 11 for line in points)
+                assert all("" not in line for line in lines)
+                shapes = {line[1] for line in lines if line[0] in ("line", "circle", "ring")}
+                assert shapes == {str(i) for i in range(len(points))}
+                assert math.isfinite(sum(float(line[8]) for line in points))
+                assert json.dumps(lines)

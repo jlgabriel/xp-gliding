@@ -113,7 +113,7 @@ DATA = {
 
 XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty" for level in ("low", "medium", "high")]
 OWN_STYLES = "xp-gliding-cloud-styles"  # in the fake X-Plane's folder, for the pilot's cloud styles
-ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.computer",
+ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.link", "xp_gliding.adapter.computer",
                    "xp_gliding.adapter.styles",
                    "xp_gliding.adapter.plugin")
 
@@ -122,7 +122,7 @@ def make_fake_xp(tmp_path, data):
     xp = types.ModuleType("xp")
     xp.accessors = {}
     xp.handlers = {}
-    for name in ("Type_Int", "Type_Float", "FlightLoop_Phase_BeforeFlightModel", "CommandBegin",
+    for name in ("Type_Int", "Type_Float", "Type_Data", "FlightLoop_Phase_BeforeFlightModel", "CommandBegin",
                  "Menu_Checked", "Menu_Unchecked", "MSG_PLANE_LOADED", "MSG_AIRPORT_LOADED",
                  "MSG_PLANE_UNLOADED", "MSG_ENTERED_VR",
                  "FlightLoop_Phase_AfterFlightModel", "WindowDecorationNone",
@@ -171,8 +171,8 @@ def make_fake_xp(tmp_path, data):
     xp.getNthAircraftModel = lambda i: ("ASK21.acf", data.get("acf_path", "ASK21.acf"))
 
     def register(name, kind, writable, readInt=None, writeInt=None, readFloat=None,
-                 writeFloat=None, readRefCon=None, writeRefCon=None):
-        xp.accessors[name] = (readInt or readFloat, writeInt or writeFloat, readRefCon, writeRefCon)
+                 writeFloat=None, readRefCon=None, writeRefCon=None, readData=None, writeData=None):
+        xp.accessors[name] = (readInt or readFloat or readData, writeInt or writeFloat or writeData, readRefCon, writeRefCon)
         return name
 
     xp.registerDataAccessor = register
