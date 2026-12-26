@@ -916,7 +916,7 @@ class Computer:
             self.nav_index, self.nav_dist_m, self.nav_bearing_deg = nav["index"], nav["dist_m"], nav["bearing_deg"]
             target = nav["target"]
             dh = height_over(msl, target["elev_m"])
-            req = required_ld(target["dist_m"], dh)
+            req = required_ld(target["dist_m"], height_over(msl, self.progress.target_floor()))  # as DDH, not DH
             target["dh_m"] = None if dh is None else round(dh, 1)
             target["req_ld"] = None if req is None else round(req, 1)
             target_vmg = vmg(gs_ms, track_deg, target["bearing_deg"])

@@ -1338,6 +1338,31 @@ def test_ttg_counts_the_climb_to_a_minimum_height_on_the_way(plugin, tmp_path):
     assert target_now(pi, window)["ttg_s"] is None  # no climb to count on
 
 
+def test_the_glide_needed_is_to_the_height_ddh_counts_from(plugin, tmp_path):
+    """The target's elevation, or its minimum when that is higher; DH stays over the elevation."""
+    pi, xp, data = plugin
+    write_plan(tmp_path)
+    window = load_first(pi, xp, tmp_path, "ssc.pln")
+    data["sim/flightmodel/position/elevation"] = 1400.0  # within the start's limits
+    fly(pi, data, 20.0)
+    zone, point = pi.computer.task.zones[1], pi.computer.task.points[1]
+    data["sim/flightmodel/position/elevation"] = msl = point.elev_m + 1000.0
+
+    def reads(low, elev=point.elev_m):
+        zone.min_m, point.elev_m = low, elev
+        return target_now(pi, window)
+    plain = reads(None)
+    assert plain["index"] == 1 and plain["dh_m"] == pytest.approx(1000.0, abs=0.1)
+    assert plain["req_ld"] == pytest.approx(plain["dist_m"] / 1000.0, abs=0.1)
+    assert reads(point.elev_m - 100.0)["req_ld"] == pytest.approx(plain["req_ld"], abs=0.1)  # below the ground: the ground
+    high = reads(msl - 400.0)
+    assert high["dh_m"] == pytest.approx(1000.0, abs=0.1)
+    assert high["req_ld"] == pytest.approx(high["dist_m"] / 400.0, abs=0.1)
+    assert reads(msl + 50.0)["req_ld"] is None  # above the glider: no glide gets there, as DDH below zero says
+    unknown = reads(msl - 400.0, None)
+    assert unknown["dh_m"] is None and unknown["req_ld"] == pytest.approx(high["req_ld"], abs=0.1)
+
+
 def test_a_point_passed_below_its_elevation_is_told_and_costs_no_time(plugin, tmp_path):
     pi, xp, data = plugin
     write_tasks(tmp_path)  # every point at 1000 m
