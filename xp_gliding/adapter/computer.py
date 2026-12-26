@@ -153,6 +153,8 @@ NO_PREDICTION = dict.fromkeys(("dh_m", "req_ld", "ddh_m", "ttg_s", "glide_ias_ms
 REFUSED_S = 15.0  # simulator time a refused start, turn point or finish is told of
 TAKEN_S = 8.0  # and one taken by flying
 GONE_NOTE = "That task is no longer in its file as listed: pick it again."
+BEGUN_NOTE = "Not loaded: your task has just begun."  # short: an instrument's screen has one line for it
+OTHER_NOTE = "Not loaded: the task in use has changed."
 
 
 def browser_available():
@@ -406,7 +408,7 @@ class Computer:
 
     def _publish(self, values):
         link = self.link
-        extra = [("run", link.run)]
+        extra = [("run", link.run), ("flight", link.flight)]
         for key, told, seconds in (("refused", self._refused, REFUSED_S), ("taken", self._taken, TAKEN_S)):
             if told is not None and 0.0 <= values["t"] - told[0] <= seconds:
                 extra.append((key, told[1]))
@@ -416,6 +418,10 @@ class Computer:
     def _do_requests(self):
         requests, self.link.requests = self.link.requests, []
         for text in requests:
+            flight, _, text = text.partition("\t")
+            if flight != self.link.flight:
+                self.log(f"link: not done, asked in another flight: {text[:80]!r}")
+                continue
             request = link_text.parse_request(text)
             if request is None:
                 self.log(f"link: not understood: {text[:80]!r}")
@@ -432,10 +438,11 @@ class Computer:
             elif word == "follow":
                 self._actions.append({"cmd": "follow"})
             elif word == "load":
-                row, rev = args
+                row, rev, *over = args
                 if rev == self.tasks_rev and row <= len(self._rows):
                     file, index, key = self._rows[row - 1]
-                    self._actions.append({"cmd": "load_task", "file": file, "index": index, "key": key})
+                    self._actions.append({"cmd": "load_task", "file": file, "index": index, "key": key,
+                                          "over": over[0] if over else None})
                 else:  # chosen from a list that is no longer this one
                     self._actions.append({"cmd": "list_tasks", "note": GONE_NOTE})
             else:
@@ -666,7 +673,9 @@ class Computer:
         progress = self.progress
         if progress is not None:
             self._nav_ticks += 1
-            if self._nav_ticks >= NAV_EVERY:
+            # What was flown until now counts before what is asked in this same tick: a start just crossed
+            # would be lost under a task loaded over it.
+            if self._nav_ticks >= NAV_EVERY or self._actions or self.link.requests:
                 self._nav_ticks = 0
             else:
                 progress = None  # not this tick
@@ -728,8 +737,12 @@ class Computer:
                 self._list_note = action.get("note", "")
                 self._list_tasks()
             elif cmd == "load_task":
-                if not self._load_task(action["file"], action["index"], action["key"]):
-                    self._list_note = GONE_NOTE
+                self._list_note = self._why_not_over(action)
+                if not self._list_note:
+                    if self._load_task(action["file"], action["index"], action["key"]):
+                        self._look_from_here()
+                    else:
+                        self._list_note = GONE_NOTE
                 self._list_tasks()
             elif cmd == "target":
                 if self.progress is not None:
@@ -753,10 +766,27 @@ class Computer:
                     self.log("Flight Computer: a step by hand not done, the task had moved on")
                     continue
                 self._refused = self._taken = None  # told of the task as it stood
-                self.progress.step(1 if cmd == "next_point" else -1)
+                self.progress.step(1 if cmd == "next_point" else -1, xp.getDataf(self._time))
+                self._look_from_here()
                 index = self.progress.active
                 self.log(f"Flight Computer: by hand to point {index} {self.task.points[index].name!r}"
                          + (", finished" if self.progress.finished else ""))
+
+    def _look_from_here(self):
+        """A task just loaded, or a step by hand, leaves the progress with no last place. It is given the place
+        now, which takes nothing, or a line crossed before its next look (`NAV_EVERY`) would be lost."""
+        if not (xp.getDatai(self._paused) or xp.getDatai(self._replay)):
+            self.progress.update(xp.getDatad(self._lat), xp.getDatad(self._lon), xp.getDataf(self._time),
+                                 xp.getDatad(self._elevation))
+
+    def _why_not_over(self, action):
+        """Why a task asked for by an instrument (`over` in its action) is not loaded over the one in use, or "".
+        The page's picker has no such word: a click there is always done."""
+        if "over" not in action or self.task is None:
+            return ""
+        if action["over"] is not None:
+            return "" if action["over"] == self.task_rev else OTHER_NOTE
+        return BEGUN_NOTE if self.progress.started and not self.progress.finished else ""
 
     def _task_files(self):
         return taskfiles.find_files(self.tasks_folder) if self.tasks_folder else []
@@ -845,7 +875,10 @@ class Computer:
 
     def new_flight(self):
         """A new flight, or another glider: the task chosen stays, not yet started, without the last
-        flight's times. A jump on the map, or the glider put near a cloud, is the same flight."""
+        flight's times. A jump on the map, or the glider put near a cloud, is the same flight. What was asked
+        in the last flight and not yet done is not done in this one; a task picked on the page still is."""
+        self.link.new_flight()
+        self._actions = [a for a in self._actions if a["cmd"] in ("list_tasks", "load_task", "clear_task")]
         if self.progress is not None:
             self.progress = Progress(self.task)
             self._nav = None

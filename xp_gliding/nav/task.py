@@ -480,8 +480,11 @@ class Progress:
         self._drop_target()
         return True
 
-    def step(self, delta):
-        """The pilot moves the point flown to by hand: +1 or -1."""
+    def step(self, delta, t=None):
+        """The pilot moves the point flown to by hand, +1 or -1, at simulator time `t`: a start or a finish
+        by hand is timed with it. Paused since the task was loaded, `update` has given no time yet."""
+        if t is not None and math.isfinite(t):
+            self._t = t
         count = len(self.task.points)
         if delta > 0:
             if self.finished:

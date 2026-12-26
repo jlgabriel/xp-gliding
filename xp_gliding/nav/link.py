@@ -7,7 +7,8 @@ read whole at once:
   state   the readings now, one `key<TAB>value` a line, in SI units and degrees true. A reading not
           known has no line. `nav_...` is the point flown to, `target_...` the target looked at. `run`
           is another text each time the plugin starts: the revs begin again, so a task or a list kept
-          from another run is not this one's, whatever its rev.
+          from another run is not this one's, whatever its rev. `flight` is another text at each new
+          flight too, for the requests.
   task    the task loaded, one line each, its fields between tabs, "-" for a height not given:
             task     rev, metres in all, the file, the name
             remark   a remark of the file's reader
@@ -23,14 +24,19 @@ read whole at once:
             row      its number from 1, points, metres in all, the file, the name
             bad      the file, why it offers no task
 
-What the instrument asks for is one line, words between tabs (`parse_request`):
+What the instrument asks for is one line, words between tabs. The first word is the `flight` it read last:
+a request of another flight, or of another run of the plugin, is not done, as the pilot asked it of what
+was on the screen then. After it, the request (`parse_request`):
   target +1|-1        look at the next or the previous target; the task's progress stays
   follow              look at the point flown to again
   step +1|-1          move the point flown to, by hand
   step +1|-1 REV AT   the same, only if the task still has that rev and stands at that point (AT: its
                       index, or `nav_count` once finished): what the pilot confirmed may be over by now
   list                read the tasks folder again
-  load ROW REV        load that row of the list with that rev
+  load ROW REV        load that row of the list with that rev; not done if a task is being flown, begun and
+                      not finished: the pilot may have asked before it began
+  load ROW REV OVER   the same, confirmed by the pilot: done over the task with rev OVER, begun or not, and
+                      over no other
   clear [REV]         no task; its file stays. With REV, only if the task loaded still has that rev
   polar KG TURN V S V S ...   the glider's polar (level flight at sea level at that mass: km/h and m/s;
                       TURN: what a turn adds at 90 km/h), used where the plugin has none of its own
@@ -153,9 +159,9 @@ def parse_request(text):
             return word, (int(args[0]),)
         if word == "step" and len(args) == 3 and args[0] in ("+1", "-1"):
             return word, (int(args[0]), int(args[1]), int(args[2]))
-        if word == "load" and len(args) == 2:
-            row, rev = int(args[0]), int(args[1])
-            return (word, (row, rev)) if row >= 1 else None
+        if word == "load" and len(args) in (2, 3):
+            numbers = tuple(int(v) for v in args)
+            return (word, numbers) if numbers[0] >= 1 else None
         if word == "polar":
             return _polar([float(v) for v in args])
     except ValueError:

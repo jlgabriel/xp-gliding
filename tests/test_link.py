@@ -33,8 +33,9 @@ class Cockpit:
         assert read(refcon, out, 0, size) == size == len(out)
         return bytes(out).decode("utf-8")
 
-    def do(self, *words):
-        sent = list("\t".join(str(w) for w in words).encode("utf-8"))
+    def do(self, *words, flight=None):
+        """A request, of the flight now or of the one given."""
+        sent = list("\t".join(str(w) for w in (flight or self.pi.computer.link.flight, *words)).encode("utf-8"))
         self.xp.accessors["xp_gliding/link/do"][1](None, sent, 0, len(sent))
 
     def fly(self, ticks=4, ask=True):
@@ -278,6 +279,104 @@ def test_each_start_of_the_plugin_has_its_own_name(cockpit):
     state = cockpit.fly()
     assert state["run"] == cockpit.pi.computer.link.run == cockpit.fly()["run"]
     assert state["run"].startswith("r")  # never read as a number
+    assert state["flight"].startswith(state["run"] + ".")
+
+
+POLAR = ("polar", 500, 0.5, 80, 1, 90, 1.1, 100, 1.3, 110, 1.6)
+
+
+@pytest.mark.parametrize("words", [("step", "+1"), ("clear",), ("target", "+1"), POLAR])
+def test_what_was_asked_in_the_last_flight_is_not_done_in_this_one(cockpit, words):
+    before = load(cockpit)
+    cockpit.pi.hud.vario.polar = None
+    cockpit.do(*words)  # waiting for the next tick when the new flight comes
+    cockpit.pi.XPluginReceiveMessage(0, cockpit.xp.MSG_AIRPORT_LOADED, 0)
+    cockpit.pi.hud.vario.polar = None
+    cockpit.do(*words, flight=before["flight"])  # and one from a screen that has not read the new one yet
+    state = cockpit.fly()
+    assert state["flight"] != before["flight"] and state["run"] == before["run"]
+    assert (state["nav_index"], state["target_index"], state["task_rev"]) == ("0", "0", before["task_rev"])
+    assert cockpit.pi.hud.vario.polar is None
+    cockpit.do(*words)
+    cockpit.fly()
+    assert (cockpit.pi.computer.task is None or cockpit.pi.computer.progress.active == 1
+            or cockpit.pi.computer.progress.target_index() == 1 or cockpit.pi.hud.vario.polar is not None)
+
+
+def test_of_the_pages_requests_a_new_flight_keeps_only_the_choice_of_a_task(cockpit):
+    load(cockpit)
+    computer = cockpit.pi.computer
+    computer._actions = [{"cmd": "next_point"}, {"cmd": "target", "delta": 1}, {"cmd": "clear_task"}]
+    cockpit.pi.XPluginReceiveMessage(0, cockpit.xp.MSG_AIRPORT_LOADED, 0)
+    assert computer._actions == [{"cmd": "clear_task"}]
+
+
+def test_a_task_being_flown_is_replaced_only_when_that_was_confirmed(cockpit):
+    def note():
+        return cockpit.read("tasks").splitlines()[0].split("\t")[3]
+    before = on_the_first_leg(cockpit)
+    rev, tasks_rev = int(before["task_rev"]), before["tasks_rev"]
+    cockpit.do("load", 1, tasks_rev)  # asked before the start was taken
+    state = cockpit.fly()
+    assert (state["task_rev"], state["nav_index"]) == (str(rev), "1") and "just begun" in note()
+    cockpit.do("load", 1, state["tasks_rev"], rev + 1)  # confirmed over another task
+    state = cockpit.fly()
+    assert (state["task_rev"], state["nav_index"]) == (str(rev), "1") and "changed" in note()
+    cockpit.do("load", 1, state["tasks_rev"], rev)
+    state = cockpit.fly()
+    assert (state["task_rev"], state["nav_index"]) == (str(rev + 1), "0") and note() == "-"
+    for _ in range(4):
+        cockpit.do("step", "+1")
+    state = cockpit.fly()
+    assert state["nav_finished"] == "1"
+    cockpit.do("load", 1, state["tasks_rev"])  # flown: nothing to lose
+    assert cockpit.fly()["nav_index"] == "0"
+
+
+@pytest.mark.parametrize("ticks", [1, 2])
+def test_a_start_crossed_just_before_a_task_is_loaded_over_it_counts(cockpit, ticks):
+    """The progress looks at the place every second tick: a crossing between two looks is seen before the load."""
+    load(cockpit)
+    computer = cockpit.pi.computer
+    start, first = computer.task.points[:2]
+    way = bearing_deg(start.lat, start.lon, first.lat, first.lon)
+    place(cockpit, *destination(start.lat, start.lon, way + 180, 2), 2000.0)
+    cockpit.fly(ticks)
+    assert not computer.progress.started
+    place(cockpit, *destination(start.lat, start.lon, way, 1), 2000.0)
+    cockpit.do("load", 1, computer.tasks_rev)
+    assert cockpit.fly(1) is not None and computer.progress.taken == [(0, "line")]
+
+
+@pytest.mark.parametrize("ticks", [1, 2])
+@pytest.mark.parametrize("words", ["load", "step"])
+def test_a_line_crossed_just_after_a_task_is_loaded_or_stepped_back_counts(cockpit, ticks, words):
+    """The new progress knows where the glider is from that moment, not from its next look on."""
+    load(cockpit)
+    computer = cockpit.pi.computer
+    start, first = computer.task.points[:2]
+    way = bearing_deg(start.lat, start.lon, first.lat, first.lon)
+    place(cockpit, *destination(start.lat, start.lon, way + 180, 2), 2000.0)
+    if words == "step":
+        cockpit.do("step", "+1")
+    cockpit.fly(ticks)
+    cockpit.do(*(("load", 1, computer.tasks_rev) if words == "load" else ("step", "-1")))
+    cockpit.fly(1)
+    assert not computer.progress.started
+    place(cockpit, *destination(start.lat, start.lon, way, 1), 2000.0)
+    cockpit.fly(2)
+    assert computer.progress.taken[-1] == (0, "line")
+
+
+def test_a_start_by_hand_while_paused_is_timed(cockpit):
+    cockpit.data["sim/time/paused"] = 1
+    load(cockpit)
+    cockpit.do("step", "+1")
+    assert cockpit.fly(2)["nav_started"] == "1"
+    begun = cockpit.pi.computer.progress.start_t
+    assert begun == pytest.approx(cockpit.data["sim/time/total_running_time_sec"], abs=0.21)
+    cockpit.data["sim/time/paused"] = 0
+    assert float(cockpit.fly(40)["nav_task_s"]) == pytest.approx(4.0, abs=0.41)
 
 
 @pytest.mark.parametrize("message", ["MSG_PLANE_LOADED", "MSG_AIRPORT_LOADED"])
@@ -314,7 +413,7 @@ def test_what_is_not_known_has_no_line_and_zero_has_one():
 
 
 @pytest.mark.parametrize("text", ["", "go", "target", "target\t2", "target\t1", "step\t+2", "load\t1", "load\t0\t1",
-                                  "load\ta\t1", "list\t1", "follow\t1", "clear\ta", "step\t+1\t1", "step\t+1\t1\ta", "polar", "polar\t500\t1\t80\t1",
+                                  "load\ta\t1", "load\t1\t2\ta", "load\t1\t2\t3\t4", "list\t1", "follow\t1", "clear\ta", "step\t+1\t1", "step\t+1\t1\ta", "polar", "polar\t500\t1\t80\t1",
                                   "polar\t500\t1\t80\t1\t90\t1\t85\t1\t100\t2",  # speeds that go back
                                   "polar\t500\t1\t80\t4\t90\t3\t100\t2\t110\t1",  # nothing past its least sink
                                   "polar\t0\t1\t80\t1\t90\t2\t100\t3\t110\t4", "polar\t500\tnan\t80\t1\t90\t2\t100\t3\t110\t4"])
@@ -325,6 +424,7 @@ def test_what_is_no_request_is_refused(text):
 def test_the_requests():
     assert link.parse_request("target\t-1") == ("target", (-1,))
     assert link.parse_request("load\t3\t12") == ("load", (3, 12))
+    assert link.parse_request("load\t3\t12\t2") == ("load", (3, 12, 2))
     assert link.parse_request("step\t+1\t4\t2") == ("step", (1, 4, 2)) and link.parse_request("step\t-1") == ("step", (-1,))
     assert link.parse_request("clear") == ("clear", ()) and link.parse_request("clear\t4") == ("clear", (4,))
     word, (table, mass, turn) = link.parse_request("polar\t500\t0.5\t80\t1\t90\t1.1\t100\t1.3\t110\t1.6")

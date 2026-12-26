@@ -22,7 +22,7 @@ import traceback
 
 import xp
 
-VERSION = 2
+VERSION = 3
 ASK_S = 3.0  # real time, so that a pause does not end it
 MAX_REQUESTS, MAX_REQUEST_BYTES = 20, 2000
 TEXTS = ("state", "task", "tasks")
@@ -33,6 +33,7 @@ class Link:
         self.log = log
         self.seq = 0
         self.run = "r" + os.urandom(4).hex()  # this start of the plugin (`nav/link.py`)
+        self._flights = 0
         self.requests = []  # texts written, done by the computer's next tick
         self._asked_at = None
         self._bytes = dict.fromkeys(TEXTS, b"")
@@ -50,6 +51,14 @@ class Link:
         for ref in self._refs:
             xp.unregisterDataAccessor(ref)
         self._refs = []
+
+    @property
+    def flight(self):
+        """This flight of this start of the plugin: what is asked for another one is not done."""
+        return f"{self.run}.{self._flights}"
+
+    def new_flight(self):
+        self._flights += 1
 
     def asked(self):
         """Is an instrument there, asking for the readings?"""
