@@ -151,6 +151,7 @@ NO_TASK = '{"rev":%d,"name":null}'
 # The target's readings that come from where the glider is, with no such place: unknown
 NO_PREDICTION = dict.fromkeys(("dh_m", "req_ld", "ddh_m", "ttg_s", "glide_ias_ms", "needs", "under"))
 REFUSED_S = 15.0  # simulator time a refused start, turn point or finish is told of
+TAKEN_S = 8.0  # and one taken by flying
 GONE_NOTE = "That task is no longer in its file as listed: pick it again."
 
 
@@ -180,6 +181,7 @@ class Computer:
         self.link = Link(log)
         self._rows = []  # the link's list of tasks: (file, index, key) of each row
         self._refused = None  # (simulator time, "index why") of the last refusal, for the link
+        self._taken = None  # (simulator time, index) of the last point taken by flying, for the link
         self.open_failures = 0  # tries in a row that did not open the window
         self._open_after = 0.0  # no try before this (time.monotonic)
         self.loaded = 0  # 1 once the window's page has loaded
@@ -404,9 +406,10 @@ class Computer:
 
     def _publish(self, values):
         link = self.link
-        extra = []
-        if self._refused is not None and 0.0 <= values["t"] - self._refused[0] <= REFUSED_S:
-            extra.append(("refused", self._refused[1]))
+        extra = [("run", link.run)]
+        for key, told, seconds in (("refused", self._refused, REFUSED_S), ("taken", self._taken, TAKEN_S)):
+            if told is not None and 0.0 <= values["t"] - told[0] <= seconds:
+                extra.append((key, told[1]))
         link.seq += 1
         link.put("state", link_text.state_text(values, link.seq, extra))
 
@@ -423,7 +426,11 @@ class Computer:
             elif word == "target":
                 self._actions.append({"cmd": "target", "delta": args[0]})
             elif word == "step":
-                self._actions.append({"cmd": "next_point" if args[0] > 0 else "prev_point"})
+                self._actions.append({"cmd": "next_point" if args[0] > 0 else "prev_point", "only_at": args[1:]})
+            elif word == "clear":
+                self._actions.append({"cmd": "clear_task", "only_rev": args[0] if args else None})
+            elif word == "follow":
+                self._actions.append({"cmd": "follow"})
             elif word == "load":
                 row, rev = args
                 if rev == self.tasks_rev and row <= len(self._rows):
@@ -432,7 +439,7 @@ class Computer:
                 else:  # chosen from a list that is no longer this one
                     self._actions.append({"cmd": "list_tasks", "note": GONE_NOTE})
             else:
-                self._actions.append({"cmd": "list_tasks" if word == "list" else "clear_task"})
+                self._actions.append({"cmd": "list_tasks"})
 
     def _use_polar(self, table, mass_kg, turn_k_ms):
         """The instrument's polar for its glider, where we measured none: with it the final glide, and
@@ -694,6 +701,7 @@ class Computer:
     def _log_taken(self):
         index, how = self.progress.taken[-1]
         self._refused = None  # taken now: no longer worth telling
+        self._taken = (xp.getDataf(self._time), index)
         name = self.task.points[index].name
         if self.progress.finished:
             what = "finish"
@@ -726,14 +734,25 @@ class Computer:
             elif cmd == "target":
                 if self.progress is not None:
                     self.progress.browse(action["delta"])
+            elif cmd == "follow":
+                if self.progress is not None:
+                    self.progress.follow()
             elif cmd == "clear_task":
-                if self.task is not None:
+                if self.task is not None and action.get("only_rev") in (None, self.task_rev):
                     self._set_task(None)
                     self.settings.computer_task = ""
                     self.settings.computer_task_key = ""
                     self.on_settings_changed()
                     self.log("Flight Computer: task cleared")
+                    self._list_tasks()  # none of its rows is loaded any more
             elif self.progress is not None:
+                # Asked for where the task stood on the instrument: a point taken by flying meanwhile, in
+                # this same tick even, is not followed by another.
+                only_at = action.get("only_at")
+                if only_at and tuple(only_at) != (self.task_rev, self.progress.at()):
+                    self.log("Flight Computer: a step by hand not done, the task had moved on")
+                    continue
+                self._refused = self._taken = None  # told of the task as it stood
                 self.progress.step(1 if cmd == "next_point" else -1)
                 index = self.progress.active
                 self.log(f"Flight Computer: by hand to point {index} {self.task.points[index].name!r}"
@@ -820,9 +839,17 @@ class Computer:
         self.task_rev += 1
         self._task_json = task.to_json(self.task_rev) if task is not None else NO_TASK % self.task_rev
         self._nav = None
-        self._refused = None
+        self._refused = self._taken = None
         self.nav_index = -1
         self.link.put("task", link_text.task_text(task, self.task_rev))
+
+    def new_flight(self):
+        """A new flight, or another glider: the task chosen stays, not yet started, without the last
+        flight's times. A jump on the map, or the glider put near a cloud, is the same flight."""
+        if self.progress is not None:
+            self.progress = Progress(self.task)
+            self._nav = None
+            self._refused = self._taken = None
 
     # --- the snapshot ---------------------------------------------------------------
 

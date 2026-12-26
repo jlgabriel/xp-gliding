@@ -2681,7 +2681,7 @@ def test_the_maccready_commands_step_it_within_its_limits_and_save_it(plugin):
     for _ in range(20):
         handler(up, 2, refcon)  # the release (xp.CommandEnd) does nothing
         handler(up, xp.CommandBegin, refcon)
-    assert pi.settings.maccready_ms == 5.0
+    assert pi.settings.maccready_ms == 7.5
     handler, refcon = xp.handlers[down]
     for _ in range(20):
         handler(down, xp.CommandBegin, refcon)

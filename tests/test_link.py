@@ -219,6 +219,89 @@ def test_a_refused_point_is_told_for_a_while(cockpit):
     assert "refused" not in cockpit.fly()
 
 
+def test_a_step_confirmed_for_a_point_is_done_only_there(cockpit):
+    state = on_the_first_leg(cockpit)
+    rev = state["task_rev"]
+    for words in (("+1", rev, 0), ("+1", int(rev) + 1, 1), ("-1", rev, 2)):
+        cockpit.do("step", *words)
+        assert cockpit.fly()["nav_index"] == "1"
+    cockpit.do("step", "+1", rev, 1)
+    cockpit.do("step", "+1", rev, 1)  # the same touch twice moves it once
+    assert cockpit.fly()["nav_index"] == "2"
+    cockpit.do("step", "+1")
+    cockpit.do("step", "+1")
+    assert cockpit.fly()["nav_finished"] == "1"
+    cockpit.do("step", "-1", rev, 3)
+    assert cockpit.fly()["nav_finished"] == "1"
+    cockpit.do("step", "-1", rev, 4)  # finished: the number of points
+    assert cockpit.fly()["nav_finished"] == "0"
+
+
+def test_looking_back_at_the_point_flown_to_from_anywhere(cockpit):
+    on_the_first_leg(cockpit)
+    for look, label in ((("+1", "+1"), "F"), (("-1",), "T")):
+        for way in look:
+            cockpit.do("target", way)
+        assert cockpit.fly()["target_label"] == label
+        cockpit.do("follow")
+        assert cockpit.fly()["target_label"] == "1"
+
+
+def test_unloading_a_task_that_is_no_longer_the_one_seen_does_nothing(cockpit):
+    rev = load(cockpit)["task_rev"]
+    cockpit.do("clear", int(rev) - 1)
+    assert cockpit.fly()["nav_index"] == "0"
+    cockpit.do("clear", rev)
+    assert "nav_index" not in cockpit.fly()
+    assert cockpit.read("tasks").splitlines()[0].split("\t")[2] == "0"  # and no row is the loaded one
+
+
+def test_a_point_taken_by_flying_is_told_for_a_while_and_not_after_a_step(cockpit):
+    def take():
+        p = cockpit.pi.computer.task.points[1]
+        place(cockpit, *destination(p.lat, p.lon, 180, 600), 2000.0)
+        cockpit.fly()
+        place(cockpit, *destination(p.lat, p.lon, 180, 480), 2000.0)
+        cockpit.pi.computer.progress._last = None  # flown there, not put
+        return cockpit.fly()
+    assert "taken" not in on_the_first_leg(cockpit)  # by hand
+    state = take()
+    assert (state["taken"], state["nav_index"]) == ("1", "2")
+    cockpit.do("step", "-1")
+    assert "taken" not in cockpit.fly()
+    assert take()["taken"] == "1"
+    cockpit.data["sim/time/total_running_time_sec"] += 20.0
+    assert "taken" not in cockpit.fly()
+
+
+def test_each_start_of_the_plugin_has_its_own_name(cockpit):
+    state = cockpit.fly()
+    assert state["run"] == cockpit.pi.computer.link.run == cockpit.fly()["run"]
+    assert state["run"].startswith("r")  # never read as a number
+
+
+@pytest.mark.parametrize("message", ["MSG_PLANE_LOADED", "MSG_AIRPORT_LOADED"])
+def test_a_new_flight_keeps_the_task_and_begins_it_again(cockpit, message):
+    rev = load(cockpit)["task_rev"]
+    for _ in range(4):
+        cockpit.do("step", "+1")
+    assert cockpit.fly()["nav_finished"] == "1"
+    cockpit.pi.XPluginReceiveMessage(0, getattr(cockpit.xp, message), 0)
+    state = cockpit.fly()
+    assert (state["task_rev"], state["nav_index"], state["nav_started"], state["nav_finished"]) == (rev, "0", "0", "0")
+    assert "nav_task_s" not in state
+
+
+def test_a_jump_or_a_place_near_a_cloud_is_the_same_flight(cockpit, monkeypatch):
+    on_the_first_leg(cockpit)
+    cockpit.pi.hud.reset_instruments()
+    assert cockpit.fly()["nav_index"] == "1"
+    cockpit.pi.placing = True
+    monkeypatch.setattr(cockpit.pi, "just_placed", lambda now: True)
+    cockpit.pi.XPluginReceiveMessage(0, cockpit.xp.MSG_AIRPORT_LOADED, 0)
+    assert cockpit.fly()["nav_index"] == "1"
+
+
 # --- the texts ----------------------------------------------------------------------------
 
 
@@ -231,7 +314,7 @@ def test_what_is_not_known_has_no_line_and_zero_has_one():
 
 
 @pytest.mark.parametrize("text", ["", "go", "target", "target\t2", "target\t1", "step\t+2", "load\t1", "load\t0\t1",
-                                  "load\ta\t1", "list\t1", "polar", "polar\t500\t1\t80\t1",
+                                  "load\ta\t1", "list\t1", "follow\t1", "clear\ta", "step\t+1\t1", "step\t+1\t1\ta", "polar", "polar\t500\t1\t80\t1",
                                   "polar\t500\t1\t80\t1\t90\t1\t85\t1\t100\t2",  # speeds that go back
                                   "polar\t500\t1\t80\t4\t90\t3\t100\t2\t110\t1",  # nothing past its least sink
                                   "polar\t0\t1\t80\t1\t90\t2\t100\t3\t110\t4", "polar\t500\tnan\t80\t1\t90\t2\t100\t3\t110\t4"])
@@ -242,6 +325,8 @@ def test_what_is_no_request_is_refused(text):
 def test_the_requests():
     assert link.parse_request("target\t-1") == ("target", (-1,))
     assert link.parse_request("load\t3\t12") == ("load", (3, 12))
+    assert link.parse_request("step\t+1\t4\t2") == ("step", (1, 4, 2)) and link.parse_request("step\t-1") == ("step", (-1,))
+    assert link.parse_request("clear") == ("clear", ()) and link.parse_request("clear\t4") == ("clear", (4,))
     word, (table, mass, turn) = link.parse_request("polar\t500\t0.5\t80\t1\t90\t1.1\t100\t1.3\t110\t1.6")
     assert word == "polar" and table[0] == (80.0, 1.0) and (mass, turn) == (500.0, 0.5)
 

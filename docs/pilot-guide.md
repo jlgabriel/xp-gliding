@@ -185,7 +185,7 @@ The TASK tab shows the task's points, each with the length of the leg to it; the
 - **the start** when you leave its zone, or cross its line going the way of the first leg; crossing it again before the first turn point starts the task again;
 - **each turn point and the finish** when you enter their zones.
 
-*Prev* and *Next* step back and forward by hand, for a point you want to skip or one taken by mistake; *Clear* unloads the task. A point you step back to stays the one you fly to until you leave its zone and enter it again. A move on X-Plane's map, *Put me near a cloud* or a new flight does not take any point or cross any line, even when it puts you inside a zone: fly out and back in.
+*Prev* and *Next* step back and forward by hand, for a point you want to skip or one taken by mistake; *Clear* unloads the task. A point you step back to stays the one you fly to until you leave its zone and enter it again. A move on X-Plane's map, *Put me near a cloud* or a new flight does not take any point or cross any line, even when it puts you inside a zone: fly out and back in. A new flight, or another glider, keeps the task and begins it again, not yet started and without the last flight's times.
 
 The zones are those the file gives (`ObsZone` lines). A point the file gives no zone gets the plugin's: a start line 2 km long across the first leg, and a 500 m cylinder at each turn point and at the finish. The task is shown and followed, not scored: start opening times, task times and assigned areas in the file are not used, and with several starts (`STARTS=`) only the task's own one is.
 
@@ -329,7 +329,7 @@ Smooth lift in bands in the lee of a ridge, with the wind across it, flown strai
 | Soaring HUD, Flight Computer, Glide Computer, None | The instrument shown, at most one: the *Soaring HUD* is the default. Each command turns its instrument on or off, and turning one on turns the others off. Both computers are greyed out without X-Plane 12.4.4 and XPPython3 4.8.0 | `xp_gliding/hud/toggle`, `xp_gliding/computer/toggle`, `xp_gliding/glide_computer/toggle` |
 | Units | For both instruments: metric (m/s, m and km/h, the default) or aviation (knots, feet and nautical miles). The wind is in knots with both | |
 | Speed unit | The speeds' unit in both instruments (`STF`, and `IAS`, `GS`, `VMG` and `tSpd` on the computers): as *Units* says (the default), or km/h or knots whatever *Units* is, to read as your glider's airspeed indicator does: the ASK 21's is in km/h, the ASG29's in knots | |
-| MacCready | The setting for the [speed to fly](#speed-to-fly) on the HUD and the computers, and for the Glide Computer's `DDH` and `TTG`, 0 to 5 m/s (0 to 10 kt); 1 m/s at first. The commands step it 0.5 m/s, about 1 kt, for keys or buttons; it is saved | `xp_gliding/maccready/up`, `xp_gliding/maccready/down` |
+| MacCready | The setting for the [speed to fly](#speed-to-fly) on the HUD and the computers, and for the Glide Computer's `DDH` and `TTG`, 0 to 5 m/s (0 to 10 kt) in the menu and up to 7.5 m/s with the commands; 1 m/s at first. The commands step it 0.5 m/s, about 1 kt, for keys or buttons; it is saved | `xp_gliding/maccready/up`, `xp_gliding/maccready/down` |
 | X-Plane's audio vario | X-Plane's own audio vario on or off: the same switch as the AUDIO on the ASK 21's panel, for gliders without one. The tick follows the panel's switch. X-Plane's setting, not saved by the plugin | `xp_gliding/audio_vario/toggle` |
 
 **Aerotow ›**

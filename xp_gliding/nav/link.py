@@ -5,7 +5,9 @@ one that cannot be worked out would read the same. So the link (`adapter/link.py
 read whole at once:
 
   state   the readings now, one `key<TAB>value` a line, in SI units and degrees true. A reading not
-          known has no line. `nav_...` is the point flown to, `target_...` the target looked at.
+          known has no line. `nav_...` is the point flown to, `target_...` the target looked at. `run`
+          is another text each time the plugin starts: the revs begin again, so a task or a list kept
+          from another run is not this one's, whatever its rev.
   task    the task loaded, one line each, its fields between tabs, "-" for a height not given:
             task     rev, metres in all, the file, the name
             remark   a remark of the file's reader
@@ -23,10 +25,13 @@ read whole at once:
 
 What the instrument asks for is one line, words between tabs (`parse_request`):
   target +1|-1        look at the next or the previous target; the task's progress stays
+  follow              look at the point flown to again
   step +1|-1          move the point flown to, by hand
+  step +1|-1 REV AT   the same, only if the task still has that rev and stands at that point (AT: its
+                      index, or `nav_count` once finished): what the pilot confirmed may be over by now
   list                read the tasks folder again
   load ROW REV        load that row of the list with that rev
-  clear               no task; its file stays
+  clear [REV]         no task; its file stays. With REV, only if the task loaded still has that rev
   polar KG TURN V S V S ...   the glider's polar (level flight at sea level at that mass: km/h and m/s;
                       TURN: what a turn adds at 90 km/h), used where the plugin has none of its own
 
@@ -140,10 +145,14 @@ def parse_request(text):
     words = text.strip().split("\t")
     word, args = words[0], words[1:]
     try:
-        if word in ("list", "clear") and not args:
+        if word in ("list", "clear", "follow") and not args:
             return word, ()
+        if word == "clear" and len(args) == 1:
+            return word, (int(args[0]),)
         if word in ("target", "step") and len(args) == 1 and args[0] in ("+1", "-1"):
             return word, (int(args[0]),)
+        if word == "step" and len(args) == 3 and args[0] in ("+1", "-1"):
+            return word, (int(args[0]), int(args[1]), int(args[2]))
         if word == "load" and len(args) == 2:
             row, rev = int(args[0]), int(args[1])
             return (word, (row, rev)) if row >= 1 else None

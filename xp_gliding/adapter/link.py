@@ -1,7 +1,8 @@
 """The link to an instrument in the cockpit, such as XP-Soar: the task, its progress and the final glide
 through datarefs, with no window of the plugin's open.
 
-  xp_gliding/link/version   1; there while the plugin runs
+  xp_gliding/link/version   VERSION; there while the plugin runs. It changes when an instrument made for the one before
+                            would no longer be understood, or would misread
   xp_gliding/link/ask       write any number, at least every ASK_S seconds, and the computers' work
                             goes on for the instrument, whatever the Instruments menu has chosen
   xp_gliding/link/seq       changes with each state made (5 a second), to see it is alive
@@ -15,12 +16,13 @@ The texts are `nav/link.py`'s. A read with no buffer gives the length, as X-Plan
 has its own dataref, `xp_gliding/maccready_ms`: one setting for all the instruments.
 """
 
+import os
 import time
 import traceback
 
 import xp
 
-VERSION = 1
+VERSION = 2
 ASK_S = 3.0  # real time, so that a pause does not end it
 MAX_REQUESTS, MAX_REQUEST_BYTES = 20, 2000
 TEXTS = ("state", "task", "tasks")
@@ -30,6 +32,7 @@ class Link:
     def __init__(self, log):
         self.log = log
         self.seq = 0
+        self.run = "r" + os.urandom(4).hex()  # this start of the plugin (`nav/link.py`)
         self.requests = []  # texts written, done by the computer's next tick
         self._asked_at = None
         self._bytes = dict.fromkeys(TEXTS, b"")

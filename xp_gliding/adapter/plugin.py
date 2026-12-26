@@ -67,7 +67,7 @@ Commands (also in the menu):
                                (not in the menu)
   xp_gliding/clouds/style/next  the next cloud style, as the Cloud style submenu would choose
                                it: for a key, to compare styles (not in the menu)
-  xp_gliding/maccready/up, down  the MacCready setting 0.5 m/s (about 1 kt) up or down, 0 to 5 m/s,
+  xp_gliding/maccready/up, down  the MacCready setting 0.5 m/s (about 1 kt) up or down, 0 to 7.5 m/s,
                                for the HUD's speed to fly (the Instrument submenu's MacCready too)
 
 Our tug pilot (`tug.py`, the Tow route submenu, X-Plane's own tug when it says so), the tug's wake
@@ -1163,6 +1163,7 @@ class PythonInterface:
         if new_flight and not own_move:  # the glider put near a cloud is the same flight
             self.oxygen_off()
             self.forget_wave_terrain()
+            self.computer.new_flight()
         if new_flight and not self.tow_failed:
             # A new flight, or the same one restarted near where a tow ended: no rope carried over.
             try:

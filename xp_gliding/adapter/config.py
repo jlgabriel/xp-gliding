@@ -155,7 +155,7 @@ LIMITS = {
     "tow_release_m": (100.0, 3000.0),
     "tow_wake_share": (0.0, 1.0),
     "roll_gain": (0.0, 10.0),
-    "maccready_ms": (0.0, 5.0),
+    "maccready_ms": (0.0, 7.5),  # as far as B21's knob in the ASG29 goes, which XP-Soar gives us
     "wave_ms": (0.0, 6.0),
     "winch_cable_m": (0.0, 3000.0),
     "xpsky_level": (0, 3),

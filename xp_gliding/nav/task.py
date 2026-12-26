@@ -352,6 +352,11 @@ class Progress:
         self.finish_t = None  # and the finish
         self._target = None  # None: the point flown to; TAKEOFF; or the index of a later point
 
+    def at(self):
+        """Where the task stands, for a request that holds only there: the point flown to, or the
+        number of points once finished."""
+        return len(self.task.points) if self.finished else self.active
+
     def forget_place(self):
         self._lines = {}
         self._in = None
@@ -525,6 +530,10 @@ class Progress:
         at = choices.index(self.target_index())
         index = choices[min(max(at + delta, 0), len(choices) - 1)]
         self._target = None if index == self.active else index
+
+    def follow(self):
+        """The target is the point flown to again."""
+        self._target = None
 
     def label(self, index):
         """The map's and the header's short name: T takeoff, S start, F finish, the turn points 1..n."""
