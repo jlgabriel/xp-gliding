@@ -806,7 +806,7 @@ class Computer:
                                            "points": len(taskdef.points),
                                            "total_m": round(Task(taskdef).total_m, 1)})
                 if not found.tasks:
-                    entry["error"] = "no tasks in this file"
+                    entry["error"] = found.refused or "no tasks in this file"
             files.append(entry)
         current = None
         if self.task is not None:  # the task loaded, as this list has it: maybe moved, maybe gone

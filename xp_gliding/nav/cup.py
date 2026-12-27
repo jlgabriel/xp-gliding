@@ -109,6 +109,7 @@ class CupFile:
         self.waypoints = {}  # name -> Waypoint, in the file's order
         self.tasks = []  # [TaskDef]
         self.notes = []  # "line N: what was skipped and why"
+        self.refused = ""  # why a file that holds one task (a PLN) gives none: for the pilot, not only the log
 
     def note(self, line_no, text):
         self.notes.append(f"line {line_no}: {text}")

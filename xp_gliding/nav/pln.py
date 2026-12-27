@@ -166,37 +166,46 @@ def _text(element, tag):
     return (found.text or "").strip() if found is not None else ""
 
 
+def _refuse(plan, why):
+    """No task from this plan: the reason in the notes, for the log, and by itself, for the pilot."""
+    plan.notes.append(why)
+    plan.refused = why
+
+
 def parse(data):
-    """A PLN file's bytes to a CupFile with its task. Never raises on what the file holds."""
+    """A PLN file's bytes to a CupFile with its task, or with why it has none in `refused`. Never raises on
+    what the file holds."""
     plan = CupFile()
     if len(data) > MAX_BYTES:
-        plan.notes.append("not read: too big for a flight plan")
+        _refuse(plan, "not read: too big for a flight plan")
         return plan
     head = data[:4096].lower()
     if b"<!doctype" in head or b"<!entity" in head:  # a flight plan has neither; entities can bloat
-        plan.notes.append("not read: it declares a DOCTYPE or entities, which a flight plan has not")
+        _refuse(plan, "not read: it declares a DOCTYPE or entities, which a flight plan has not")
         return plan
     try:
         root = ET.fromstring(data)
     except (ET.ParseError, ValueError, LookupError) as exc:
         # ValueError: an encoding expat does not read (GBK, Shift_JIS, UTF-32); LookupError: one
         # Python does not know. Neither is a ParseError, and raised they stopped the computer.
-        plan.notes.append(f"not read: not XML ({exc})")
+        _refuse(plan, f"not read: not XML ({exc})")
         return plan
     fp = root if root.tag == "FlightPlan.FlightPlan" else root.find("FlightPlan.FlightPlan")
     if fp is None:
-        plan.notes.append("not read: no FlightPlan.FlightPlan in it")
+        _refuse(plan, "not read: no FlightPlan.FlightPlan in it")
         return plan
     title = _text(fp, "Title")
     airports = {_text(fp, "DepartureID").upper(), _text(fp, "DestinationID").upper()} - {""}
-    entries = []  # (Waypoint, NameCode)
+    entries = []  # (Waypoint, NameCode); None for the Waypoint if its place is not understood
     for n, element in enumerate(fp.findall("ATCWaypoint"), start=1):
         raw = element.get("id", "")
-        place = parse_position(_text(element, "WorldPosition"))
-        if place is None:
-            plan.notes.append(f"waypoint {n} ({raw!r}) skipped: its WorldPosition is not understood")
-            continue
         code = decode_name(raw)
+        code.name = code.name or f"WP {n}"
+        place = parse_position(_text(element, "WorldPosition"))
+        if place is None:  # it keeps its place in the list, or the start and the finish could be others
+            plan.notes.append(f"waypoint {n} ({raw!r}): its WorldPosition is not understood")
+            entries.append((None, code))
+            continue
         ident = _text(element, "ICAO/ICAOIdent")
         is_airport = _text(element, "ATCWaypointType").lower() == "airport" or ident.upper() in airports
         if code.elev_ft is not None:
@@ -207,8 +216,7 @@ def parse(data):
             elev_m = place[2] * FT_M  # the planner's help: a user waypoint's is not to be trusted; 0 is no height
         else:
             elev_m = None
-        wp = Waypoint(code.name or raw.strip() or f"WP {n}", place[0], place[1], elev_m,
-                      ident if is_airport else "", 5 if is_airport else 1)
+        wp = Waypoint(code.name, place[0], place[1], elev_m, ident if is_airport else "", 5 if is_airport else 1)
         entries.append((wp, code))
     task = _task(plan, title, entries)
     if task is not None:
@@ -222,7 +230,7 @@ def parse(data):
 def _task(plan, title, entries):
     count = len(entries)
     if count < 2:
-        plan.notes.append("no task: a task needs a start and a finish")
+        _refuse(plan, "no task: a task needs a start and a finish")
         return None
     start = finish = None
     for i, (_, code) in enumerate(entries):  # in the planner's order: a later mark overrides
@@ -240,13 +248,16 @@ def _task(plan, title, entries):
     if finish is None:
         finish = count - 2 if count > 2 else count - 1
     if finish <= start:
-        plan.notes.append(f"no task: its finish (waypoint {finish + 1}) is not after its start "
-                          f"(waypoint {start + 1})")
+        _refuse(plan, f"no task: its finish (waypoint {finish + 1}) is not after its start (waypoint {start + 1})")
         return None
+    for wp, code in entries[start:finish + 1]:
+        if wp is None:  # without one of its points it would be another task, and shorter
+            _refuse(plan, f"no task: the place of {code.name!r} is not understood")
+            return None
     remarks = []
     takeoff = entries[0][0] if start > 0 else None
     landing = entries[-1][0] if finish < count - 1 else None
-    skipped = [wp.name for wp, _ in entries[1:start]] + [wp.name for wp, _ in entries[finish + 1:-1]]
+    skipped = [code.name for _, code in entries[1:start] + entries[finish + 1:-1]]
     if skipped:
         plan.notes.append("not task points, left out: " + ", ".join(repr(s) for s in skipped))
     points, zones, aat = [], {}, []

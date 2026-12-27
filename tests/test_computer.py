@@ -8,6 +8,7 @@ two instruments share one set of instruments, and that a failure stops only the 
 
 import importlib
 import json
+import re
 import sys
 import time
 
@@ -928,6 +929,22 @@ def test_a_b21_flight_plan_is_listed_loaded_and_flown_within_its_height_limits(p
     out = capsys.readouterr().out
     assert "point 1 'WP 1' not taken: too high" in out and "point 1 'WP 1' taken (zone)" in out
     assert "finish 'Finish' taken (zone)" in out
+
+
+@pytest.mark.parametrize("which", ["Flight Computer", "Glide Computer"])
+def test_a_flight_plan_with_a_damaged_point_is_listed_with_the_reason(plugin, tmp_path, which):
+    pi, xp, data = plugin
+    path = write_plan(tmp_path) / "ssc.pln"
+    head, wp1 = path.read_text(encoding="utf-8").split('id="WP 1', 1)
+    path.write_text(head + 'id="WP 1' + re.sub(r"° [\d.]+'", "° 99'", wp1, count=1), encoding="utf-8")
+    choose(xp, which)
+    tick(pi)
+    wid, window = the_window(xp)
+    call(window, "xpg_do", {"cmd": "list_tasks"})
+    tick(pi)
+    (entry,) = json.loads(call(window, "xpg_tasks"))["files"]
+    why = "no task: the place of 'WP 1' is not understood"
+    assert entry == {"file": "ssc.pln", "tasks": [], "error": why}
 
 
 def test_points_by_hand_and_clearing_the_task(plugin, tmp_path):
