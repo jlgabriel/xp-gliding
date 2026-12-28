@@ -8,6 +8,8 @@ two instruments share one set of instruments, and that a failure stops only the 
 
 import importlib
 import json
+import math
+import re
 import sys
 import time
 
@@ -930,6 +932,22 @@ def test_a_b21_flight_plan_is_listed_loaded_and_flown_within_its_height_limits(p
     assert "finish 'Finish' taken (zone)" in out
 
 
+@pytest.mark.parametrize("which", ["Flight Computer", "Glide Computer"])
+def test_a_flight_plan_with_a_damaged_point_is_listed_with_the_reason(plugin, tmp_path, which):
+    pi, xp, data = plugin
+    path = write_plan(tmp_path) / "ssc.pln"
+    head, wp1 = path.read_text(encoding="utf-8").split('id="WP 1', 1)
+    path.write_text(head + 'id="WP 1' + re.sub(r"° [\d.]+'", "° 99'", wp1, count=1), encoding="utf-8")
+    choose(xp, which)
+    tick(pi)
+    wid, window = the_window(xp)
+    call(window, "xpg_do", {"cmd": "list_tasks"})
+    tick(pi)
+    (entry,) = json.loads(call(window, "xpg_tasks"))["files"]
+    why = "no task: the place of 'WP 1' is not understood"
+    assert entry == {"file": "ssc.pln", "tasks": [], "error": why}
+
+
 def test_points_by_hand_and_clearing_the_task(plugin, tmp_path):
     pi, xp, data = plugin
     write_tasks(tmp_path)
@@ -1177,6 +1195,105 @@ def test_a_jump_straight_down_starts_the_track_and_e_over(plugin):
     assert all(climb is None or abs(climb) < 5.0 for lat, lon, m, climb in got["points"])
 
 
+def test_gusts_do_not_start_the_track_over(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Glide Computer")
+    tas = data["sim/flightmodel/position/true_airspeed"]
+    epoch, resets = None, None
+    for k in range(400):  # the airspeed 4 m/s up and down in a tenth of a second: 11 m of height in its energy
+        data["sim/time/total_running_time_sec"] += 0.1
+        data["sim/flightmodel/position/latitude"] += 2.5 / 111195.0
+        data["sim/flightmodel/position/true_airspeed"] = tas + (4.0 if k % 2 else 0.0)
+        tick(pi)
+        pi.hud.tick()
+        if k == 10:
+            epoch, resets = pi.computer.track.epoch, pi.hud.resets
+    assert pi.computer.track.epoch == epoch and pi.hud.resets == resets
+    assert pi.computer.track.count >= 39 and pi.hud.vario.te_ms == pytest.approx(0.0, abs=0.01)
+
+
+@pytest.mark.parametrize("name", ["position/psi", "position/phi", "position/true_airspeed", "position/y_agl",
+                                  "position/elevation", "position/local_vy", "weight/m_total"])
+def test_one_reading_that_is_not_a_number_does_not_stay_in_the_instruments(plugin, name):
+    pi, xp, data = plugin
+    choose(xp, "Glide Computer")
+    name = "sim/flightmodel/" + name
+    good = data[name]
+    tick(pi)
+    for k in range(100):
+        data["sim/time/total_running_time_sec"] += 0.1
+        data[name] = float("nan") if k == 50 else good
+        pi.hud.tick()
+    hud = pi.hud
+    assert not hud.failed and hud.vario.valid
+    assert all(math.isfinite(v) for v in (hud.vario.te_ms, hud.vario.netto_ms, hud.vario.average_ms, hud.aid._rate,
+                                          hud.stf.kmh, hud.top_m))
+
+
+def short_of_the_start(tmp_path, pi, xp, data, behind_m):
+    """A task loaded with the glider so many metres short of its start line, flying at it."""
+    write_tasks(tmp_path)
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    data["sim/flightmodel/position/latitude"] = START_LAT + (300.0 - behind_m) / 111195.0
+    call(window, "xpg_do", load_request(tmp_path, 0))
+    tick(pi)
+    tick(pi)
+    return window
+
+
+@pytest.mark.parametrize("ticks", [1, 2, 3])
+def test_a_start_crossed_just_before_a_pause_counts(plugin, tmp_path, ticks):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 1.5)
+    data["sim/time/total_running_time_sec"] += 0.1
+    data["sim/flightmodel/position/latitude"] += 4.0 / 111195.0
+    data["sim/time/paused"] = 1
+    for _ in range(ticks):
+        tick(pi)
+    if ticks == 1:  # and a task asked for at once in the pause finds it counted
+        pi.computer._actions.append({"cmd": "follow"})
+        tick(pi)
+    assert pi.computer.progress.taken == [(0, "line")]
+
+
+def test_a_task_loaded_in_a_pause_counts_the_start_crossed_on_going_on(plugin, tmp_path):
+    pi, xp, data = plugin
+    data["sim/time/paused"] = 1
+    short_of_the_start(tmp_path, pi, xp, data, 1.5)
+    data["sim/time/paused"] = 0
+    fly(pi, data, 0.4)
+    assert pi.computer.progress.taken == [(0, "line")]
+
+
+@pytest.mark.parametrize("clock", [0.0, 0.1])  # whether or not X-Plane's clock goes on in a pause
+def test_moved_over_the_start_in_a_pause_is_no_start(plugin, tmp_path, clock):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 5.0)
+    data["sim/time/paused"] = 1
+    for k in range(100):
+        data["sim/time/total_running_time_sec"] += clock
+        if k == 50:
+            data["sim/flightmodel/position/latitude"] += 10.0 / 111195.0
+        tick(pi)
+    data["sim/time/paused"] = 0
+    fly(pi, data, 1.0)
+    assert pi.computer.progress.taken == [] and not pi.computer.progress.started
+
+
+def test_a_pause_adds_nothing_to_the_track(plugin, tmp_path):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 100.0)
+    fly(pi, data, 2.0)
+    count = pi.computer.track.count
+    data["sim/time/paused"] = 1
+    for _ in range(40):
+        data["sim/time/total_running_time_sec"] += 0.1
+        tick(pi)
+    assert pi.computer.track.count == count
+
+
 # --- the Glide Computer ------------------------------------------------------------------------
 
 
@@ -1336,6 +1453,31 @@ def test_ttg_counts_the_climb_to_a_minimum_height_on_the_way(plugin, tmp_path):
     assert finish["needs"] == {"label": "1", "m": pytest.approx(-first["ddh_m"], abs=0.2)}
     pi.settings.maccready_ms = 0.0
     assert target_now(pi, window)["ttg_s"] is None  # no climb to count on
+
+
+def test_the_glide_needed_is_to_the_height_ddh_counts_from(plugin, tmp_path):
+    """The target's elevation, or its minimum when that is higher; DH stays over the elevation."""
+    pi, xp, data = plugin
+    write_plan(tmp_path)
+    window = load_first(pi, xp, tmp_path, "ssc.pln")
+    data["sim/flightmodel/position/elevation"] = 1400.0  # within the start's limits
+    fly(pi, data, 20.0)
+    zone, point = pi.computer.task.zones[1], pi.computer.task.points[1]
+    data["sim/flightmodel/position/elevation"] = msl = point.elev_m + 1000.0
+
+    def reads(low, elev=point.elev_m):
+        zone.min_m, point.elev_m = low, elev
+        return target_now(pi, window)
+    plain = reads(None)
+    assert plain["index"] == 1 and plain["dh_m"] == pytest.approx(1000.0, abs=0.1)
+    assert plain["req_ld"] == pytest.approx(plain["dist_m"] / 1000.0, abs=0.1)
+    assert reads(point.elev_m - 100.0)["req_ld"] == pytest.approx(plain["req_ld"], abs=0.1)  # below the ground: the ground
+    high = reads(msl - 400.0)
+    assert high["dh_m"] == pytest.approx(1000.0, abs=0.1)
+    assert high["req_ld"] == pytest.approx(high["dist_m"] / 400.0, abs=0.1)
+    assert reads(msl + 50.0)["req_ld"] is None  # above the glider: no glide gets there, as DDH below zero says
+    unknown = reads(msl - 400.0, None)
+    assert unknown["dh_m"] is None and unknown["req_ld"] == pytest.approx(high["req_ld"], abs=0.1)
 
 
 def test_a_point_passed_below_its_elevation_is_told_and_costs_no_time(plugin, tmp_path):

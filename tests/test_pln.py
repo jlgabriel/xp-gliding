@@ -4,6 +4,8 @@ the SSC Task Generator, WeSimGlide's Task Builder and B21 Task Planner write; re
 the repository. The readings were checked against B21 Task Planner itself on eleven Sim Soaring
 Club tasks (2026-11-22): the same points, places, radii, limits and elevations."""
 
+import re
+
 import pytest
 
 from xp_gliding.nav import cup, pln, taskfiles
@@ -234,7 +236,7 @@ def test_an_assigned_area_task_is_said_with_the_task():
 ])
 def test_what_is_not_a_task(data, note):
     f = pln.parse(data)
-    assert f.tasks == [] and f.notes[0].startswith(note)
+    assert f.tasks == [] and f.notes[0].startswith(note) and f.refused == f.notes[0]
 
 
 def test_a_finish_before_its_start_and_a_bad_place():
@@ -247,6 +249,56 @@ def test_a_finish_before_its_start_and_a_bad_place():
     bad = triangle().replace(b"<WorldPosition>S33", b"<WorldPosition>nowhere S33", 1)
     f = pln.parse(bad)
     assert "its WorldPosition is not understood" in f.notes[0]
+
+
+def damaged(data, n):
+    """The plan with 99 minutes in the latitude of its waypoint n, from 0."""
+    text = data.decode("utf-8")
+    at = [m.end() for m in re.finditer("<WorldPosition>", text)][n]
+    return (text[:at] + re.sub(r"° \d+'", "° 99'", text[at:], count=1)).encode("utf-8")
+
+
+@pytest.mark.parametrize("n,name", [(1, "Start"), (2, "WP 1"), (3, "WP 2"), (4, "Finish")])
+def test_a_task_with_a_point_whose_place_is_not_understood_is_refused(n, name):
+    f = pln.parse(damaged(triangle(), n))
+    assert f.tasks == []  # without the point it would be another task, and shorter
+    assert f.refused == f"no task: the place of {name!r} is not understood"
+    assert f.refused in f.notes and f.notes[0].startswith(f"waypoint {n + 1} (")
+
+
+@pytest.mark.parametrize("n,name", [(1, "Alpha"), (2, "WP 1"), (4, "Omega")])
+def test_a_damaged_point_keeps_its_place_where_the_marks_do_not_say(n, name):
+    f = pln.parse(damaged(triangle(start="Alpha", tp1="WP 1", tp2="WP 2", finish="Omega"), n))
+    assert f.tasks == [] and f.refused == f"no task: the place of {name!r} is not understood"
+
+
+@pytest.mark.parametrize("marks", [{}, {"start": "Alpha", "tp1": "WP 1", "tp2": "WP 2", "finish": "Omega"}])
+@pytest.mark.parametrize("n,lost,kept", [(0, "takeoff", "landing"), (5, "landing", "takeoff")])
+def test_a_damaged_takeoff_or_landing_is_only_left_out(marks, n, lost, kept):
+    whole = pln.parse(triangle(**marks)).tasks[0]
+    f = pln.parse(damaged(triangle(**marks), n))
+    (t,) = f.tasks
+    assert getattr(t, lost) is None and getattr(t, kept).name == "Tobalaba"
+    assert [p.name for p in t.points] == [p.name for p in whole.points] and task_key(t) == task_key(whole)
+    assert f.refused == "" and f.notes == [
+        f"waypoint {n + 1} ('Tobalaba'): its WorldPosition is not understood"]
+
+
+@pytest.mark.parametrize("n", [1, 5])
+def test_a_damaged_point_outside_the_task_does_not_refuse_it(n):
+    data = plan([
+        ("Tobalaba", *HOME, 2132.0, "Airport", "SCTB"),
+        ("Climb here", *north(1000), 3000.0, "User", ""),
+        ("*Start+2132|5000x5000", *north(3000), 2132.0, "User", ""),
+        ("WP 1+2500x1000", *north(20000), 2500.0, "User", ""),
+        ("*Finish+2132x2000", *north(1000), 2132.0, "User", ""),
+        ("Circuit", *north(500), 2500.0, "User", ""),
+        ("Tobalaba", *HOME, 2132.0, "Airport", "SCTB"),
+    ])
+    f = pln.parse(damaged(data, n))
+    (t,) = f.tasks
+    assert [p.name for p in t.points] == ["Start", "WP 1", "Finish"] and f.refused == ""
+    assert t.takeoff.name == t.landing.name == "Tobalaba"
 
 
 def test_a_cup_tasks_key_has_no_height_limits_in_it():

@@ -1,7 +1,8 @@
 """A glider's still-air polar, and the speed to fly that a MacCready setting makes of it.
 
 - `Polar.sink`: the still-air sink at an IAS, TAS, bank and mass, from a table measured in level
-  flight at sea level by the test pilot (the netto's polar, `adapter/vario.py`).
+  flight at sea level by the test pilot (the netto's polar, `adapter/vario.py`), and above the
+  table's fastest speed an estimate that carries it on.
 - `Polar.speed_to_fly`: the IAS that MacCready's theory gives for a setting and the air the glider
   is in: the speed that makes the most of a glide to the next climb of MC m/s.
 
@@ -14,6 +15,11 @@ and moves its speed to fly by up to 6 km/h. MacCready's glide, the one that lose
 metre while the climb ahead gives MC m/s, in air that rises at netto, minimises
 (sink(u) + MC - netto) / u: where sink'(u) u - sink(u) = MC - netto, that is
 2 d u^3 + a u^2 - c = MC - netto, found by bisection.
+
+Above the table the drag coefficient stays as it is at the last point, so the sink grows as the cube of
+the speed: netto in a dive would read low by all the sink the glider gains with speed if the last sink were
+kept. The cubic is not used there: a fit need not grow sensibly far from its points, and the ASK 21's gave
+1.6 m/s too much at 215 km/h.
 
 Mass scales the polar by sqrt(m / m_ref) in speed and sink; height by TAS / IAS in sink and speed
 alike, so at height the setting weighs less against the polar, and the speed to fly in IAS is a little
@@ -58,7 +64,7 @@ class Polar:
         self.turn_v_kmh = turn_v_kmh
         # The cubic from the table's least sink on: below it a glider is not flown cross-country,
         # and the flat bottom some tables have would bend the fit where it matters. The speed to fly
-        # stays between that least sink and the table's fastest speed, beyond which nothing is known.
+        # stays between that least sink and the table's fastest speed, beyond which the polar is an estimate.
         least = min(s for _, s in table)
         first = max(k for k, (_, s) in enumerate(table) if s == least)
         self.cubic = fit_polynomial([(v / 3.6, s) for v, s in table[first:]], 3)
@@ -72,7 +78,7 @@ class Polar:
         for (v0, s0), (v1, s1) in zip(pts, pts[1:]):
             if ias_kmh <= v1:
                 return s0 + (s1 - s0) * (ias_kmh - v0) / (v1 - v0)
-        return pts[-1][1]
+        return pts[-1][1] * (ias_kmh / pts[-1][0]) ** 3
 
     def sink(self, ias_kmh, tas_ms, bank_deg, mass_kg):
         """Still-air sink (m/s, positive down), or 0 with no meaningful airspeed."""
@@ -94,7 +100,7 @@ class Polar:
         """MacCready's speed to fly (IAS, km/h) for a setting of mc_ms in air rising at netto_ms.
 
         Air that rises faster than the setting asks the least sink speed; air that sinks, a faster
-        glide, up to the fastest speed of the table, beyond which the polar is not known.
+        glide, up to the fastest speed of the table, beyond which the polar is only an estimate.
         """
         scale = math.sqrt(mass_kg / self.mass_kg) if mass_kg and mass_kg > 0.0 else 1.0
         k = (mc_ms - netto_ms) / (scale * max(tas_per_ias, 0.5))
@@ -118,7 +124,10 @@ class Polar:
 # 150 to 170 km/h measured the same way on 2026-12-14 (X-Plane 12.4.4, 50 s a speed at 2700 m), for
 # the speed to fly; 120 and 140 flown again then agreed within 0.002 m/s. Faster, the test pilot
 # porpoised (pitch swinging 0.75 degrees at 180 km/h), so the table ends at 170: in this flight model
-# the ASK 21's sink climbs steeply past 150 km/h (glide ratio 17 at 170).
+# the ASK 21's sink climbs steeply past 150 km/h (glide ratio 17 at 170). In three dives
+# with the nose going down slowly and the rudder still (2026-12-25, calm air) it sank 3.23 m/s at 180, 4.52 at
+# 200, 5.70 at 215 and 7.07 at 230, and 5.64 held at 215 in a fourth: the cube of the speed from the table's
+# last point is within 0.15 m/s of them all.
 ASK21_LAMINAR = Polar(((77.0, 0.86), (80.0, 0.86), (90.0, 0.86), (100.0, 0.90),
                        (120.0, 1.11), (140.0, 1.50), (150.0, 1.82), (160.0, 2.23),
                        (170.0, 2.80)), 541.0, 0.85, 90.0)

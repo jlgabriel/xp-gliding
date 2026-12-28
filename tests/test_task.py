@@ -233,6 +233,19 @@ def test_points_by_hand():
     assert p.taken[-1] == (0, "hand")
 
 
+def test_a_step_by_hand_is_timed_with_the_clock_it_is_given():
+    p = Progress(triangle())
+    p.step(1, NAN)
+    assert p.started and p.start_t is None  # no clock: no time, rather than a false one
+    p.step(-1)
+    p.step(1, 100.0)  # before any place was given, as when paused
+    assert p.start_t == 100.0
+    p.step(1, 110.0), p.step(1, 120.0), p.step(1, 130.0)
+    assert p.finished and (p.start_t, p.finish_t) == (100.0, 130.0)
+    p.step(-1, 140.0)
+    assert (p.start_t, p.finish_t) == (100.0, None)
+
+
 def test_a_jump_into_a_cylinder_takes_nothing_until_it_is_left_and_entered():
     task = triangle()
     t1 = (task.points[1].lat, task.points[1].lon)

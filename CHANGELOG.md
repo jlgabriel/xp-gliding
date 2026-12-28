@@ -5,6 +5,16 @@ What changes for a pilot in each version. Each release on [GitHub](https://githu
 ## Unreleased
 
 - **Soaring Adventures, a first trial.** *Soaring Adventures (trial)...* in the menu opens the card of one prepared flight, *Bishop: First Wave*: the ASK 21 in the air east of the Sierra Nevada, a 30 kt wind, the first band of mountain wave and its lenticular cloud ahead. *Fly Adventure* loads the glider, the place, the hour, the wind and the plugin's settings; the flight waits paused until you take the stick, and *Fly again* starts it over. Your own settings come back with your next flight. It needs X-Plane 12.4 and XPPython3 4.8.0.
+- **The vario in turbulence.** X-Plane's gusts change the airspeed, and the vario read each one as height won or lost. It now leaves them out, on the HUD and on both computers, and so in `NET`, `STF`, the averages and the centring arrow. In smooth air it reads as before.
+- **Turbulence no longer clears the map's track.** A sharp gust was taken for a glider moved to another place: the track, `E`, the thermal's average and the centring arrow started over, and a start line crossed at that moment could be missed.
+- **`NET` above 170 km/h.** The glider's sink stayed at that of the polar's fastest measured speed, so in a dive `NET` showed sink that was the glider's own. It now grows with the speed.
+- **`ReqE` counts from the same height as `DDH`:** the zone's minimum when a PLN task sets one higher than the target's elevation.
+- **A PLN task with a damaged point is refused,** and the list of tasks says why. Before, it was loaded without that point, as a shorter task.
+- **A start crossed just before a pause, or just after one, counts,** also in a task loaded in the pause. Moved over the line in a pause, it does not.
+- **A new flight begins the task again,** not yet started and without the last flight's times.
+- **MacCready up to 7.5 m/s** with the commands; the menu goes to 5.
+- **One reading from X-Plane that is not a number** no longer leaves the vario without a figure until the next flight.
+- **An instrument in the cockpit can show the Glide Computer's work,** with no window of XP-Gliding's open. [How it works](docs/how-it-works.md) says how, for who makes one.
 
 ## 2.13 — 2026-12-24
 

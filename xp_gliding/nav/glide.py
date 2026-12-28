@@ -9,8 +9,10 @@ the target, and the speed made good towards it.
   computer closed a while, then opened again), so it never looks back further than its window.
 - DH (`height_over`): the glider's height above the target's elevation; unknown when the file gives
   the point no elevation.
-- ReqE (`required_ld`): the distance to the target along the route against DH; unknown with the
-  target at or above the glider. No polar, no wind: the geometry alone.
+- ReqE (`required_ld`): the distance to the target along the route against the height above where DDH
+  counts from: the target's elevation, or its zone's minimum height if that is higher
+  (`nav.task.Progress.target_floor`); unknown with that at or above the glider. No polar, no wind: the
+  geometry alone.
 - VMG (`vmg`): the ground speed's part along the bearing to the route's first point.
 - DDH and TTG (`arrival`): the height left over the target on arrival and the time to it, along the
   route's legs, each flown at MacCready's speed for that leg in the wind (`leg_speed`). TTG adds,
@@ -102,7 +104,7 @@ def height_over(msl_m, elev_m):
 
 
 def required_ld(dist_m, dh_m):
-    """ReqE: the glide ratio needed to reach the target with no height left, or None."""
+    """ReqE: the glide ratio needed to reach the target, `dh_m` below, with no height left, or None."""
     if dist_m is None or dh_m is None or dh_m <= 0.0:
         return None
     ld = dist_m / dh_m

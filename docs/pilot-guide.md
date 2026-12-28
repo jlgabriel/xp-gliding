@@ -112,7 +112,7 @@ A small panel on the left of the screen. The vario readings and the centring arr
 
 | Item | What it shows |
 | --- | --- |
-| Large amber number, and the tape | Total energy rate, m/s, or knots with aviation units (the tape then spans ±10 kt) |
+| Large amber number, and the tape | Total energy rate, m/s, or knots with aviation units (the tape then spans ±10 kt). Gusts that only change your airspeed are left out, so in turbulence it is steadier than X-Plane's own vario |
 | `NET` | Netto: the air's own motion, from total energy and the glider's sink. Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, and any other glider shows `NET --` |
 | `AVG` | The average climb over the last 30 s, m/s or knots |
 | `THM` | The average climb since you began circling in this thermal, after 10 s of circling. A few straight seconds to move the circle stay in the same thermal. After 20 s straight it turns grey and keeps the last thermal's figure until the next |
@@ -185,7 +185,7 @@ The TASK tab shows the task's points, each with the length of the leg to it; the
 - **the start** when you leave its zone, or cross its line going the way of the first leg; crossing it again before the first turn point starts the task again;
 - **each turn point and the finish** when you enter their zones.
 
-*Prev* and *Next* step back and forward by hand, for a point you want to skip or one taken by mistake; *Clear* unloads the task. A point you step back to stays the one you fly to until you leave its zone and enter it again. A move on X-Plane's map, *Put me near a cloud* or a new flight does not take any point or cross any line, even when it puts you inside a zone: fly out and back in.
+*Prev* and *Next* step back and forward by hand, for a point you want to skip or one taken by mistake; *Clear* unloads the task. A point you step back to stays the one you fly to until you leave its zone and enter it again. A move on X-Plane's map, *Put me near a cloud* or a new flight does not take any point or cross any line, even when it puts you inside a zone: fly out and back in. A new flight, or another glider, keeps the task and begins it again, not yet started and without the last flight's times.
 
 The zones are those the file gives (`ObsZone` lines). A point the file gives no zone gets the plugin's: a start line 2 km long across the first leg, and a 500 m cylinder at each turn point and at the finish. The task is shown and followed, not scored: start opening times, task times and assigned areas in the file are not used, and with several starts (`STARTS=`) only the task's own one is.
 
@@ -222,7 +222,7 @@ The header shows the screen, `TO:` and the target, and the simulator's local tim
 | `Dis` | Distance to the target, through the points on the way when the target is further along the task |
 | `DH` | Your height above the target's elevation, from the task's file; `--` if the file gives none |
 | `E` | The glide ratio you are getting: the ground covered in the last 30 s over the height lost. `--` while you hold or gain height, and for 15 s after you are moved on X-Plane's map or open the computer again |
-| `ReqE` | The glide ratio needed to reach the target with no height to spare: `Dis` over `DH`. It knows nothing of the wind, the glider or the hills on the way |
+| `ReqE` | The glide ratio needed to reach the target with no height to spare: `Dis` over `DH`, or over your height above the zone's minimum when the task sets one higher than the target's elevation, as `DDH` does. `--` when you are already below that height. It knows nothing of the wind, the glider or the hills on the way |
 | `VMG` | Your ground speed towards the target's direction: negative when you fly away from it |
 | `tTime`, `tSpd` | Time since the start, and the task's average speed: the distance done along the task over that time |
 | `hAGL`, `GS` | Height above the ground, ground speed |
@@ -330,7 +330,7 @@ Smooth lift in bands in the lee of a ridge, with the wind across it, flown strai
 | Soaring HUD, Flight Computer, Glide Computer, None | The instrument shown, at most one: the *Soaring HUD* is the default. Each command turns its instrument on or off, and turning one on turns the others off. Both computers are greyed out without X-Plane 12.4.4 and XPPython3 4.8.0 | `xp_gliding/hud/toggle`, `xp_gliding/computer/toggle`, `xp_gliding/glide_computer/toggle` |
 | Units | For both instruments: metric (m/s, m and km/h, the default) or aviation (knots, feet and nautical miles). The wind is in knots with both | |
 | Speed unit | The speeds' unit in both instruments (`STF`, and `IAS`, `GS`, `VMG` and `tSpd` on the computers): as *Units* says (the default), or km/h or knots whatever *Units* is, to read as your glider's airspeed indicator does: the ASK 21's is in km/h, the ASG29's in knots | |
-| MacCready | The setting for the [speed to fly](#speed-to-fly) on the HUD and the computers, and for the Glide Computer's `DDH` and `TTG`, 0 to 5 m/s (0 to 10 kt); 1 m/s at first. The commands step it 0.5 m/s, about 1 kt, for keys or buttons; it is saved | `xp_gliding/maccready/up`, `xp_gliding/maccready/down` |
+| MacCready | The setting for the [speed to fly](#speed-to-fly) on the HUD and the computers, and for the Glide Computer's `DDH` and `TTG`, 0 to 5 m/s (0 to 10 kt) in the menu and up to 7.5 m/s with the commands; 1 m/s at first. The commands step it 0.5 m/s, about 1 kt, for keys or buttons; it is saved | `xp_gliding/maccready/up`, `xp_gliding/maccready/down` |
 | X-Plane's audio vario | X-Plane's own audio vario on or off: the same switch as the AUDIO on the ASK 21's panel, for gliders without one. The tick follows the panel's switch. X-Plane's setting, not saved by the plugin | `xp_gliding/audio_vario/toggle` |
 
 **Aerotow ›**

@@ -59,7 +59,11 @@ DATA = {
     "sim/flightmodel/position/indicated_airspeed": 48.6,
     "sim/aircraft/engine/acf_num_engines": 0,
     "sim/aircraft2/metadata/is_glider": 1,
+    "sim/flightmodel/position/local_vx": 0.0,
+    "sim/flightmodel/position/local_vy": 0.0,
+    "sim/flightmodel/position/local_vz": -28.0,
     "sim/weather/aircraft/wind_now_x_msc": 0.0,
+    "sim/weather/aircraft/wind_now_y_msc": 0.0,
     "sim/weather/aircraft/wind_now_z_msc": 0.0,
     # Thirteen layers from near the ground up, 15 kt from the west in all of them by default.
     "sim/weather/aircraft/wind_altitude_msl_m": [300.0 + 500.0 * k for k in range(13)],
@@ -113,7 +117,8 @@ DATA = {
 
 XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty" for level in ("low", "medium", "high")]
 OWN_STYLES = "xp-gliding-cloud-styles"  # in the fake X-Plane's folder, for the pilot's cloud styles
-ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.computer",
+ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.link",
+                   "xp_gliding.adapter.computer",
                    "xp_gliding.adapter.styles", "xp_gliding.adapter.briefing",
                    "xp_gliding.adapter.plugin")
 
@@ -122,7 +127,7 @@ def make_fake_xp(tmp_path, data):
     xp = types.ModuleType("xp")
     xp.accessors = {}
     xp.handlers = {}
-    for name in ("Type_Int", "Type_Float", "FlightLoop_Phase_BeforeFlightModel", "CommandBegin",
+    for name in ("Type_Int", "Type_Float", "Type_Data", "FlightLoop_Phase_BeforeFlightModel", "CommandBegin",
                  "Menu_Checked", "Menu_Unchecked", "MSG_PLANE_LOADED", "MSG_AIRPORT_LOADED",
                  "MSG_PLANE_UNLOADED", "MSG_ENTERED_VR",
                  "FlightLoop_Phase_AfterFlightModel", "WindowDecorationNone",
@@ -171,8 +176,8 @@ def make_fake_xp(tmp_path, data):
     xp.getNthAircraftModel = lambda i: ("ASK21.acf", data.get("acf_path", "ASK21.acf"))
 
     def register(name, kind, writable, readInt=None, writeInt=None, readFloat=None,
-                 writeFloat=None, readRefCon=None, writeRefCon=None):
-        xp.accessors[name] = (readInt or readFloat, writeInt or writeFloat, readRefCon, writeRefCon)
+                 writeFloat=None, readRefCon=None, writeRefCon=None, readData=None, writeData=None):
+        xp.accessors[name] = (readInt or readFloat or readData, writeInt or writeFloat or writeData, readRefCon, writeRefCon)
         return name
 
     xp.registerDataAccessor = register
@@ -2681,7 +2686,7 @@ def test_the_maccready_commands_step_it_within_its_limits_and_save_it(plugin):
     for _ in range(20):
         handler(up, 2, refcon)  # the release (xp.CommandEnd) does nothing
         handler(up, xp.CommandBegin, refcon)
-    assert pi.settings.maccready_ms == 5.0
+    assert pi.settings.maccready_ms == 7.5
     handler, refcon = xp.handlers[down]
     for _ in range(20):
         handler(down, xp.CommandBegin, refcon)

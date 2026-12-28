@@ -352,6 +352,11 @@ class Progress:
         self.finish_t = None  # and the finish
         self._target = None  # None: the point flown to; TAKEOFF; or the index of a later point
 
+    def at(self):
+        """Where the task stands, for a request that holds only there: the point flown to, or the
+        number of points once finished."""
+        return len(self.task.points) if self.finished else self.active
+
     def forget_place(self):
         self._lines = {}
         self._in = None
@@ -475,8 +480,11 @@ class Progress:
         self._drop_target()
         return True
 
-    def step(self, delta):
-        """The pilot moves the point flown to by hand: +1 or -1."""
+    def step(self, delta, t=None):
+        """The pilot moves the point flown to by hand, +1 or -1, at simulator time `t`: a start or a finish
+        by hand is timed with it. Paused since the task was loaded, `update` has given no time yet."""
+        if t is not None and math.isfinite(t):
+            self._t = t
         count = len(self.task.points)
         if delta > 0:
             if self.finished:
@@ -525,6 +533,10 @@ class Progress:
         at = choices.index(self.target_index())
         index = choices[min(max(at + delta, 0), len(choices) - 1)]
         self._target = None if index == self.active else index
+
+    def follow(self):
+        """The target is the point flown to again."""
+        self._target = None
 
     def label(self, index):
         """The map's and the header's short name: T takeoff, S start, F finish, the turn points 1..n."""

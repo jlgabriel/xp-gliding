@@ -181,7 +181,11 @@ class Hud:
         self._phi = ref("sim/flightmodel/position/phi")
         self._psi = ref("sim/flightmodel/position/psi")
         self._mass = ref("sim/flightmodel/weight/m_total")
+        self._vx = ref("sim/flightmodel/position/local_vx")
+        self._vy = ref("sim/flightmodel/position/local_vy")
+        self._vz = ref("sim/flightmodel/position/local_vz")
         self._wind_x = ref("sim/weather/aircraft/wind_now_x_msc")
+        self._wind_y = ref("sim/weather/aircraft/wind_now_y_msc")
         self._wind_z = ref("sim/weather/aircraft/wind_now_z_msc")
         self.loop = xp.createFlightLoop(self.on_loop, xp.FlightLoop_Phase_AfterFlightModel, None)
 
@@ -326,7 +330,11 @@ class Hud:
         vario = self.vario
         msl_m = xp.getDatad(self._elevation)
         tas, ias, mass = getf(self._tas), getf(self._ias) * KT_TO_KMH, getf(self._mass)
-        if not vario.update(t, msl_m, tas, ias, bank, mass):
+        wind_x, wind_z = getf(self._wind_x), getf(self._wind_z)
+        if not math.isfinite(psi):
+            return  # as the vario does with its own: the last readings stand
+        if not vario.update(t, msl_m, tas, ias, bank, mass, (getf(self._vx), getf(self._vy), getf(self._vz)),
+                            (wind_x, getf(self._wind_y), wind_z)):
             if not vario.valid:  # it started over (a gap, or a jump the vario saw itself): so does the thermal
                 self.thermal.reset()
                 if vario.jumps != self._vario_jumps:
@@ -363,12 +371,12 @@ class Hud:
             top_m = self.top_msl_m - msl_m
         else:
             top_m = height_to_top(self.zi_m, getf(self._agl), sky_named(self.sky_name).cloud_base_zzi)
-        self.top_m = top_m
-        self._top_text = "TOP " + units.height_text(top_m)
+        if math.isfinite(top_m):  # else the last one stands, as a height that is no number has no text
+            self.top_m = top_m
+            self._top_text = "TOP " + units.height_text(top_m)
         self._mc_text = units.mc_format.format(mc_ms * per_ms)
         per_kmh = 1.0 / KT_TO_KMH if speed_unit(self.settings) == "kt" else 1.0
         self._stf_text = f"STF {stf.kmh * per_kmh:.0f}" if stf.valid else "STF --"
-        wind_x, wind_z = getf(self._wind_x), getf(self._wind_z)
         self._wind_arrow = wind_arrow(wind_x, wind_z, psi)
         if self._wind_arrow is None:
             self._wind_text = "WIND calm"
