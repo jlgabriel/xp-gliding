@@ -8,6 +8,7 @@ two instruments share one set of instruments, and that a failure stops only the 
 
 import importlib
 import json
+import math
 import re
 import sys
 import time
@@ -1192,6 +1193,105 @@ def test_a_jump_straight_down_starts_the_track_and_e_over(plugin):
     wid, window = the_window(xp)
     got = json.loads(call(window, "xpg_track", {"epoch": None, "from": 0}))
     assert all(climb is None or abs(climb) < 5.0 for lat, lon, m, climb in got["points"])
+
+
+def test_gusts_do_not_start_the_track_over(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Glide Computer")
+    tas = data["sim/flightmodel/position/true_airspeed"]
+    epoch, resets = None, None
+    for k in range(400):  # the airspeed 4 m/s up and down in a tenth of a second: 11 m of height in its energy
+        data["sim/time/total_running_time_sec"] += 0.1
+        data["sim/flightmodel/position/latitude"] += 2.5 / 111195.0
+        data["sim/flightmodel/position/true_airspeed"] = tas + (4.0 if k % 2 else 0.0)
+        tick(pi)
+        pi.hud.tick()
+        if k == 10:
+            epoch, resets = pi.computer.track.epoch, pi.hud.resets
+    assert pi.computer.track.epoch == epoch and pi.hud.resets == resets
+    assert pi.computer.track.count >= 39 and pi.hud.vario.te_ms == pytest.approx(0.0, abs=0.01)
+
+
+@pytest.mark.parametrize("name", ["position/psi", "position/phi", "position/true_airspeed", "position/y_agl",
+                                  "position/elevation", "position/local_vy", "weight/m_total"])
+def test_one_reading_that_is_not_a_number_does_not_stay_in_the_instruments(plugin, name):
+    pi, xp, data = plugin
+    choose(xp, "Glide Computer")
+    name = "sim/flightmodel/" + name
+    good = data[name]
+    tick(pi)
+    for k in range(100):
+        data["sim/time/total_running_time_sec"] += 0.1
+        data[name] = float("nan") if k == 50 else good
+        pi.hud.tick()
+    hud = pi.hud
+    assert not hud.failed and hud.vario.valid
+    assert all(math.isfinite(v) for v in (hud.vario.te_ms, hud.vario.netto_ms, hud.vario.average_ms, hud.aid._rate,
+                                          hud.stf.kmh, hud.top_m))
+
+
+def short_of_the_start(tmp_path, pi, xp, data, behind_m):
+    """A task loaded with the glider so many metres short of its start line, flying at it."""
+    write_tasks(tmp_path)
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    data["sim/flightmodel/position/latitude"] = START_LAT + (300.0 - behind_m) / 111195.0
+    call(window, "xpg_do", load_request(tmp_path, 0))
+    tick(pi)
+    tick(pi)
+    return window
+
+
+@pytest.mark.parametrize("ticks", [1, 2, 3])
+def test_a_start_crossed_just_before_a_pause_counts(plugin, tmp_path, ticks):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 1.5)
+    data["sim/time/total_running_time_sec"] += 0.1
+    data["sim/flightmodel/position/latitude"] += 4.0 / 111195.0
+    data["sim/time/paused"] = 1
+    for _ in range(ticks):
+        tick(pi)
+    if ticks == 1:  # and a task asked for at once in the pause finds it counted
+        pi.computer._actions.append({"cmd": "follow"})
+        tick(pi)
+    assert pi.computer.progress.taken == [(0, "line")]
+
+
+def test_a_task_loaded_in_a_pause_counts_the_start_crossed_on_going_on(plugin, tmp_path):
+    pi, xp, data = plugin
+    data["sim/time/paused"] = 1
+    short_of_the_start(tmp_path, pi, xp, data, 1.5)
+    data["sim/time/paused"] = 0
+    fly(pi, data, 0.4)
+    assert pi.computer.progress.taken == [(0, "line")]
+
+
+@pytest.mark.parametrize("clock", [0.0, 0.1])  # whether or not X-Plane's clock goes on in a pause
+def test_moved_over_the_start_in_a_pause_is_no_start(plugin, tmp_path, clock):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 5.0)
+    data["sim/time/paused"] = 1
+    for k in range(100):
+        data["sim/time/total_running_time_sec"] += clock
+        if k == 50:
+            data["sim/flightmodel/position/latitude"] += 10.0 / 111195.0
+        tick(pi)
+    data["sim/time/paused"] = 0
+    fly(pi, data, 1.0)
+    assert pi.computer.progress.taken == [] and not pi.computer.progress.started
+
+
+def test_a_pause_adds_nothing_to_the_track(plugin, tmp_path):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 100.0)
+    fly(pi, data, 2.0)
+    count = pi.computer.track.count
+    data["sim/time/paused"] = 1
+    for _ in range(40):
+        data["sim/time/total_running_time_sec"] += 0.1
+        tick(pi)
+    assert pi.computer.track.count == count
 
 
 # --- the Glide Computer ------------------------------------------------------------------------

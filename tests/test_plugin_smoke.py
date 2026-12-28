@@ -59,7 +59,11 @@ DATA = {
     "sim/flightmodel/position/indicated_airspeed": 48.6,
     "sim/aircraft/engine/acf_num_engines": 0,
     "sim/aircraft2/metadata/is_glider": 1,
+    "sim/flightmodel/position/local_vx": 0.0,
+    "sim/flightmodel/position/local_vy": 0.0,
+    "sim/flightmodel/position/local_vz": -28.0,
     "sim/weather/aircraft/wind_now_x_msc": 0.0,
+    "sim/weather/aircraft/wind_now_y_msc": 0.0,
     "sim/weather/aircraft/wind_now_z_msc": 0.0,
     # Thirteen layers from near the ground up, 15 kt from the west in all of them by default.
     "sim/weather/aircraft/wind_altitude_msl_m": [300.0 + 500.0 * k for k in range(13)],

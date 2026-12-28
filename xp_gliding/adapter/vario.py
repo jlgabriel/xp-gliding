@@ -27,7 +27,14 @@ from ..nav.polar import ASG29_B21, ASG29_B21_NG, ASK21_LAMINAR, Polar  # noqa: F
 
 G = 9.80665
 SAMPLE_PERIOD_S = 0.1
-MAX_ENERGY_RATE_MS = 60.0  # beyond this it is a teleport or an air start, not air
+# Beyond these, from one sample to the next, the glider was moved, or given another speed or weather, not
+# flown. The rate of energy says nothing of that in turbulence, where the airspeed alone takes it over 100 m/s
+# while the glider's own velocity hardly changes. Most seen in the ASK 21, up to X-Plane's turbulence 3 of 10:
+# 15 m/s of climb, 5.5 m/s2, 0.2 m/s2 of the wind and 12 m/s between the two airspeeds (2026-12-25).
+MAX_CLIMB_MS = 60.0
+MAX_PULL_MS2 = 20.0  # of the speed over the ground, and of each part of the wind
+MAX_GUST_MS = 40.0  # between the true airspeed and |V - W|
+MAX_ENERGY_RATE_MS = 60.0  # the only test of a sudden speed when the velocities are not given
 MAX_GAP_S = 1.0
 THERMAL_TOP_RATIO = 1.0 / 1.1  # Allen's mean updraft dies here, as a fraction of zi
 
@@ -76,15 +83,24 @@ class Vario:
 
     The average is the energy difference over the window, so it has no filter
     lag or drift. `update` returns False when the sample was ignored. `jumps` counts the samples
-    whose energy changed faster than air moves a glider (MAX_ENERGY_RATE_MS): a teleport, also one
-    straight up or down, which the vario sees first.
+    whose height or speed over the ground changed faster than a glider flies: a teleport, also one
+    straight up or down, which the vario sees first. A sudden change of X-Plane's wind starts the
+    vario over too, and is no jump: the glider is where it was.
+
+    Gusts are left out of the energy: its speed is |V - W|, V the glider's velocity over the ground and
+    W X-Plane's wind, whose datarefs have no gusts in them. The true airspeed has them, and a gust of
+    1 m/s in it reads as 3 m of height won or lost. In still air and in a steady wind the two are the
+    same. Our lift is a force, so it is in V, and is kept. The polar goes on with the true airspeed.
+    Without `ground` and `wind` (a flight log that has neither) the energy is the true airspeed's.
+
+    A sample with a reading that is not a number is ignored, or it would stay in the filters for good.
     """
 
     AVERAGE_STEP_S = 1.0
 
     __slots__ = ("polar", "tau_s", "te_ms", "netto_ms", "average_ms", "has_netto", "valid",
-                 "energy_m", "jumps", "_t", "_energy", "_ring_t", "_ring_e", "_ring_next", "_ring_len",
-                 "_ring_at")
+                 "energy_m", "jumps", "_t", "_energy", "_height", "_speed", "_wind", "_gust", "_ring_t",
+                 "_ring_e", "_ring_next", "_ring_len", "_ring_at")
 
     def __init__(self, polar=None, tau_s=1.0, average_s=30.0):
         self.polar = polar
@@ -102,27 +118,49 @@ class Vario:
         self.valid = False
         self.energy_m = 0.0  # total energy as a height, m: the last accepted sample's
         self._t = None
-        self._energy = 0.0
+        self._energy = self._height = self._gust = 0.0
+        self._speed = self._wind = None  # over the ground, and X-Plane's: of the last sample, if given
         self._ring_next = 0
         self._ring_len = 0
         self._ring_at = 0.0
 
-    def update(self, t, elevation_m, tas_ms, ias_kmh, bank_deg, mass_kg):
-        energy = elevation_m + tas_ms * tas_ms / (2.0 * G)
-        if self._t is None:
-            self._t, self._energy = t, energy
+    def update(self, t, elevation_m, tas_ms, ias_kmh, bank_deg, mass_kg, ground=None, wind=None):
+        """A sample. `ground` and `wind`: the glider's velocity and X-Plane's wind, each (x, y, z) in
+        m/s in the simulator's axes, both or neither."""
+        if not math.isfinite(t + elevation_m + tas_ms + ias_kmh + bank_deg + mass_kg):
+            return self._unreadable(t)
+        speed, gust, air2 = None, 0.0, tas_ms * tas_ms
+        if ground is not None:
+            speed = math.hypot(*ground)
+            air2 = sum((v - w) ** 2 for v, w in zip(ground, wind))
+            gust = abs(tas_ms - math.sqrt(air2))
+            if not math.isfinite(air2):
+                return self._unreadable(t)
+        energy = elevation_m + air2 / (2.0 * G)
+        dt = 0.0
+        if self._t is not None:
+            dt = t - self._t
+            if dt <= 0.0:
+                return False
+            rate = (energy - self._energy) / dt
+            moved = abs(elevation_m - self._height) > MAX_CLIMB_MS * dt
+            if speed is None or self._speed is None:
+                moved = moved or abs(rate) > MAX_ENERGY_RATE_MS
+                blown = False
+            else:
+                moved = moved or abs(speed - self._speed) > MAX_PULL_MS2 * dt
+                blown = (max(gust, self._gust) > MAX_GUST_MS
+                         or any(abs(a - b) > MAX_PULL_MS2 * dt for a, b in zip(wind, self._wind)))
+            if moved:
+                self.jumps += 1
+            if moved or blown or dt > MAX_GAP_S:
+                self.reset()
+        first = self._t is None
+        self._t, self._energy, self._height = t, energy, elevation_m
+        self._speed, self._wind, self._gust = speed, wind, gust
+        if first:
             self._push(t, energy)
             return False
-        dt = t - self._t
-        if dt <= 0.0:
-            return False
-        rate = (energy - self._energy) / dt
-        if dt > MAX_GAP_S or abs(rate) > MAX_ENERGY_RATE_MS:
-            if abs(rate) > MAX_ENERGY_RATE_MS:
-                self.jumps += 1
-            self.reset()
-            return self.update(t, elevation_m, tas_ms, ias_kmh, bank_deg, mass_kg)
-        self._t, self._energy = t, energy
         self.energy_m = energy
         netto = rate
         if self.polar is not None:
@@ -138,6 +176,12 @@ class Vario:
             self._push(t, energy)
         self._average(t, energy)
         return True
+
+    def _unreadable(self, t):
+        """A reading is not a number: the sample is ignored, and the last ones stand for MAX_GAP_S."""
+        if self._t is not None and math.isfinite(t) and t - self._t > MAX_GAP_S:
+            self.reset()
+        return False
 
     def energy_at(self, t):
         """`energy_m` if the last sample accepted is from about simulator time `t`, else None: a

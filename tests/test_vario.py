@@ -1,6 +1,7 @@
 """The soaring instruments, against known energy and against the engine's own profile."""
 
 import math
+import random
 
 import pytest
 
@@ -137,6 +138,80 @@ def test_a_jump_straight_down_is_counted_and_a_gap_is_not():
     t = fly(vario, 5.0, -1.0, t0=t + 2 * DT, z0=700.0)
     assert vario.update(t + 3.0, 660.0, 25.0, 90.0, 0.0, 541.0) is False  # 3 s unsampled, about -1 m/s
     assert vario.jumps == 1 and not vario.valid
+
+
+def fly_in_gusts(vario, seconds, climb_ms, gust_ms=0.0, wind=(0.0, 0.0, 0.0), turn_dps=0.0, tas_ms=28.0, t0=100.0,
+                 z0=1000.0, seed=1):
+    """As X-Plane gives it: the wind's datarefs steady, the gusts in the true airspeed alone, the glider's
+    velocity what it flies through the air plus the wind. A steady speed, so the height is the climb."""
+    draw = random.Random(seed)
+    te, t, z = [], t0, z0
+    for i in range(int(seconds / DT)):
+        t, z = t0 + i * DT, z0 + climb_ms * i * DT
+        way = math.radians(turn_dps * i * DT)
+        level = math.sqrt(tas_ms ** 2 - climb_ms ** 2)
+        air = (level * math.sin(way), climb_ms, -level * math.cos(way))
+        vario.update(t, z, tas_ms + draw.gauss(0.0, gust_ms), 95.0, 0.0, 541.0,
+                     tuple(a + w for a, w in zip(air, wind)), wind)
+        if vario.valid:
+            te.append(vario.te_ms)
+    return t, z, te
+
+
+def test_gusts_in_the_airspeed_are_neither_climb_nor_a_jump():
+    vario = Vario(ASK21_LAMINAR)
+    t, _, te = fly_in_gusts(vario, 120.0, 1.5, gust_ms=3.0)
+    assert vario.jumps == 0 and vario.valid
+    assert min(te) == pytest.approx(1.5, abs=0.01) and max(te) == pytest.approx(1.5, abs=0.01)
+    assert vario.average_ms == pytest.approx(1.5, abs=0.01)
+    assert vario.netto_ms == pytest.approx(1.5 + ASK21_LAMINAR.sink(95.0, 28.0, 0.0, 541.0), abs=0.3)
+    assert vario.energy_at(t) is not None
+
+
+def test_circles_in_a_steady_wind_are_no_climb():
+    vario = Vario(None)
+    _, _, te = fly_in_gusts(vario, 60.0, -1.0, wind=(8.0, 0.0, 3.0), turn_dps=18.0)  # the ground speed swings by 17 m/s
+    assert vario.jumps == 0
+    assert min(te) == pytest.approx(-1.0, abs=0.01) and max(te) == pytest.approx(-1.0, abs=0.01)
+
+
+def test_given_another_speed_or_height_is_a_jump_and_another_wind_only_starts_over():
+    ground, calm = (0.0, 0.0, -28.0), (0.0, 0.0, 0.0)
+    for height, velocity, wind, jumps in ((1000.0, (0.0, 0.0, -45.0), calm, 1), (1300.0, ground, calm, 1),
+                                          (1000.0, ground, (12.0, 0.0, 0.0), 0)):
+        vario = Vario(None)
+        for i in range(20):
+            vario.update(100.0 + i * DT, 1000.0, 28.0, 95.0, 0.0, 541.0, ground, calm)
+        assert vario.valid
+        assert not vario.update(102.0, height, 28.0, 95.0, 0.0, 541.0, velocity, wind)
+        assert vario.jumps == jumps and not vario.valid
+        for i in range(1, 20):
+            vario.update(102.0 + i * DT, height, 28.0, 95.0, 0.0, 541.0, velocity, wind)
+        assert vario.jumps == jumps and vario.te_ms == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize("which", range(12))
+def test_one_reading_that_is_not_a_number_is_ignored(bad, which):
+    vario = Vario(ASK21_LAMINAR)
+    t, z, _ = fly_in_gusts(vario, 20.0, 1.5)
+    way = (0.0, 1.5, -math.sqrt(28.0 ** 2 - 1.5 ** 2))
+    sample = [t + DT, z + 0.15, 28.0, 95.0, 0.0, 541.0, *way, 0.0, 0.0, 0.0]
+    sample[which] = bad
+    netto = vario.netto_ms
+    assert vario.update(*sample[:6], tuple(sample[6:9]), tuple(sample[9:])) is False
+    assert vario.valid and vario.te_ms == pytest.approx(1.5, abs=0.01)
+    assert vario.update(t + 2 * DT, z + 0.3, 28.0, 95.0, 0.0, 541.0, way, (0.0, 0.0, 0.0))
+    assert vario.jumps == 0 and vario.te_ms == pytest.approx(1.5, abs=0.01)
+    assert vario.netto_ms == pytest.approx(netto, abs=0.01)
+
+
+def test_readings_that_stay_bad_are_not_shown_for_long():
+    vario = Vario(ASK21_LAMINAR)
+    t, z, _ = fly_in_gusts(vario, 20.0, 1.5)
+    for i in range(1, 15):
+        vario.update(t + i * DT, z, float("nan"), 95.0, 0.0, 541.0, (0.0, 0.0, -28.0), (0.0, 0.0, 0.0))
+    assert not vario.valid and vario.jumps == 0
 
 
 def test_a_paused_clock_is_ignored():

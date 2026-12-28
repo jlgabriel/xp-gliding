@@ -97,6 +97,7 @@ import xp
 
 from ..nav import link as link_text
 from ..nav import taskfiles
+from ..nav.geodesy import distance_m
 from ..nav.glide import GlideRatio, arrival, height_over, required_ld, vmg
 from ..nav.polar import Polar
 from ..nav.snapshot import snapshot_json, track, wind_from
@@ -152,6 +153,7 @@ NO_TASK = '{"rev":%d,"name":null}'
 NO_PREDICTION = dict.fromkeys(("dh_m", "req_ld", "ddh_m", "ttg_s", "glide_ias_ms", "needs", "under"))
 REFUSED_S = 15.0  # simulator time a refused start, turn point or finish is told of
 TAKEN_S = 8.0  # and one taken by flying
+HELD_M = 1.0  # moved further than this in a pause, the glider was moved by hand
 GONE_NOTE = "That task is no longer in its file as listed: pick it again."
 BEGUN_NOTE = "Not loaded: your task has just begun."  # short: an instrument's screen has one line for it
 OTHER_NOTE = "Not loaded: the task in use has changed."
@@ -206,6 +208,7 @@ class Computer:
         self._save_settings = False  # the settings changed at start, before the plugin can save them
         self._actions = []  # the page's task actions, done by the next tick
         self._nav_ticks = 0
+        self._held = None  # (lat, lon, msl) the task was last given in this pause, None out of one
         self._nav = None  # the snapshot's nav, the last made
         self.nav_index = -1  # for the test pilot: the point flown to, -1 without a task
         self.nav_dist_m = 0.0
@@ -681,10 +684,25 @@ class Computer:
                 progress = None  # not this tick
         t = xp.getDataf(self._time)
         due = self.track.due(t)
-        if (not due and progress is None) or xp.getDatai(self._paused) or xp.getDatai(self._replay):
+        if (not due and progress is None) or xp.getDatai(self._replay):
+            return
+        paused = xp.getDatai(self._paused)
+        if not paused:
+            self._held = None
+        elif progress is None:
             return
         lat, lon = xp.getDatad(self._lat), xp.getDatad(self._lon)
         msl = xp.getDatad(self._elevation)
+        if paused:
+            # The first look in a pause counts as any other: the glider flew up to here, and a task loaded
+            # in the pause would lose a start just crossed. From then on it can only be moved by hand,
+            # which crosses nothing: the task goes on from the new place.
+            due, held = False, self._held
+            if held is not None:
+                if distance_m(held[0], held[1], lat, lon) <= HELD_M and abs(msl - held[2]) <= HELD_M:
+                    return
+                progress.forget_place()
+            self._held = (lat, lon, msl)
         if due:
             # The total energy, for the climb along each second of track (THERMAL's colours)
             self.track.add(t, lat, lon, msl, self.hud.vario.energy_at(t))
@@ -774,8 +792,9 @@ class Computer:
 
     def _look_from_here(self):
         """A task just loaded, or a step by hand, leaves the progress with no last place. It is given the place
-        now, which takes nothing, or a line crossed before its next look (`NAV_EVERY`) would be lost."""
-        if not (xp.getDatai(self._paused) or xp.getDatai(self._replay)):
+        now, which takes nothing, or a line crossed before its next look (`NAV_EVERY`) would be lost; in a
+        pause too, for the line crossed as the flight goes on."""
+        if not xp.getDatai(self._replay):
             self.progress.update(xp.getDatad(self._lat), xp.getDatad(self._lon), xp.getDataf(self._time),
                                  xp.getDatad(self._elevation))
 
@@ -879,6 +898,7 @@ class Computer:
         in the last flight and not yet done is not done in this one; a task picked on the page still is."""
         self.link.new_flight()
         self._actions = [a for a in self._actions if a["cmd"] in ("list_tasks", "load_task", "clear_task")]
+        self._held = None
         if self.progress is not None:
             self.progress = Progress(self.task)
             self._nav = None

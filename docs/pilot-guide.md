@@ -112,7 +112,7 @@ A small panel on the left of the screen. The vario readings and the centring arr
 
 | Item | What it shows |
 | --- | --- |
-| Large amber number, and the tape | Total energy rate, m/s, or knots with aviation units (the tape then spans ±10 kt) |
+| Large amber number, and the tape | Total energy rate, m/s, or knots with aviation units (the tape then spans ±10 kt). Gusts that only change your airspeed are left out, so in turbulence it is steadier than X-Plane's own vario |
 | `NET` | Netto: the air's own motion, from total energy and the glider's sink. Only the Laminar ASK 21 and the ASG29 B21 for X-Plane 12 have a measured polar, and any other glider shows `NET --` |
 | `AVG` | The average climb over the last 30 s, m/s or knots |
 | `THM` | The average climb since you began circling in this thermal, after 10 s of circling. A few straight seconds to move the circle stay in the same thermal. After 20 s straight it turns grey and keeps the last thermal's figure until the next |
