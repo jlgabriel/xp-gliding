@@ -47,7 +47,8 @@ INTS = ("poll_hz", "track_n", "track_epoch",  # track_*: the track's points and 
         "task_rev", "tasks_rev")  # change when the task loaded, or the list of tasks, is new
 OBJECTS = ("nav",)  # nav: the point flown to and what is left (nav/task.py, Progress.nav), or null;
 # its target gains here dh_m, req_ld, ddh_m and ttg_s (nav/glide.py) and, when there is something to
-# say, glide_ias_ms (the IAS DDH assumes on the first leg), needs and under (a point on the way: {label, m})
+# say, glide_ias_ms (the IAS DDH assumes on the first leg), needs and under (a point on the way: {label, m});
+# waits, true and only then there: the start does not count yet, the glider is on an adventure's tow
 LISTS = ("keys",)  # keys: the page's last commands, [number, name], done once each by the page
 
 

@@ -2,7 +2,8 @@
 // index.html?dev&offline for a map whose tiles never load, &ago=600 to start ten minutes in, and
 // &view=task to open on another view than the map, as the pilot's last one would; &glide for the
 // Glide Computer (&screen=info or thermal to open on another screen; &needs or &under for what its
-// header says of a point on the way, once the target is browsed ahead).
+// header says of a point on the way, once the target is browsed ahead); &tow for a start that waits for
+// the release.
 // The glider glides north-east for 40 s, then circles three times in a 2 m/s thermal while drifting in a
 // 12 kt wind, again and again; units switch every 20 s. The track is kept one point a second as
 // nav/track.py keeps it, and answered in the same form. Tasks: one file with a triangle ahead of
@@ -105,7 +106,7 @@
     var lim = finished ? {} : pts[active];
     var height = lim.max_m != null && p.msl > lim.max_m ? "high" : lim.min_m != null && p.msl < lim.min_m ? "low" : null;
     var tag = pts[ti].role === "start" ? "S" : pts[ti].role === "finish" ? "F" : String(ti);
-    return {name: pts[active].name, code: pts[active].code, index: active, count: pts.length, role: pts[active].role,
+    return {waits: active === 0 && /[?&]tow\b/.test(location.search), name: pts[active].name, code: pts[active].code, index: active, count: pts.length, role: pts[active].role,
             bearing_deg: bearing(here, at(active)), dist_m: d, task_left_m: left,
             task_done: started ? Math.max(0, 1 - left / TASK.total_m) : 0, in_zone: d < 600,
             started: started, finished: finished, armed: !started && d < 1000,

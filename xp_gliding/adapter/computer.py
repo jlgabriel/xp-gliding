@@ -993,6 +993,8 @@ class Computer:
             nav = dict(nav, target=dict(nav["target"], **NO_PREDICTION))
         elif self.progress is None:
             self.target_index, self.target_dist_m = -2, 0.0
+        if nav is not None and self._start_waits():
+            nav = dict(nav, waits=True)  # the page says it, or a line crossed on the tow looks missed
         ld = self.glide.ld
         self.ld = ld or 0.0
         self.ddh_m, self.ttg_s = ddh or 0.0, ttg or 0.0

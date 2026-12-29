@@ -170,13 +170,16 @@ xpg.glide = (function () {
     var t = target(s);
     // The task flown: FINISHED in green in place of TO:, while the target is still the finish.
     var done = !!(s.nav && s.nav.finished && t && t.role === "finish");
-    setText(els.toWord, done ? "FINISHED" : "TO:");
+    // On an adventure's tow the notice takes the place of the start's name, and of TO: and its tag:
+    // there is no room for them all.
+    var flownTo = !!(s.nav && t && t.index === s.nav.index), waits = !!(flownTo && s.nav.waits);
+    setText(els.toWord, done ? "FINISHED" : waits ? "" : "TO:");
     els.to.classList.toggle("done", done);
     setText(els.tag, t ? t.label : "");
-    els.tag.style.display = t ? "" : "none";
-    setText(els.name, t ? t.name : NONE);
+    els.tag.style.display = t && !waits ? "" : "none";
+    setText(els.name, !t ? NONE : waits ? "START after release" : t.name);
     // The height limits, while the target is the point flown to: they are its zone's.
-    if (s.nav && t && t.index === s.nav.index) xpg.task.drawLimit(els.limit, s.nav, u, true);
+    if (flownTo) xpg.task.drawLimit(els.limit, s.nav, u, true);
     else drawWay(t, u);
     // In a narrow window TO: gives its room to what the target itself does not say (app.css).
     els.to.classList.toggle("noted", !done && els.limit.textContent !== "");

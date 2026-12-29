@@ -182,7 +182,7 @@ A CUP file can hold waypoints only, with no task: turn point files for a site or
 
 The TASK tab shows the task's points, each with the length of the leg to it; the point you are flying to is in yellow and those behind you are dimmed, and once started, the distance left and the share done. Each point is taken by itself as you fly:
 
-- **the start** when you leave its zone, or cross its line going the way of the first leg; crossing it again before the first turn point starts the task again;
+- **the start** when you leave its zone, or cross its line going the way of the first leg; crossing it again before the first turn point starts the task again. In one of the [Soaring Adventures](making-adventures.md) begun behind the tug it counts only once you are off the tow, and both computers say *START after release* until then;
 - **each turn point and the finish** when you enter their zones.
 
 *Prev* and *Next* step back and forward by hand, for a point you want to skip or one taken by mistake; *Clear* unloads the task. A point you step back to stays the one you fly to until you leave its zone and enter it again. A move on X-Plane's map, *Put me near a cloud* or a new flight does not take any point or cross any line, even when it puts you inside a zone: fly out and back in. A new flight, or another glider, keeps the task and begins it again, not yet started and without the last flight's times.

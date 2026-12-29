@@ -294,6 +294,9 @@ body[data-view="task"] #tabs [data-view="task"] {
   background: rgba(20, 27, 35, 0.85);
   color: var(--text);
   border-bottom-color: var(--line);
+  /* They are links, and a link can be dragged: a press that moves a few pixels, as a VR controller's always
+     does, began a drag and the click was lost (Quest 3, 2026-12-29). */
+  -webkit-user-drag: none;
 }
 
 /* The track's legend: the highest height on top, the lowest under, the colours between. */

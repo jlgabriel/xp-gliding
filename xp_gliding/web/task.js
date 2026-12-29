@@ -113,7 +113,7 @@ xpg.task = (function () {
       return;
     }
     var u = f.units(s.units);
-    setText(els["nav-role"], nav.finished ? "DONE" : roleTag(nav.role, nav.index));
+    setText(els["nav-role"], nav.finished ? "DONE" : roleTag(nav.role, nav.index) + (nav.waits ? " after release" : ""));
     setText(els["nav-name"], nav.name);
     drawLimit(els["nav-limit"], nav, u);
     setText(els["nav-bearing"], f.degrees(nav.bearing_deg));
@@ -131,9 +131,10 @@ xpg.task = (function () {
   }
 
   // The height limits of the point flown to, red while the glider is outside them, with what is
-  // wrong unless `short` (the Glide Computer's header, where room is short).
+  // wrong unless `short` (the Glide Computer's header, where room is short). None while the start
+  // waits for the release: on the tow they say nothing yet, and their room is the notice's.
   function drawLimit(node, nav, u, short) {
-    var text = nav && !nav.finished ? f.limits(nav.max_m, nav.min_m, u) : "";
+    var text = nav && !nav.finished && !nav.waits ? f.limits(nav.max_m, nav.min_m, u) : "";
     var out = !!(text && nav.height);
     if (out && !short) text = (nav.height === "high" ? "TOO HIGH " : "TOO LOW ") + text;
     setText(node, text);

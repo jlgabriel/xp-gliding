@@ -12,6 +12,7 @@ from test_computer import add_browser, start
 from test_plugin_smoke import add_flights, command, dataref, fly_to, only_two_adventures, run_adventure
 from xp_gliding.adapter import adventure as adv
 from xp_gliding.adapter import adventure_card as ac
+from xp_gliding.nav.snapshot import snapshot_json
 
 PACKAGE = pathlib.Path(adv.__file__).parent.parent
 SHIPPED = PACKAGE / "assets" / "adventures"
@@ -248,6 +249,19 @@ def test_no_start_by_hand_on_the_tow_and_the_target_can_be_moved(page, monkeypat
     fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel2__misc__tow_in_progress=0)
     step()  # off the tow it is the pilot's to do, and told as by hand
     assert c.progress.started and c.progress.taken == [(1, "hand")]
+
+
+def test_the_computer_says_the_start_waits_for_the_release(page, monkeypatch):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch)
+    c = pi.computer
+    nav = c.values()["nav"]
+    assert nav["waits"] and nav["role"] == "start"
+    assert json.loads(snapshot_json(c.values()))["nav"]["waits"] is True
+    fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel2__misc__tow_in_progress=0)
+    assert "waits" not in c.values()["nav"]
+    c.start_closed, c.lent_task = True, None  # a task of the pilot's own: its start counts on the tow too
+    assert "waits" not in c.values()["nav"]
 
 
 def test_its_close_box_destroys_it_and_its_place_is_kept(page):
