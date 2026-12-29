@@ -69,7 +69,9 @@ def state_lines(start, a, lacking, tried=()):
             return [("X-Plane is paused. Unpause it to go on.", AMBER)], []
         if start.adventure.on_tow:
             return [("Loaded. Waiting for the tug and the day's wind.", AMBER)], []
-        return [("Loaded. The glider is held in flight while the wind, the wave and its cloud come up.", AMBER)], []
+        wave = start.adventure.sky.get("wave_ms", 0.0) > 0.0
+        return [("Loaded. The glider is held in flight while the wind, "
+                 f"{'the wave and its cloud' if wave else 'the thermals and their clouds'} come up.", AMBER)], []
     if start.stage == adv.READY and start.adventure.on_tow:
         return ([("Ready, and paused for you. This glider's wheel brake is off, so the tug goes as soon as you take over.", GREEN)],
                 [("Take over", "take_over"), close])

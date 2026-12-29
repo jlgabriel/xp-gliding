@@ -1,0 +1,79 @@
+{
+  "format": 1,
+  "id": "minden-the-return-ticket",
+  "revision": 1,
+  "author": "XP-Gliding, after an idea by Astra",
+  "name": "Minden: The Return Ticket",
+  "place": "Minden-Tahoe, Nevada (KMEV)",
+  "briefing": {
+    "about": "A summer tailwind takes you east over the Pine Nut Mountains to Yerington. Turn for home, and the same ridge stands before you again, now with the wind against you.",
+    "goal": "Cross the start line eastward, round Yerington, and come home to Minden.",
+    "question": "How high will you be when you leave Yerington?",
+    "hint": "The computer counts the height to reach the field, not the ridge half way. To clear that one too, leave with 3450 m (11,320 ft).",
+    "tips": [
+      "Turn on Oxygen for the pilot in the XP-Gliding menu first: the clouds stand near 4000 m (13,120 ft).",
+      "After the release, climb near the field first. The ridge is 2530 m (8300 ft) high on the straight line.",
+      "The wind lends you 22 km/h (12 kt) on the way out, and wants them back.",
+      "The computer opens with the task and names the point to fly to."
+    ],
+    "lift": "Thermals",
+    "level": "Advanced",
+    "minutes": 75
+  },
+  "glider": {
+    "name": "Schleicher ASG 29 (B21 NG)",
+    "path": "Aircraft/Extra Aircraft/ASG29_B21_NG/ASG29_B21_NG.acf",
+    "payload_kg": [
+      0.0
+    ]
+  },
+  "start": {
+    "kind": "aerotow",
+    "airport_id": "KMEV",
+    "runway": "30",
+    "latitude": 38.99523,
+    "longitude": -119.7453,
+    "elevation_msl_m": 1440,
+    "tug": {
+      "name": "Piper PA-18 Super Cub",
+      "path": "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf"
+    },
+    "tow_route": "right_circuit",
+    "release_above_field_m": 600
+  },
+  "time": {
+    "month": 7,
+    "day": 20,
+    "local_hour": 14.5
+  },
+  "weather": {
+    "ground_msl_m": 1440,
+    "visibility_km": 60,
+    "wind": [
+      {
+        "altitude_msl_ft": 4724,
+        "speed_kt": 12,
+        "from_true_deg": 270
+      },
+      {
+        "altitude_msl_ft": 40000,
+        "speed_kt": 12,
+        "from_true_deg": 270
+      }
+    ]
+  },
+  "sky": {
+    "seed": 18,
+    "wstar_ms": 4.0,
+    "zi_m": 3500,
+    "sky": "wide_carriers",
+    "streets_enabled": false
+  },
+  "task": {
+    "file": "task.cup",
+    "height_when_left": {
+      "point": 1,
+      "within_m": 1500
+    }
+  }
+}

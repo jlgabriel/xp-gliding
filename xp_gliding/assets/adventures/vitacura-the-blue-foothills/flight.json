@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "id": "vitacura-the-blue-foothills",
+  "revision": 1,
+  "author": "XP-Gliding, after an idea by Astra",
+  "name": "Vitacura: The Blue Foothills",
+  "place": "Vitacura, Santiago, Chile (SCLC)",
+  "briefing": {
+    "about": "Not a cloud over Santiago. The afternoon sun lights the slopes above the city, and the thermals rise from them. No cumulus shows you where: the ground does.",
+    "goal": "Cross the start line northward, round Santa Martina, Puente Mapocho and El Abanico in that order, and come home to Vitacura.",
+    "question": "Which slope will give you the next climb?",
+    "hint": "At this hour the sun is in the west. The slopes that face it are the warm ones.",
+    "tips": [
+      "If Training markers is ticked in the XP-Gliding menu, untick it: it would show you the thermals.",
+      "Choose your first slope while you are still on the tow.",
+      "The climbs end near 2900 m (9510 ft), with no cloud to tell you.",
+      "Between Puente Mapocho and El Abanico the straight line crosses ground of 1850 m (6070 ft). Low, go round it by the west.",
+      "From 1500 m (4920 ft) over El Abanico the glide home needs no other climb.",
+      "The computer opens with the task and names the point to fly to."
+    ],
+    "lift": "Thermals",
+    "level": "Intermediate",
+    "minutes": 60
+  },
+  "glider": {
+    "name": "Schleicher ASK 21",
+    "path": "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf",
+    "payload_kg": [
+      90.2,
+      90.2
+    ]
+  },
+  "start": {
+    "kind": "aerotow",
+    "airport_id": "SCLC",
+    "runway": "26",
+    "latitude": -33.37991,
+    "longitude": -70.57722,
+    "elevation_msl_m": 686,
+    "tug": {
+      "name": "Piper PA-18 Super Cub",
+      "path": "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf"
+    },
+    "tow_route": "left_circuit",
+    "release_above_field_m": 1200
+  },
+  "time": {
+    "month": 12,
+    "day": 22,
+    "local_hour": 16.5
+  },
+  "weather": {
+    "ground_msl_m": 686,
+    "visibility_km": 60,
+    "wind": [
+      {
+        "altitude_msl_ft": 2251,
+        "speed_kt": 4,
+        "from_true_deg": 270
+      },
+      {
+        "altitude_msl_ft": 40000,
+        "speed_kt": 4,
+        "from_true_deg": 270
+      }
+    ]
+  },
+  "sky": {
+    "seed": 77,
+    "wstar_ms": 3.5,
+    "zi_m": 3000,
+    "sky": "wide_carriers",
+    "blue_day": true,
+    "slopes_enabled": true
+  },
+  "task": {
+    "file": "task.cup",
+    "height_when_left": {
+      "point": 3,
+      "within_m": 1500
+    }
+  }
+}

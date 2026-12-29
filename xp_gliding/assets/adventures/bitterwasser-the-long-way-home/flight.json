@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "id": "bitterwasser-the-long-way-home",
+  "revision": 1,
+  "author": "XP-Gliding, after an idea by Astra",
+  "name": "Bitterwasser: The Long Way Home",
+  "place": "Bitterwasser, Namibia (FYBJ)",
+  "briefing": {
+    "about": "Kiripotib lies almost due north, and that is where the wind comes from. It lines the cumulus up in streets along your way. You start in the air, just south of Bitterwasser.",
+    "goal": "Cross the start line northward, round Kiripotib, and come home to Bitterwasser.",
+    "question": "How far can you fly without turning?",
+    "hint": "Look along the street, not only at the next cloud, and change streets while you are still high.",
+    "tips": [
+      "Streets lie some 7 km apart, and the air sinks between them. Go straight across, and fast.",
+      "Going north the wind takes 33 km/h (18 kt) off your speed over the ground. Coming home it gives them back.",
+      "From 2650 m (8690 ft) over Kiripotib the glide home needs no other climb.",
+      "The computer opens with the task and names the point to fly to."
+    ],
+    "lift": "Thermals",
+    "level": "Intermediate",
+    "minutes": 90
+  },
+  "glider": {
+    "name": "Schleicher ASG 29 (B21 NG)",
+    "path": "Aircraft/Extra Aircraft/ASG29_B21_NG/ASG29_B21_NG.acf",
+    "payload_kg": [
+      0.0
+    ]
+  },
+  "start": {
+    "kind": "air",
+    "latitude": -23.8872,
+    "longitude": 17.9984,
+    "altitude_msl_m": 2500,
+    "heading_true_deg": 356,
+    "indicated_airspeed_kmh": 120,
+    "pitch_deg": -1.2,
+    "sink_ms": 0.8,
+    "trim": -0.5
+  },
+  "time": {
+    "month": 12,
+    "day": 15,
+    "local_hour": 14.0
+  },
+  "weather": {
+    "ground_msl_m": 1262,
+    "visibility_km": 60,
+    "wind": [
+      {
+        "altitude_msl_ft": 4140,
+        "speed_kt": 18,
+        "from_true_deg": 356
+      },
+      {
+        "altitude_msl_ft": 40000,
+        "speed_kt": 18,
+        "from_true_deg": 356
+      }
+    ]
+  },
+  "sky": {
+    "seed": 8,
+    "wstar_ms": 3.5,
+    "zi_m": 2500,
+    "sky": "wide_carriers",
+    "streets_enabled": true
+  },
+  "task": {
+    "file": "task.cup",
+    "height_when_left": {
+      "point": 1,
+      "within_m": 1500
+    }
+  }
+}

@@ -356,6 +356,7 @@ IDLE, ASKED, HOLDING, READY, FLYING, FAILED = range(6)
 SHOWN_S = 0.3  # from asked to the call: time for the window to say that it is loading
 HELD_FRAMES = 10  # in a row with all as asked
 PATIENCE_S = 45.0  # of running sim, for all to be as asked
+CUMULUS_S = 35.0  # and of that, for the cumulus in reach
 NEAR_M = 1500.0  # the hold flies on, some 45 m/s over the ground with a wind behind; on a runway, its
 # end is this near the place in the file, which is the airfield's
 HEIGHT_M = 100.0
@@ -373,11 +374,12 @@ class Start:
     """Starts an adventure and holds the glider until the flight is as asked.
 
     io: `xpio.FlightIO`. lend(adventure), give_back(): its settings and task put in use, and the
-    pilot's back. wave_stands(): our wave, probed and standing; cloud_stands(): its lenses, whole. log(text)."""
+    pilot's back. wave_stands(): our wave, probed and standing; cloud_stands(): its lenses, whole. log(text).
+    cumulus_stand(): the thermals' clouds, asked in every frame of the hold in the air."""
 
-    def __init__(self, io, lend, give_back, wave_stands, cloud_stands, log):
+    def __init__(self, io, lend, give_back, wave_stands, cloud_stands, log, cumulus_stand=lambda: True):
         self.io, self.lend, self.give_back, self.log = io, lend, give_back, log
-        self.wave_stands, self.cloud_stands = wave_stands, cloud_stands
+        self.wave_stands, self.cloud_stands, self.cumulus_stand = wave_stands, cloud_stands, cumulus_stand
         self.stage = IDLE
         self.adventure = None
         self.loading = False  # inside initFlight: the messages of a new flight are this one's
@@ -485,6 +487,11 @@ class Start:
         else:
             checks.append(("airspeed", abs(s.ias_ms - a.ias_ms) <= AIRSPEED_MS, f"{s.ias_ms * 3.6:.0f} km/h",
                            f"{a.ias_ms * 3.6:.0f} km/h"))
+            if a.sky["thermals_enabled"]:
+                # Seen at Bitterwasser, 2026-12-29: the first cumulus came into view some 20 s after the pilot
+                # had the stick. Not asked for longer than CUMULUS_S: a flight can begin without them.
+                stand = bool(self.cumulus_stand())
+                checks.append(("cumulus", stand or self._ran >= CUMULUS_S, "standing" if stand else "not all standing", "standing"))
         if a.sky["wave_ms"] > 0.0:
             stands = bool(self.wave_stands())
             checks.append(("wave", stands, "standing" if stands else "not standing", "standing"))

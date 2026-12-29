@@ -1,0 +1,5 @@
+name,code,country,lat,lon,elev,style,rwdir,rwlen,rwwidth,freq,desc,userdata,pics
+"Minden",KMEV,US,3900.004N,11944.992W,1440.0m,5,,,,,"Airfield",,
+"Yerington",O43,US,3900.325N,11909.394W,1335.0m,5,,,,,"Airfield",,
+-----Related Tasks-----
+"Minden - Yerington - Minden","Minden","Minden","Yerington","Minden","Minden"

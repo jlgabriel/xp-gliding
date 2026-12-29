@@ -1,0 +1,5 @@
+name,code,country,lat,lon,elev,style,rwdir,rwlen,rwwidth,freq,desc,userdata,pics
+"Omarama",NZOA,NZ,4429.167S,16959.114E,416.0m,5,,,,,"Airfield",,
+"Pukaki",NZUK,NZ,4414.320S,17007.157E,480.0m,5,,,,,"Airfield",,
+-----Related Tasks-----
+"Omarama - Pukaki - Omarama","Omarama","Omarama","Pukaki","Omarama","Omarama"

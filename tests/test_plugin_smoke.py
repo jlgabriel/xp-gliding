@@ -1755,6 +1755,27 @@ def test_a_filled_cloud_settles_to_its_steady_rate(plugin):
                > data["sim/time/zulu_time_sec"] for rate, th in near)
 
 
+def test_the_clouds_stand_once_all_are_known_and_filled(plugin):
+    """What an adventure's start in the air waits for, hurrying the tiles meanwhile."""
+    pi, xp, data = plugin
+    first_clouds(pi, data)
+    assert not pi.clouds.stands()
+    clouds_tick(pi, data)
+    assert pi.clouds.hurry  # at the next frame again
+    fill_sky(pi, data)
+    assert not pi.clouds.stands()  # known, and still filling
+    data["sim/time/zulu_time_sec"] += pi.clouds.planner.params.mean_ttl_s / pi.clouds.planner.params.prewarm + 1.0
+    clouds_tick(pi, data)
+    assert pi.clouds.stands() and pi.cumulus_stand()
+    clouds_tick(pi, data)
+    clouds_tick(pi, data)
+    assert not pi.clouds.hurry
+    pi.clouds.clear()
+    assert not pi.clouds.stands()  # another flight's sky
+    pi.settings.blue_day = True
+    assert pi.cumulus_stand()
+
+
 def settled_sky(pi, data):
     """A full sky, every cloud past its fast fill and its rest: in steps, or it is a new sky."""
     fill_sky(pi, data)
@@ -6263,10 +6284,21 @@ def add_flights(pi, xp, data, tmp_path):
     xp.getDatavi, xp.setDatavf = get_vector_i, set_vector_f
 
 
+def only_two_adventures(pi, monkeypatch):
+    """Bishop's and Santiago's alone, whatever others come with the plugin."""
+    names = pi.find_adventures.__func__.__globals__
+    find = names["find_adventures"]
+    two = ("bishop-first-wave", "santiago-first-triangle")
+    monkeypatch.setitem(names, "find_adventures", lambda folder: [
+        f for f in find(folder) if folder != names["ADVENTURES"] or f.endswith(two)])
+    pi.find_adventures()
+
+
 @pytest.fixture
-def bishop(plugin, tmp_path):
+def bishop(plugin, tmp_path, monkeypatch):
     """The plugin in an X-Plane that starts flights, and what the plain window needs of it."""
     pi, xp, data = plugin
+    only_two_adventures(pi, monkeypatch)
     add_flights(pi, xp, data, tmp_path)
     xp.Font_Proportional, xp.MouseDown = "font", "down"
     xp.WindowDecorationRoundRectangle = xp.WindowLayerFloatingWindows = "x"

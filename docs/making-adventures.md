@@ -1,6 +1,6 @@
 # Making a Soaring Adventure
 
-A Soaring Adventure is a folder with a file, `flight.json`, that says everything the flight depends on. The plugin comes with two, in `xp_gliding/assets/adventures/`, which are good to copy from. Yours go in X-Plane's folder, in `Output/xp-gliding/adventures/`, one folder each:
+A Soaring Adventure is a folder with a file, `flight.json`, that says everything the flight depends on. The plugin comes with nine, in `xp_gliding/assets/adventures/`, which are good to copy from. Yours go in X-Plane's folder, in `Output/xp-gliding/adventures/`, one folder each:
 
 ```
 Output/xp-gliding/adventures/

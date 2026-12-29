@@ -202,7 +202,7 @@ class FakeIO:
         slowed = 0.57 if a.on_tow else 1.0  # near the ground, as X-Plane does
         wind_e, wind_n = (slowed * w for w in a.wind_at(a.msl_m)) if there else (0.0, 0.0)
         return types.SimpleNamespace(
-            acf="D:\\X-Plane 12/" + a.acf, lat=a.lat, lon=a.lon, msl_m=a.msl_m - 4.0, load_kg=(180.4 if there else 79.0) + self.tank,
+            acf="D:\\X-Plane 12/" + a.acf, lat=a.lat, lon=a.lon, msl_m=a.msl_m - 4.0, load_kg=(sum(a.payload_kg) + 0.4 if there else -5.0) + self.tank,
             day=a.day_of_year, local_s=3600.0 * a.hour + self.frames / 60.0, wind_e=wind_e, wind_n=wind_n,
             ias_ms=a.ias_ms if not a.on_tow and self.frames > self.ias_after else 0.0)
 
@@ -238,9 +238,9 @@ class Flight:
     def __init__(self, folder=BISHOP):
         self.a = adv.read_adventure(folder)
         self.io, self.settings, self.log = FakeIO(self.a), Settings(), []
-        self.wave = self.cloud = True
+        self.wave = self.cloud = self.cumulus = True
         self.start = adv.Start(self.io, lambda a: self.settings.lend(a.settings()), self.back, lambda: self.wave, lambda: self.cloud,
-                               self.log.append)
+                               self.log.append, lambda: self.cumulus)
         self.now = 100.0
 
     def back(self):
@@ -283,6 +283,23 @@ def test_the_wave_is_waited_for_and_its_absence_told():
     f.wave = True  # and it can be tried again
     assert f.start.ask(f.a, f.now)
     f.run(6.0)
+    assert f.start.stage == adv.READY
+
+
+def test_the_cumulus_are_waited_for_in_the_air_but_not_for_ever():
+    bitterwasser = BISHOP.parent / "bitterwasser-the-long-way-home"
+    f = Flight(bitterwasser)
+    f.cumulus = False
+    f.start.ask(f.a, f.now)
+    f.run(20.0)
+    assert f.start.stage == adv.HOLDING and [c[0] for c in f.start.checks if not c[1]] == ["cumulus"]
+    f.cumulus = True
+    f.run(1.0)
+    assert f.start.stage == adv.READY
+    f = Flight(bitterwasser)
+    f.cumulus = False
+    f.start.ask(f.a, f.now)
+    f.run(37.0)
     assert f.start.stage == adv.READY
 
 

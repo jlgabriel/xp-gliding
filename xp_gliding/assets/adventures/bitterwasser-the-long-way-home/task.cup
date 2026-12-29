@@ -1,0 +1,5 @@
+name,code,country,lat,lon,elev,style,rwdir,rwlen,rwwidth,freq,desc,userdata,pics
+"Bitterwasser",FYBJ,NA,2351.882S,01759.802E,1262.0m,5,,,,,"Airfield",,
+"Kiripotib",FY21,NA,2319.629S,01756.982E,1311.0m,5,,,,,"Airfield",,
+-----Related Tasks-----
+"Bitterwasser - Kiripotib - Bitterwasser","Bitterwasser","Bitterwasser","Kiripotib","Bitterwasser","Bitterwasser"

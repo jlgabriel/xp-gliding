@@ -306,7 +306,7 @@ def convert(args):
         print("the weather says", "no strength;" if core is None else "", "no base;" if base_m is None else "", "ours are used")
 
     ground = pictures.Ground(args.xplane)
-    edges = round_the_task([(p.lat, p.lon) for p in points] + [(lat, lon)])
+    edges = pictures.round_the_task([(p.lat, p.lon) for p in points] + [(lat, lon)])
     west, east, south, north = edges
     grid = np.meshgrid(np.linspace(south, north, 200), np.linspace(west, east, 200))
     mean = float(ground.at(*grid).mean())
@@ -409,17 +409,6 @@ def convert(args):
     print("done:", folder)
 
 
-def round_the_task(places, ratio=1.2):
-    """(west, east, south, north) of a map holding them all, wider than high."""
-    lats, lons = zip(*places)
-    mid_lat, mid_lon = (min(lats) + max(lats)) / 2.0, (min(lons) + max(lons)) / 2.0
-    cos = math.cos(math.radians(mid_lat))
-    high, wide = 1.3 * (max(lats) - min(lats)) + 0.03, 1.3 * (max(lons) - min(lons)) * cos + 0.03
-    high, wide = max(high, wide / 1.5), max(wide, ratio * high)
-    return (round(mid_lon - wide / cos / 2.0, 4), round(mid_lon + wide / cos / 2.0, 4),
-            round(mid_lat - high / 2.0, 4), round(mid_lat + high / 2.0, 4))
-
-
 def crop(image, ratio, width, path):
     w, h = image.size
     cw, ch = min(w, h * ratio), min(h, w / ratio)
@@ -433,13 +422,8 @@ def draw(package, ground, task, folder, edges, base, home, direct):
         crop(cover, 16 / 9, 1600, os.path.join(folder, "cover.jpg"))
         crop(cover, 2.5, 1400, os.path.join(folder, "banner.jpg"))
     pictures.draw_map(ground, *edges, os.path.join(folder, "map.jpg"))
-    points, marks = task.points, np.cumsum([0.0] + task.legs_m) / 1000.0
-    km, h = [], []
-    for p, q, at, d in zip(points, points[1:], marks, task.legs_m):
-        s = np.arange(0.0, d, max(100.0, task.total_m / 600.0)) / d
-        km += (at + s * d / 1000.0).tolist()
-        h += ground.at(p.lat + s * (q.lat - p.lat), p.lon + s * (q.lon - p.lon)).tolist()
-    km, h = np.array(km), np.array(h)
+    points = task.points
+    km, h, marks = pictures.along(ground, task)
     # Over high ground our clouds are raised: 300 m over the highest under their drift.
     level = np.array([max(base, h[np.abs(km - x) < 2.0].max() + fields.BASE_MARGIN_M) for x in km])
     top = max(level.max(), h.max()) + 350.0

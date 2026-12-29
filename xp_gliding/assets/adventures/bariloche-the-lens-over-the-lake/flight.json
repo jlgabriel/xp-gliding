@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "id": "bariloche-the-lens-over-the-lake",
+  "revision": 1,
+  "author": "XP-Gliding, after an idea by Astra",
+  "name": "Bariloche: The Lens over the Lake",
+  "place": "Nahuel Huapi, Argentina (SA8B)",
+  "briefing": {
+    "about": "Wind from the Andes, 30 kt of it, and a wave over the shore of the Nahuel Huapi. Today a lens-shaped cloud marks it. In the sister flight it does not: learn the place now.",
+    "goal": "Find the band, leave it on purpose, and find it again. End above 3700 m (12,140 ft), 500 m higher than you began.",
+    "question": "What on the ground lies under the climb?",
+    "hint": "Look down while the vario is at its best: a bay, a point, a road. The wave stands still over it.",
+    "tips": [
+      "Turn on Oxygen for the pilot in the XP-Gliding menu first: you start at 3200 m (10,500 ft).",
+      "You start over the northern shore. The band is ahead, some 4 km downwind. Follow it south across the lake: it is stronger by the southern shore.",
+      "Fly on at 80 to 85 km/h. When the vario rises, turn the nose well into the wind.",
+      "To leave it, fly downwind for a minute. To come back, fly into the wind."
+    ],
+    "lift": "Mountain wave",
+    "level": "Second wave",
+    "minutes": 30
+  },
+  "glider": {
+    "name": "Schleicher ASK 21",
+    "path": "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf",
+    "payload_kg": [
+      90.2,
+      90.2
+    ]
+  },
+  "start": {
+    "kind": "air",
+    "latitude": -41.05,
+    "longitude": -71.325,
+    "altitude_msl_m": 3200,
+    "heading_true_deg": 110,
+    "indicated_airspeed_kmh": 85,
+    "pitch_deg": 5.4,
+    "sink_ms": 1.0,
+    "trim": 0.7
+  },
+  "time": {
+    "month": 11,
+    "day": 15,
+    "local_hour": 13.0
+  },
+  "weather": {
+    "ground_msl_m": 780,
+    "visibility_km": 60,
+    "wind": [
+      {
+        "altitude_msl_ft": 2559,
+        "speed_kt": 30,
+        "from_true_deg": 270
+      },
+      {
+        "altitude_msl_ft": 40000,
+        "speed_kt": 30,
+        "from_true_deg": 270
+      }
+    ]
+  },
+  "sky": {
+    "seed": 1,
+    "thermals_enabled": false,
+    "wave_ms": 4.0,
+    "wave_terrain": true,
+    "wave_weather": false,
+    "wave_lens": true
+  }
+}

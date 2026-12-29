@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "id": "omarama-the-next-band",
+  "revision": 1,
+  "author": "XP-Gliding, after an idea by Astra",
+  "name": "Omarama: The Next Band",
+  "place": "Omarama, New Zealand (NZOA)",
+  "briefing": {
+    "about": "A 30 kt north-wester blows over the Southern Alps, and the lens-shaped clouds mark its waves over the basin. Pukaki is only thirty kilometres away. No band goes all the way there.",
+    "goal": "Cross the start line northward, round Pukaki, and come home to Omarama.",
+    "question": "Stay in this band, or leave it for the next?",
+    "hint": "Leave while it still climbs. The air between two bands sinks hard, and the height you take with you is what gets you across.",
+    "tips": [
+      "Turn on Oxygen for the pilot in the XP-Gliding menu first: you start at 3200 m (10,500 ft), and the wave goes on above.",
+      "Cross the start line, then turn right: the first band stands some 6 km east of the field, downwind. Its cloud is to the south-east.",
+      "It leaves your way about half way to Pukaki. The next one comes in from the west.",
+      "In a band, turn the nose into the wind until you stay over the same ground.",
+      "The computer opens with the task and names the point to fly to."
+    ],
+    "lift": "Mountain wave",
+    "level": "Advanced",
+    "minutes": 55
+  },
+  "glider": {
+    "name": "Schleicher ASG 29 (B21 NG)",
+    "path": "Aircraft/Extra Aircraft/ASG29_B21_NG/ASG29_B21_NG.acf",
+    "payload_kg": [
+      0.0
+    ]
+  },
+  "start": {
+    "kind": "air",
+    "latitude": -44.507,
+    "longitude": 169.968,
+    "altitude_msl_m": 3200,
+    "heading_true_deg": 10,
+    "indicated_airspeed_kmh": 110,
+    "pitch_deg": -1.9,
+    "sink_ms": 0.9,
+    "trim": 0.0
+  },
+  "time": {
+    "month": 1,
+    "day": 12,
+    "local_hour": 13.0
+  },
+  "weather": {
+    "ground_msl_m": 416,
+    "visibility_km": 60,
+    "wind": [
+      {
+        "altitude_msl_ft": 1365,
+        "speed_kt": 30,
+        "from_true_deg": 315
+      },
+      {
+        "altitude_msl_ft": 40000,
+        "speed_kt": 30,
+        "from_true_deg": 315
+      }
+    ]
+  },
+  "sky": {
+    "seed": 1,
+    "thermals_enabled": false,
+    "wave_ms": 3.0,
+    "wave_terrain": true,
+    "wave_weather": false,
+    "wave_lens": true
+  },
+  "task": {
+    "file": "task.cup"
+  }
+}

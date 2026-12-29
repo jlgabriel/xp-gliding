@@ -846,7 +846,7 @@ class PythonInterface:
         self.attempt = None  # `attempt.Attempt` at an adventure with a task; kept after it, for its card
         self.adventure_start = Start(FlightIO(), self.lend_adventure, self.take_adventure_back, self.wave_stands,
                                      lambda: self.lens.filled,
-                                     lambda text: print(f"{TAG} {text}"))
+                                     lambda text: print(f"{TAG} {text}"), self.cumulus_stand)
         self.briefing = Briefing(self.adventure_start, self.adventure_act, lambda text: print(f"{TAG} {text}"),
                                  len(self.adventures) > 1)
         if browser_available():
@@ -1731,6 +1731,7 @@ class PythonInterface:
             self.apply_setting(attr, value, lent=True)
         if self.settings.hotspots != hotspots:
             self.use_hotspots()
+        self.clouds.clear()  # the ones of the flight before are none of this one's
         if adventure.task is None:
             self.computer.take_task_back()  # of the adventure flown before this one
         else:
@@ -1750,6 +1751,10 @@ class PythonInterface:
     def wave_stands(self):
         """The wave of the flight begun now: its ground probed, and standing."""
         return self.wave_survey is None and self.wave_survey_status.left == 0 and self.injector.wave.active
+
+    def cumulus_stand(self):
+        """The thermals' clouds of the flight begun now, if it has any: all there to be seen."""
+        return not self.settings.clouds_enabled or self.settings.blue_day or self.clouds.stands()
 
     def on_sky_view(self, commandRef, phase, refcon):
         """The view from above X-Plane's clouds, or back to the pilot's view."""

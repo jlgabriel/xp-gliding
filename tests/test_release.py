@@ -56,7 +56,7 @@ def test_the_zip_brings_the_folder_for_the_pilots_cloud_styles(tmp_path):
         "adventures.html", "adventures.css", "adventures.js", "vendor/barlow/LICENSE",
         "vendor/barlow/barlow-semi-condensed-latin-400-normal.woff2")} <= names
     assert {f"{top}/xp_gliding/assets/adventures/{folder}/{name}"
-            for folder in ("bishop-first-wave", "santiago-first-triangle")
+            for folder in os.listdir(os.path.join(REPO, "xp_gliding", "assets", "adventures"))
             for name in ("flight.json", "cover.jpg", "banner.jpg", "map.jpg", "map.json")} <= names
     assert [n for n in names if f"/{OWN_FOLDER}/" in n] == [f"{top}/{OWN_FOLDER}/README.txt"]
     # What is for development only stays out.

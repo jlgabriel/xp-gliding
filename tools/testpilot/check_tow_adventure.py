@@ -1,7 +1,7 @@
 """Any Soaring Adventure that starts behind the tug, in X-Plane: chosen, loaded, towed and released.
 
 Usage (X-Plane running, at its main menu or in a flight; XP-Gliding installed):
-    python tools/testpilot/check_tow_adventure.py <the adventure's folder> [--utc-offset H] [--shots] [--short]
+    python tools/testpilot/check_tow_adventure.py <the adventure's folder> [--utc-offset H] [--shots] [--short] [--stay]
 
 Begins with the Cessna 172 at Tobalaba. The card is chosen and flown: the glider on the runway behind the tug, with
 the clouds and thermals of the day. The test pilot follows the tug along its whole route, watching the ground
@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 
 import check_santiago as cs  # noqa: E402
-from check_adventure import G, cessna, check, config, results  # noqa: E402
+from check_adventure import G, cessna, check, choose, config, results  # noqa: E402
 from probe_tow import screenshot  # noqa: E402
 from xpweb import XPlaneWebAPI  # noqa: E402
 
@@ -59,14 +59,7 @@ def main(args):
     since = os.path.getsize(cs.LOG)
     cessna(api)
     his = {name: api.get(G + name) for name in cs.SETTINGS}
-    if not api.get(G + "adventures/page"):
-        api.command(G + "adventures/toggle")
-        time.sleep(1.5)
-    for _ in range(12):
-        if api.get(G + "adventures/chosen") == args.place:
-            break
-        api.command(G + "adventures/next")
-        time.sleep(0.7)
+    choose(api, args.folder)
     if args.shots:
         screenshot(api, "card")
     paused = the_start(api, adventure.id, args.shots)
@@ -81,9 +74,13 @@ def main(args):
     print("      thermals", {name: api.get(G + name) for name in cs.SKY}, flush=True)
     line = adventure.task.points[0]
     cs.tow(api, adventure.launch["tow_release_m"], (line.lat, line.lon), args.short, args.shots,
-           *([G + "adventures/take_over"] if paused else []))
+           crosses=False, **({"go": G + "adventures/take_over"} if paused else {}))
     if args.shots:
         screenshot(api, "released")
+    if args.stay:
+        api.command("sim/operation/pause_on")
+        print(f"{sum(results)} of {len(results)} pass; left there, paused")
+        return 0 if all(results) else 1
     cessna(api)
     now = {name: api.get(G + name) for name in cs.SETTINGS}
     check("another flight: the pilot's settings back", now == his and api.get(G + "adventures/stage") == 0, now)
@@ -95,8 +92,8 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("folder")
-    parser.add_argument("--place", type=int, default=2, help="its place in the window's list, from 0")
     parser.add_argument("--utc-offset", type=float)
     parser.add_argument("--shots", action="store_true")
     parser.add_argument("--short", action="store_true")
+    parser.add_argument("--stay", action="store_true", help="paused after the release, with no flight after it")
     sys.exit(main(parser.parse_args()))

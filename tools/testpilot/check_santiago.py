@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 
-from check_adventure import G, P, cessna, check, config, results, until  # noqa: E402
+from check_adventure import G, P, cessna, check, choose, config, results, until  # noqa: E402
 from check_bishop import stick_centred  # noqa: E402
 from check_launches import fly as follow  # noqa: E402
 from pilot import AGL, IAS, KT_TO_KMH, OVERRIDES, Pilot, release  # noqa: E402
@@ -73,8 +73,9 @@ def the_start(api, label, shots):
     return dict({name: api.get(G + name) for name in SKY}, t=api.get("sim/time/local_time_sec"))
 
 
-def tow(api, release_m, line, short=False, shots=False, go="sim/flight_controls/park_brake_release"):
-    """The whole tow, released 3 s after the tug is at its height. go: the command that lets the tug off."""
+def tow(api, release_m, line, short=False, shots=False, go="sim/flight_controls/park_brake_release", crosses=True):
+    """The whole tow, released 3 s after the tug is at its height. go: the command that lets the tug off.
+    crosses: the circuit goes over the start line, as Santiago's does; crossings are counted in its direction."""
     names = BASE + (LAT, LON, MSL, WX, WZ, NAV, HEIGHT, PHASE, G + "wind/dlat_deg", G + "wind/dlon_deg")
     stream = XPlaneStream(api, names)
     stream.wait_for(names, timeout=10.0)
@@ -86,7 +87,8 @@ def tow(api, release_m, line, short=False, shots=False, go="sim/flight_controls/
     try:
         api.command(go)
         shown = not shots
-        end, airborne, before = time.monotonic() + 420.0, False, None
+        # The Super Cub climbs with the ASK 21 at 2.2 m/s.
+        end, airborne, before = time.monotonic() + max(420.0, 120.0 + release_m / 1.8), False, None
         while time.monotonic() < end:
             time.sleep(0.02)
             v, _ = stream.snapshot()
@@ -115,10 +117,13 @@ def tow(api, release_m, line, short=False, shots=False, go="sim/flight_controls/
         release(api)
     took, off = v[SIM_TIME] - begun, distance_m(*here, v[LAT], v[LON])
     speeds = [w for _, w in winds]
-    check("the tow", not v[TOWING] and (short or top is not None and abs(v[AGL] - release_m) < 80.0),
-          f"released after {took:.0f} s at {v[MSL]:.0f} m, {v[AGL]:.0f} m over the ground, {off / 1000.0:.1f} km "
+    check("the tow", not v[TOWING] and (short or top is not None and abs(v[HEIGHT] - release_m) < 80.0),
+          f"released after {took:.0f} s at {v[MSL]:.0f} m, {v[HEIGHT]:.0f} m over the field, {v[AGL]:.0f} m over the ground, {off / 1000.0:.1f} km "
           f"toward {bearing_deg(*here, v[LAT], v[LON]):.0f} from the start of the roll")
-    check("the line crossed with the tug is no start", (crossed > 0 or short or distance_m(*here, *line) > 3000.0) and points == {0}, f"{crossed} times, points seen {points}")
+    if crosses:
+        check("the line crossed with the tug is no start", (crossed > 0 or short) and points == {0}, f"{crossed} times, points seen {points}")
+    else:
+        check("no start on the tow", points == {0}, f"points seen {points}")
     drift = math.hypot(v[G + "wind/dlat_deg"] * 111195.0, v[G + "wind/dlon_deg"] * 111195.0 * math.cos(math.radians(here[0])))
     print(f"      wind at the glider {min(speeds) / 0.514444:.1f}-{max(speeds) / 0.514444:.1f} kt; "
           f"the sky's offset {drift:.0f} m", flush=True)
@@ -166,16 +171,10 @@ def main(shots, short):
     points = [(p.lat, p.lon) for p in santiago.task.points]
     cessna(api)
     his = {name: api.get(G + name) for name in SETTINGS}
-    api.command(G + "adventures/toggle")
-    time.sleep(1.0)
-    for _ in range(5):
-        if api.get(G + "adventures/chosen") == 1:
-            break
-        api.command(G + "adventures/next")
-        time.sleep(1.0)
+    chosen = choose(api, FOLDER)
     if shots:
         screenshot(api, "card")
-    check("the card chosen, nothing changed", api.get(G + "adventures/chosen") == 1
+    check("the card chosen, nothing changed", chosen
           and his == {name: api.get(G + name) for name in SETTINGS}, his)
     first = the_start(api, "first", shots)
     if first is None:

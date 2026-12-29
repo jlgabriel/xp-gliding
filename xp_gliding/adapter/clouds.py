@@ -49,6 +49,8 @@ JUMP_S = 120.0  # a larger jump of the sim's clock than this: time was changed, 
 MAX_BASES = 20000
 ORDER_PERIOD_S = 2.0  # how often the glider's moves are looked at, for the clouds' rings
 ORDER_LOADING_PERIOD_S = 10.0  # while tiles load, which takes about 5 min: less often, to load them
+STAND_M = 10000.0  # `stands`: the clouds a pilot chooses the way by
+
 
 def cloud_heading(thermal):
     """A heading (deg) of the cloud's own, so clouds drawn from one object differ: the object
@@ -197,6 +199,8 @@ class CumulusClouds:
         self._last_t = None
         self.more = False  # the planner left new clouds for later
         self.hurry = False  # the next update is wanted in the next frame, not at its usual pace
+        self.hurried = False  # the whole sky is wanted at once: asked for again before each update (`stands`)
+        self._here = 0.0, 0.0  # e, n at the last plan
         self.share = 1.0  # what X-Plane's clouds leave of w* (`engine/shade.py`): fewer, smaller cumulus
 
     def thermals(self):
@@ -296,6 +300,7 @@ class CumulusClouds:
             self._apply(actions, msl_m - s.agl_m, zi, drift, t, e, n)
             self.more = self.planner.more_waiting
             soon = self.catalog.missing or self.more
+            self._here = e, n
             wait = FILLING_PLAN_PERIOD_S if soon else PLAN_PERIOD_S
             self._next_plan = now + min(wait, self.planner.next_change - t)
             self._note_nearest(e, n)
@@ -310,11 +315,22 @@ class CumulusClouds:
             st.waiting = self.feeder.waiting(t)
         # The streets' margin near the glider, a bite a frame: at four a second the first cloud came
         # 25 s into a flight, against 3 without streets (flown 2026-12-22).
-        self.hurry = self.catalog.near_missing(lat, lon)
+        self.hurry = self.catalog.near_missing(lat, lon) or self.hurried and self.catalog.loaded_within_m(lat, lon) < STAND_M
+        self.hurried = False
         st.count = len(self.drawn)
         st.level_m = self.level_m or 0.0
         st.update_us = (time.perf_counter() - t0) * 1e6
         st.update_us_max = max(st.update_us_max, st.update_us)
+
+    def stands(self):
+        """Every cloud within STAND_M has had its fast filling: the pilot can see them. True too with none there.
+        Asked in every frame, it also hurries them: in a new sky the farther ones take minutes to load at the
+        usual pace."""
+        self.hurried = True
+        e, n = self._here
+        return self.failed or self.planner.known_m >= STAND_M and all(
+            item.fast_until <= self._last_t or math.hypot(th.e - e, th.n - n) > STAND_M
+            for th, item in self.planner.shown.items())
 
     def _note_nearest(self, e, n):
         """For tools: the nearest drawn cloud, how far, how high, how big and how grown. Once per

@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "id": "saint-auban-three-equal-sides",
+  "revision": 1,
+  "author": "XP-Gliding, after an idea by Astra",
+  "name": "Saint-Auban: Three Equal Sides",
+  "place": "Chateau-Arnoux-Saint-Auban, France (LFMX)",
+  "briefing": {
+    "about": "Three legs of thirty kilometres each. The first takes you north up the Durance valley to another gliding field. There you look east, and the mountains stand in the way.",
+    "goal": "Cross the start line northward, round La Motte du Caire and La Javie in that order, and come home to Saint-Auban.",
+    "question": "At La Motte du Caire, which way to La Javie?",
+    "hint": "The straight line is the shortest, over the mountains. The way round by the south is longer, over lower ground. Look at the clouds on both before you choose.",
+    "tips": [
+      "After the release, climb near the field first.",
+      "The straight way to La Javie crosses ground of 1860 m (6100 ft). The southern one goes by the hills north of Digne.",
+      "From 2100 m (6890 ft) over La Javie the glide home needs no other climb.",
+      "The computer opens with the task and names the point to fly to."
+    ],
+    "lift": "Thermals",
+    "level": "Intermediate",
+    "minutes": 110
+  },
+  "glider": {
+    "name": "Schleicher ASK 21",
+    "path": "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf",
+    "payload_kg": [
+      90.2,
+      90.2
+    ]
+  },
+  "start": {
+    "kind": "aerotow",
+    "airport_id": "LFMX",
+    "runway": "20",
+    "latitude": 44.0644,
+    "longitude": 5.99442,
+    "elevation_msl_m": 459,
+    "tug": {
+      "name": "Piper PA-18 Super Cub",
+      "path": "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf"
+    },
+    "tow_route": "left_circuit",
+    "release_above_field_m": 600
+  },
+  "time": {
+    "month": 7,
+    "day": 10,
+    "local_hour": 14.0
+  },
+  "weather": {
+    "ground_msl_m": 459,
+    "visibility_km": 60,
+    "wind": [
+      {
+        "altitude_msl_ft": 1506,
+        "speed_kt": 6,
+        "from_true_deg": 210
+      },
+      {
+        "altitude_msl_ft": 40000,
+        "speed_kt": 6,
+        "from_true_deg": 210
+      }
+    ]
+  },
+  "sky": {
+    "seed": 18,
+    "wstar_ms": 3.3,
+    "zi_m": 3400,
+    "sky": "wide_carriers",
+    "areas_enabled": true,
+    "streets_enabled": true
+  },
+  "task": {
+    "file": "task.cup",
+    "height_when_left": {
+      "point": 2,
+      "within_m": 1500
+    }
+  }
+}

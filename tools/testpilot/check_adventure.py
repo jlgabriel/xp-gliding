@@ -82,6 +82,30 @@ def cessna(api, seconds=300.0):
     time.sleep(2.0)
 
 
+def place_of(folder):
+    """An adventure's place in the window's list, from 0: the installed plugin's by name, then the pilot's own."""
+    names = []
+    for home in (os.path.join(DEFAULT_DIR, "Resources", "plugins", "PythonPlugins", "xp_gliding", "assets", "adventures"),
+                 os.path.join(DEFAULT_DIR, "Output", "xp-gliding", "adventures")):
+        if os.path.isdir(home):
+            names += [n for n in sorted(os.listdir(home)) if os.path.isfile(os.path.join(home, n, "flight.json"))]
+    return names.index(os.path.basename(os.path.normpath(folder)))
+
+
+def choose(api, folder):
+    """The window open on this adventure's card, whichever was left chosen. True if it is."""
+    wanted = place_of(folder)
+    if not api.get(G + "adventures/page"):
+        api.command(G + "adventures/toggle")
+        time.sleep(1.5)
+    for _ in range(30):
+        if api.get(G + "adventures/chosen") == wanted:
+            return True
+        api.command(G + "adventures/next")
+        time.sleep(0.7)
+    return False
+
+
 def until(api, stage, seconds):
     """Seconds until the adventure is at the stage, or None if it stopped or never came."""
     begun = time.monotonic()
@@ -131,13 +155,7 @@ def main(shots):
     cessna(api)
     his = {name: api.get(G + name) for name in SETTINGS}
     here, clock = place(api), api.get("sim/time/local_time_sec")
-    api.command(G + "adventures/toggle")
-    time.sleep(1.5)
-    for _ in range(5):  # Bishop's card, whichever was left chosen
-        if api.get(G + "adventures/chosen") == 0:
-            break
-        api.command(G + "adventures/next")
-        time.sleep(1.0)
+    choose(api, "bishop-first-wave")
     if shots:
         screenshot(api, "card")
     check("the card open, the flight as it was",

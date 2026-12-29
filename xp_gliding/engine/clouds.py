@@ -406,6 +406,7 @@ class CloudPlanner:
         self.params = params or CloudParams()
         self.shown = {}  # Thermal -> _Shown
         self.more_waiting = False  # the last step left new clouds for the next one
+        self.known_m = 0.0  # every cloud nearer than this was drawn by the last step
         self.next_change = math.inf  # the next time a rate must change, between steps
 
     def _steady(self, item, r, t):
@@ -520,6 +521,7 @@ class CloudPlanner:
         # New clouds last, the nearest first: the sky fills from the glider out.
         new.sort(key=lambda rt: (rt[0], rt[1].lat, rt[1].lon))
         self.more_waiting = self.more_waiting or len(new) > p.max_new
+        self.known_m = new[p.max_new][0] if len(new) > p.max_new else min(loaded_m, p.range_m)
         for r, th in new[:p.max_new]:
             item = self.shown[th] = self._plan_new(th, r, t)
             actions.append((CREATE, th, item.rate))
@@ -592,4 +594,5 @@ class CloudPlanner:
     def clear(self):
         """Forget every cloud (the adapter destroys the instances)."""
         self.shown.clear()
+        self.known_m = 0.0
         self.next_change = math.inf

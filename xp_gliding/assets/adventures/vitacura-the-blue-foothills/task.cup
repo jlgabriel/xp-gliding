@@ -1,0 +1,7 @@
+name,code,country,lat,lon,elev,style,rwdir,rwlen,rwwidth,freq,desc,userdata,pics
+"Vitacura",SCLC,CL,3322.832S,07034.871W,686.0m,5,,,,,"Airfield",,
+"Santa Martina",SMART,CL,3316.500S,07032.434W,1392.0m,1,,,,,"Turn point",,
+"Puente Mapocho",PMAPO,CL,3322.250S,07027.000W,1000.0m,14,,,,,"Bridge",,
+"El Abanico",ABANI,CL,3329.600S,07030.500W,900.0m,1,,,,,"Turn point",,
+-----Related Tasks-----
+"The Blue Foothills","Vitacura","Vitacura","Santa Martina","Puente Mapocho","El Abanico","Vitacura","Vitacura"

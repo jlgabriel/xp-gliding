@@ -104,9 +104,12 @@
       var line = band.map(at);
       shape(svg, "path", {d: path(line), fill: "none", stroke: "#fff", "stroke-opacity": 0.75, "stroke-width": 20, "stroke-linecap": "round", "stroke-linejoin": "round"});
       shape(svg, "path", {d: path(line), fill: "none", stroke: TASK, "stroke-width": 3, "stroke-dasharray": "9 7"});
-      // At its upwind end from the others: above its first point, which is the north one.
-      var end = line.reduce(function (a, b) { return b[1] < a[1] ? b : a; });
-      beside(svg, ["First band", "Second band", "Third band"][i] || "Band", end, [end[0], end[1] + 100], 18);
+      // At its north end; at the south one where a point of the task is near that.
+      var north = line.reduce(function (a, b) { return b[1] < a[1] ? b : a; });
+      var south = line.reduce(function (a, b) { return b[1] > a[1] ? b : a; });
+      var taken = map.points.some(function (p) { var c = at(p.at); return Math.hypot(c[0] - north[0], c[1] - north[1]) < 0.16 * W; });
+      var end = taken ? south : north;
+      beside(svg, ["First band", "Second band", "Third band"][i] || "Band", end, [end[0], end[1] + (taken ? -100 : 100)], 18);
     });
 
     var points = map.points.map(function (p) { return at(p.at); });

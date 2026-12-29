@@ -8,7 +8,7 @@ import shutil
 import pytest
 
 from test_computer import add_browser, start
-from test_plugin_smoke import add_flights, command, dataref, run_adventure
+from test_plugin_smoke import add_flights, command, dataref, only_two_adventures, run_adventure
 from xp_gliding.adapter import adventure as adv
 from xp_gliding.adapter import adventure_card as ac
 
@@ -30,6 +30,7 @@ def prepare(tmp_path, monkeypatch, **kw):
 @pytest.fixture
 def page(tmp_path, monkeypatch):
     pi, xp, data = prepare(tmp_path, monkeypatch)
+    only_two_adventures(pi, monkeypatch)
     yield pi, xp, data
     pi.XPluginDisable()
     pi.XPluginStop()
