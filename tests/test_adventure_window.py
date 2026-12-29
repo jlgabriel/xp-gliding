@@ -1,0 +1,268 @@
+"""The adventures' page (adapter/adventure_window.py, adapter/adventure_card.py), with a fake browser, and the
+folder of the pilot's own adventures."""
+import json
+import pathlib
+import re
+import shutil
+
+import pytest
+
+from test_computer import add_browser, start
+from test_plugin_smoke import add_flights, command, dataref, run_adventure
+from xp_gliding.adapter import adventure as adv
+from xp_gliding.adapter import adventure_card as ac
+
+PACKAGE = pathlib.Path(adv.__file__).parent.parent
+SHIPPED = PACKAGE / "assets" / "adventures"
+SANTIAGO, BISHOP = SHIPPED / "santiago-first-triangle", SHIPPED / "bishop-first-wave"
+PLANES = ("Schleicher ASK 21/ASK21.acf", "Piper PA-18 Super Cub/PA-18-150.acf")
+
+
+def prepare(tmp_path, monkeypatch, **kw):
+    pi, xp, data = start(tmp_path, monkeypatch, **kw)
+    add_flights(pi, xp, data, tmp_path)
+    tug = tmp_path / "Aircraft" / "Laminar Research" / PLANES[1]
+    tug.parent.mkdir(parents=True)
+    tug.write_text("")
+    return pi, xp, data
+
+
+@pytest.fixture
+def page(tmp_path, monkeypatch):
+    pi, xp, data = prepare(tmp_path, monkeypatch)
+    yield pi, xp, data
+    pi.XPluginDisable()
+    pi.XPluginStop()
+    assert not [w for w in xp.windows.values() if "adventures" in str(w["url"])]
+
+
+def windows(xp):
+    return {wid: w for wid, w in xp.windows.items() if "adventures.html" in str(w["url"])}
+
+
+def call(xp, name, request=None):
+    (wid, w), = windows(xp).items()
+    return json.loads(dict(w["functions"])["xpg_" + name](wid, json.dumps(request), None))
+
+
+def answer(xp):
+    """The page loaded, and asking."""
+    (wid, w), = windows(xp).items()
+    w["kw"]["browserLoadFinished"](wid, w["url"], None)
+    return call(xp, "adventures")
+
+
+def click(pi, xp, cmd, **more):
+    call(xp, "do", {"cmd": cmd, **more})
+    pi.briefing.tick()
+    return call(xp, "adventures") if windows(xp) else None
+
+
+def size(xp):
+    (_, w), = windows(xp).items()
+    left, top, right, bottom = w["geometry"]
+    return right - left, top - bottom
+
+
+def test_from_the_cover_to_the_strip_and_the_pilots_hands(page, monkeypatch):
+    pi, xp, data = page
+    command(xp, "toggle")
+    assert dataref(xp, "adventures/page") == 0
+    state = answer(xp)
+    assert state["mode"] == "cover" and size(xp) == (1100, 720) and dataref(xp, "adventures/page") == 1
+    assert [c["name"] for c in call(xp, "cards")["cards"]] == ["Bishop: First Wave", "Santiago: First Triangle"]
+    before = state["card_rev"]
+    state = click(pi, xp, "open", n=1)
+    assert state["mode"] == "card" and state["card_rev"] > before and dataref(xp, "adventures/chosen") == 1
+    card = call(xp, "card")
+    assert card["name"] == "Santiago: First Triangle" and len(card["map"]["points"]) == 4
+    assert click(pi, xp, "back")["mode"] == "cover" and click(pi, xp, "open", n=0)["mode"] == "card"
+    assert not xp.flights and not pi.settings.lent  # looking changes nothing
+    call(xp, "do", {"cmd": "fly"})
+    assert pi.adventure_start.stage == adv.IDLE  # never from inside the page's call
+    pi.briefing.tick()
+    state = call(xp, "adventures")
+    assert state["mode"] == "card" and state["waits"] and "Loading" in state["said"][0][0] and not state["buttons"]
+    run_adventure(pi, xp, data, monkeypatch)
+    pi.briefing.tick()
+    state = call(xp, "adventures")
+    assert state["mode"] == "strip" and size(xp) == (400, 250) and [b[1] for b in state["buttons"]] == ["take_over", "close"]
+    click(pi, xp, "take_over")
+    pi.briefing.tick()
+    assert not windows(xp) and not pi.briefing.visible and pi.adventure_start.stage == adv.FLYING
+    # Opened in flight it is the strip again, and from it the card.
+    command(xp, "toggle")
+    state = answer(xp)
+    assert state["mode"] == "strip" and state["flying"]
+    assert click(pi, xp, "card")["mode"] == "card" and size(xp) == (1100, 720)
+
+
+def test_the_result_is_on_the_card_when_the_flight_ends(page, monkeypatch):
+    pi, xp, data = page
+    command(xp, "next")
+    answer(xp)
+    click(pi, xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    pi.briefing.tick()
+    assert call(xp, "adventures")["mode"] == "strip"
+    pi.attempt.released, pi.attempt.landed, pi.attempt.landed_m, pi.attempt.left_msl = True, True, 100.0, 1610.4
+    pi.attempt.lines = pi.attempt._tell()
+    pi.briefing.show(pi.attempt.adventure, "", pi.attempt)
+    state = call(xp, "adventures")
+    assert state["mode"] == "card" and state["result"]["left_m"] == 1610 and state["result"]["points"] == 0
+    assert "Landed at Tobalaba." in state["result"]["lines"] and not state["result"]["completed"]
+    # Bishop's card, looked at then, tells nothing of it; and flown, it is not over before it began.
+    state = click(pi, xp, "open", n=0)
+    assert state["mode"] == "card" and state["result"] is None and state["buttons"][0][0] == "Fly Adventure"
+    click(pi, xp, "fly")
+    data["sim/flightmodel/failures/onground_any"] = 0
+    run_adventure(pi, xp, data, monkeypatch)
+    data["sim/time/paused"] = 0
+    pi.adventure_flight_loop(0, 0, 0, None)
+    pi.briefing.tick()
+    assert pi.adventure_start.stage == adv.FLYING and call(xp, "adventures")["mode"] == "strip"
+
+
+def test_its_close_box_destroys_it_and_its_place_is_kept(page):
+    pi, xp, _ = page
+    command(xp, "toggle")
+    answer(xp)
+    (wid, w), = windows(xp).items()
+    w["geometry"] = [200, 1000, 1200, 300]
+    w["visible"] = 0
+    assert not pi.briefing.visible and not pi.briefing.tick() and not windows(xp)
+    command(xp, "toggle")
+    assert size(xp) == (1000, 700)
+    command(xp, "toggle")
+    assert not windows(xp)
+
+
+def test_a_page_that_does_not_answer_is_loaded_again_and_then_the_plain_window_comes(page, capsys):
+    pi, xp, _ = page
+    shown = []
+    pi.briefing.plain.show = lambda *a: shown.append(a)
+    command(xp, "toggle")
+    (wid, w), = windows(xp).items()
+    for _ in range(149):
+        assert pi.briefing.tick()
+    w["kw"]["browserLoadFinished"](wid, w["url"], None)
+    for _ in range(40):
+        assert pi.briefing.tick()
+    assert w["refreshed"] == 1 and not shown
+    for _ in range(150):
+        pi.briefing.tick()
+    assert shown and not windows(xp) and "the plain window is" in capsys.readouterr().out
+    pi.briefing.plain.show = lambda *a: shown.append(a)
+    pi.show_adventure()
+    assert len(shown) == 2 and not windows(xp)  # for the rest of the session
+
+
+def test_a_window_that_does_not_open_is_tried_again_the_next_time(page):
+    pi, xp, _ = page
+    shown, limits = [], xp.setWindowResizingLimits
+
+    def refuse(*a):
+        raise RuntimeError("not under the main menu")
+
+    pi.briefing.plain.show = lambda *a: shown.append(a)
+    xp.setWindowResizingLimits = refuse
+    command(xp, "toggle")
+    assert len(shown) == 1 and not windows(xp) and not [w for w in xp.windows.values() if w["url"] is None]
+    xp.setWindowResizingLimits = limits
+    pi.show_adventure()
+    assert len(shown) == 1 and answer(xp)["mode"] == "cover"
+
+
+def test_into_the_headset_and_back(page):
+    pi, xp, data = page
+    command(xp, "toggle")
+    answer(xp)
+    (wid, w), = windows(xp).items()
+    place = list(w["geometry"])
+    for on in (1, 0):
+        data["sim/graphics/VR/enabled"] = on
+        for _ in range(5):
+            pi.briefing.tick()
+        assert bool(w["vr"]) == bool(on)
+    assert w["geometry"] == place
+
+
+def test_without_browser_windows_the_plain_one_is_used_alone(tmp_path, monkeypatch):
+    pi, xp, _ = start(tmp_path, monkeypatch, browser=False)
+    assert type(pi.briefing).__name__ == "Briefing"
+
+
+# --- the pilot's own folder ------------------------------------------------------------------------
+
+
+def test_a_folder_put_there_is_seen_when_the_window_opens(page, tmp_path):
+    pi, xp, _ = page
+    own = tmp_path / "Output" / "xp-gliding" / "adventures"
+    assert own.is_dir()  # made at start
+    pi.briefing.chosen = 1
+    shutil.copytree(SANTIAGO, own / "mine")  # the same id as the plugin's: it is still another one
+    (own / "broken").mkdir()
+    (own / "broken" / "flight.json").write_text("{", encoding="utf-8")
+    command(xp, "toggle")
+    answer(xp)
+    assert dataref(xp, "adventures/chosen") == 1
+    cards = call(xp, "cards")["cards"]
+    assert [c["name"] for c in cards] == ["Bishop: First Wave", "Santiago: First Triangle", "broken", "Santiago: First Triangle"]
+    assert "not good JSON" in cards[2]["lacking"] and not cards[3]["lacking"] and "mine" in cards[3]["cover"]
+    click(pi, xp, "open", n=3)
+    click(pi, xp, "fly")
+    assert pi.adventure_start.adventure.folder == str(own / "mine")
+    pi.adventure_start.stage = adv.FLYING
+    assert click(pi, xp, "open", n=1)["buttons"][0][0] == "Fly Adventure"  # not the one being flown
+    assert click(pi, xp, "card")["buttons"][0][0] == "Fly again" and pi.briefing.chosen == 3
+    pi.adventure_start.stage = adv.IDLE
+    shutil.rmtree(own / "mine")
+    pi.briefing.close()
+    command(xp, "toggle")
+    answer(xp)
+    assert dataref(xp, "adventures/chosen") == 0 and len(call(xp, "cards")["cards"]) == 3
+
+
+# --- the card and its map ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("folder", [SANTIAGO, BISHOP], ids=lambda f: f.name)
+def test_the_shipped_cards_have_all_their_pictures_and_what_is_drawn_is_on_the_map(folder):
+    a = adv.read_adventure(folder)
+    card, first = ac.card(a), ac.poster(a, "", folder)
+    assert card["banner"].endswith("banner.jpg") and first["cover"].endswith("cover.jpg") and card["question"]
+    m = card["map"]
+    assert m["picture"].endswith("map.jpg") and m["profile"] and m["wind"]
+    places = [p["at"] for p in m["points"]] + [n["at"] for n in m["names"]] + [p for b in m["bands"] for p in b]
+    assert places and all(0.0 < v < 1.0 for p in places for v in p)
+    from PIL import Image
+    with Image.open(folder / "map.jpg") as im:
+        assert im.width / im.height == pytest.approx(m["ratio"], rel=0.01)
+
+
+def test_an_adventure_with_no_pictures_has_its_task_drawn_alone(tmp_path):
+    for name in ("flight.json", "task.cup"):
+        shutil.copy(SANTIAGO / name, tmp_path)
+    card = ac.card(adv.read_adventure(tmp_path))
+    m = card["map"]
+    assert m["picture"] is None and "profile" not in m and card["banner"] is None
+    assert all(0.1 < v < 0.9 for p in m["points"] for v in p["at"])
+
+
+@pytest.mark.parametrize("wrong", ["{", "[]", '{"west": 1, "east": 0, "south": 0, "north": 1}', "[" * 5000,
+                                   '{"west": -71, "east": -70, "south": -34, "north": -33, "profile": {"ground": [[0, 1]]}}',
+                                   '{"west": -71, "east": -70, "south": -34, "north": -33, "bands": [[["a", 1], [2, 3]]]}'])
+def test_a_map_file_with_a_mistake_never_keeps_the_card_from_showing(tmp_path, wrong):
+    for name in ("flight.json", "task.cup", "map.jpg"):
+        shutil.copy(SANTIAGO / name, tmp_path)
+    (tmp_path / "map.json").write_text(wrong, encoding="utf-8")
+    assert ac.card(adv.read_adventure(tmp_path))["map"]["picture"] is None
+
+
+def test_the_page_puts_an_adventures_words_in_as_text_only():
+    script = (PACKAGE / "web" / "adventures.js").read_text(encoding="utf-8")
+    assert not re.search(r"innerHTML|insertAdjacent|document\.write|eval\(", script)
+    page = "".join((PACKAGE / "web" / name).read_text(encoding="utf-8") for name in ("adventures.html", "adventures.css"))
+    assert "http" not in page  # nothing from the network
+    for name in re.findall(r"url\(([^)]+)\)", page):
+        assert (PACKAGE / "web" / name).is_file()

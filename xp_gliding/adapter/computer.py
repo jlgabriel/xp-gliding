@@ -200,6 +200,8 @@ class Computer:
         self.tasks_folder = tasks_folder
         self.task = None  # nav.task.Task, or None
         self.progress = None  # nav.task.Progress of the task
+        self.lent_task = None  # an adventure's task, in use for its flight and never saved (`lend_task`)
+        self.start_closed = False  # the lent task's start does not count yet: the glider is on tow
         self.task_rev = 0  # changes with each task loaded or cleared: the page asks for it again
         self._task_json = NO_TASK % 0
         self.tasks_rev = 0  # changes with each list of the tasks folder made
@@ -307,6 +309,11 @@ class Computer:
         """An instrument in the cockpit asks for the readings, whichever of ours is chosen."""
         return self.settings.enabled and self.hud.eligible and not self.failed and self.link.asked()
 
+    @property
+    def follows(self):
+        """An adventure's task is followed with no window open too: its result is told at the end."""
+        return (self.lent_task is not None and self.settings.enabled and self.hud.eligible and not self.failed)
+
     def _fail(self, where):
         self.failed = True
         self.hud.also_wanted = False
@@ -333,7 +340,8 @@ class Computer:
             self._save_settings = False
             self.on_settings_changed()
         wanted, linked = self.wanted, self.linked
-        self.hud.also_wanted = wanted or linked
+        follows = self.follows
+        self.hud.also_wanted = wanted or linked or follows
         if not linked:
             self.link.clear()
         window = self.window
@@ -345,13 +353,13 @@ class Computer:
             # Its close box, which only hides it: the pilot closed the Flight Computer.
             self._close()
             self.settings.computer_enabled = False
-            self.hud.also_wanted = False
+            self.hud.also_wanted = follows
             self.log("Flight Computer closed")
             self.on_settings_changed()
             return
         if not wanted:
             self._close()
-            if not linked:
+            if not linked and not follows:
                 return
         self._record()
         if linked:
@@ -367,7 +375,7 @@ class Computer:
             self._auto_back = None
         if self._actions:
             self._do_actions()
-        if (self._tick_window(now, look) if wanted else True) or linked:
+        if (self._tick_window(now, look) if wanted else linked) or linked:
             self._ticks += 1
             if self._ticks >= SNAPSHOT_EVERY:
                 self._ticks = 0
@@ -674,6 +682,9 @@ class Computer:
             self.track_dump = 0
             self._dump_track()
         progress = self.progress
+        if progress is not None and self.start_closed and self.task is self.lent_task and not progress.started:
+            progress.forget_place()  # once it is open, the line is crossed only from places seen after
+            progress = None
         if progress is not None:
             self._nav_ticks += 1
             # What was flown until now counts before what is asked in this same tick: a start just crossed
@@ -770,10 +781,12 @@ class Computer:
                     self.progress.follow()
             elif cmd == "clear_task":
                 if self.task is not None and action.get("only_rev") in (None, self.task_rev):
+                    lent = self.task is self.lent_task
                     self._set_task(None)
-                    self.settings.computer_task = ""
-                    self.settings.computer_task_key = ""
-                    self.on_settings_changed()
+                    if not lent:  # the pilot's own stays chosen for when the adventure is over
+                        self.settings.computer_task = ""
+                        self.settings.computer_task_key = ""
+                        self.on_settings_changed()
                     self.log("Flight Computer: task cleared")
                     self._list_tasks()  # none of its rows is loaded any more
             elif self.progress is not None:
@@ -881,6 +894,27 @@ class Computer:
         if (not file or not index.isdigit()
                 or not self._load_task(file, int(index), self.settings.computer_task_key, saved=True)):
             self.log(f"Flight Computer: the task saved ({self.settings.computer_task!r}) was not loaded")
+
+    def lend_task(self, task):
+        """An adventure's task in use for its flight. What is saved is still the pilot's; a task the
+        pilot loads meanwhile is theirs, and stays."""
+        self.lent_task = task
+        self._set_task(task)
+        self.log(f"Flight Computer: task {task.name!r}, the adventure's: {len(task.points)} points, "
+                 f"{task.total_m / 1000.0:.1f} km")
+
+    def take_task_back(self):
+        """The adventure is over: the pilot's task again."""
+        lent, self.lent_task, self.start_closed = self.lent_task, None, False
+        if lent is None or self.task not in (lent, None):
+            return
+        self._set_task(None)
+        if self.settings.computer_task and self.available:
+            self._load_saved_task()
+
+    def lent_progress(self):
+        """The lent task's progress while it is the one in use, else None."""
+        return self.progress if self.lent_task is not None and self.task is self.lent_task else None
 
     def _set_task(self, task):
         self.task = task

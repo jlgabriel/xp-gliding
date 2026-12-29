@@ -51,9 +51,11 @@ Commands (also in the menu):
                                by its .acf name in `also_gliders`
   xp_gliding/airstart/near_cloud  put the glider in the air near a cloud worth flying to
                                (`engine/airstart.py`)
-  xp_gliding/adventures/toggle  the Soaring Adventures window (`briefing.py`): a prepared flight, in a
+  xp_gliding/adventures/toggle  the Soaring Adventures window (`adventure_window.py`, and the plain one
+                               behind it, `briefing.py`): a prepared flight, in a
                                file, started and started again (`adventure.py`; on trial)
   xp_gliding/adventures/fly    start the adventure on its card, or start it again, without the window
+  xp_gliding/adventures/next   the next adventure's card
   xp_gliding/adventures/take_over  when it is ready and paused: the pilot has the stick
   xp_gliding/view/from_above   the view from high above the glider, straight down at the clouds,
                                the nose up; again, or any view of X-Plane's, back (`xpio.SkyView`)
@@ -94,10 +96,13 @@ import traceback
 import xp
 
 from .. import __version__
-from .adventure import SKY_KEYS, AdventureError, Start, missing, read_adventure
+from .adventure import LENT_KEYS, AdventureError, Start, find_adventures, missing, read_adventure
+from .adventure_card import poster
+from .adventure_window import AdventureWindow
+from .attempt import Attempt
 from .briefing import Briefing
 from .aircraft import DEFAULT_GEOMETRY, read_acf_geometry
-from .computer import Computer
+from .computer import Computer, browser_available
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, LIMITS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
 from .core import (MAX_KICK_GAP_S, AircraftState, Injection, Injector, NativeThermalGuard, SimRate,
@@ -200,8 +205,10 @@ PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLOUD_STYLES = os.path.join(PACKAGE_DIR, "assets", "clouds")
 # CUP files put in an empty tasks folder, so that the Flight Computer has a task to fly at once.
 EXAMPLE_TASKS = os.path.join(PACKAGE_DIR, "assets", "tasks")
-# The adventure on the card, the only one yet: a folder with its flight.json (`adventure.py`).
-ADVENTURE = os.path.join(PACKAGE_DIR, "assets", "adventures", "bishop-first-wave")
+# The adventures that come with the plugin: a folder each, with its flight.json (`adventure.py`). The pilot's
+# own are in Output/xp-gliding/adventures/, where an update of the plugin leaves them alone.
+ADVENTURES = os.path.join(PACKAGE_DIR, "assets", "adventures")
+ATTEMPT_PERIOD_S = 0.25  # an adventure's try is looked at this often (`attempt.py`)
 ADVENTURES_LABEL = "Soaring Adventures (trial)..."
 # The pilot's cloud styles, beside the package in PythonPlugins/ (`styles.py`).
 OWN_STYLES = os.path.join(os.path.dirname(PACKAGE_DIR), OWN_FOLDER)
@@ -220,6 +227,8 @@ DATAREFS = (
     # 5 failed), and those begun since the plugin started.
     ("adventures/stage", "adventure_start", "stage", "i", 0),
     ("adventures/flights", "adventure_start", "flights", "i", 0),
+    ("adventures/chosen", "briefing", "chosen", "i", 0),  # the one on the card, its place in the list, from 0
+    ("adventures/page", "briefing", "alive", "i", 0),  # 1 with the window's page up and answering; 0 with the plain window
     ("tow/state", "tow", "status.state", "i", 0),  # 0 no rope, 1 on the tow, 2 released
     ("tow/frame_us", "tow", "status.frame_us", "f", 0),
     ("tow/sag_m", "tow", "status.sag_m", "f", 0),
@@ -831,10 +840,18 @@ class PythonInterface:
             # choice until something else is saved.
             self.settings.computer_enabled = False
             self.settings.hud_enabled = True
-        self.adventure_start = Start(FlightIO(), self.lend_settings, self.take_settings_back, self.wave_stands,
+        self.adventures_folder = os.path.join(folder, "adventures")
+        self.adventures = []
+        self.find_adventures()
+        self.attempt = None  # `attempt.Attempt` at an adventure with a task; kept after it, for its card
+        self.adventure_start = Start(FlightIO(), self.lend_adventure, self.take_adventure_back, self.wave_stands,
                                      lambda: self.lens.filled,
                                      lambda text: print(f"{TAG} {text}"))
-        self.briefing = Briefing(self.adventure_start, self.adventure_act, lambda text: print(f"{TAG} {text}"))
+        self.briefing = Briefing(self.adventure_start, self.adventure_act, lambda text: print(f"{TAG} {text}"),
+                                 len(self.adventures) > 1)
+        if browser_available():
+            self.briefing = AdventureWindow(self.adventure_start, self.adventure_act, lambda text: print(f"{TAG} {text}"),
+                                            self.adventure_posters, self.adventure_place, self.briefing)
         self.eligible = False
         self.acf_path = ""
         self.acf = ""  # the user's aircraft file name, "" when none is loaded
@@ -947,6 +964,7 @@ class PythonInterface:
                                     for name, text in (
                                         ("toggle", "the Soaring Adventures window on/off"),
                                         ("fly", "start the adventure, or start it again"),
+                                        ("next", "the next adventure's card"),
                                         ("take_over", "take over an adventure that is ready")))
         for cmd, name in self.adventure_cmds:
             xp.registerCommandHandler(cmd, self.on_adventure, 1, name)
@@ -1120,6 +1138,7 @@ class PythonInterface:
         xp.destroyFlightLoop(self.tow_loop)
         xp.destroyFlightLoop(self.launch_loop)
         xp.destroyFlightLoop(self.adventure_loop)
+        self.briefing.stop()
         for cmd, name in self.adventure_cmds:
             xp.unregisterCommandHandler(cmd, self.on_adventure, 1, name)
         self.tow.shutdown()
@@ -1599,24 +1618,67 @@ class PythonInterface:
                 elif self.briefing.visible:
                     self.briefing.close()
                 else:
-                    self.briefing.show(*self.adventure_card())
+                    self.look_for_adventures()
+                    self.show_adventure()
             except Exception:
                 print(f"{TAG} error in an adventure's command, ignored:\n" + traceback.format_exc())
         return 1
 
-    def adventure_card(self):
-        """(the adventure or None, what keeps it from starting or ""). Read each time, so that a file
-        changed is seen without a restart. Nothing of the flight is touched."""
+    def find_adventures(self):
+        """The plugin's adventures and then the pilot's, whose folder is made if it is missing."""
         try:
-            adventure = read_adventure(ADVENTURE)
+            os.makedirs(self.adventures_folder, exist_ok=True)
+        except OSError as exc:
+            print(f"{TAG} could not make {self.adventures_folder}: {exc}")
+        own = find_adventures(self.adventures_folder)
+        found = find_adventures(ADVENTURES) + own
+        if found != self.adventures:
+            print(f"{TAG} adventures: {len(found)}, {len(own)} of them in {self.adventures_folder}")
+        self.adventures = found
+
+    def look_for_adventures(self):
+        """As the window opens: a folder put there meanwhile is seen without a restart. The card stays
+        on its adventure, which may have another place in the list now."""
+        chosen = self.adventures[self.briefing.chosen] if self.adventures else None
+        self.find_adventures()
+        self.briefing.chosen = self.adventures.index(chosen) if chosen in self.adventures else 0
+        self.briefing.more = len(self.adventures) > 1
+
+    def adventure_posters(self):
+        """Every adventure for the window's first page."""
+        return [poster(*self.adventure_card(n), folder) for n, folder in enumerate(self.adventures)]
+
+    def adventure_place(self, adventure):
+        """An adventure's place in the list, or None."""
+        folder = adventure.folder if adventure is not None else None
+        return self.adventures.index(folder) if folder in self.adventures else None
+
+    def adventure_card(self, n=None):
+        """(the adventure or None, what keeps it from starting or ""), of the one chosen or of number n.
+        Read each time, so that a file changed is seen without a restart. Nothing of the flight is touched."""
+        try:
+            if not self.adventures:
+                raise AdventureError("there is none in the plugin's folder")
+            adventure = read_adventure(self.adventures[self.briefing.chosen if n is None else n])
         except AdventureError as exc:
             return None, f"The adventure's file cannot be used: {exc}."
         if not self.adventure_start.io.can_start():
             return adventure, "it needs X-Plane 12.4 and XPPython3 4.8.0 or later"
         return adventure, missing(adventure, xp.getSystemPath()) or ""
 
-    def adventure_act(self, action):
+    def show_adventure(self, view=None):
+        """The window, on the adventure chosen, with the last try at it if there was one."""
+        adventure, lacking = self.adventure_card()
+        self.briefing.show(adventure, lacking, self.attempt, view)
+
+    def adventure_act(self, action, n=None):
         """A button: only asks. The loading itself is done before the flight model."""
+        if action in ("next", "open"):
+            if self.adventures and not self.adventure_start.busy:
+                wanted = self.briefing.chosen + 1 if n is None else n
+                self.briefing.chosen = wanted % len(self.adventures)
+                self.show_adventure("card")
+            return
         if action == "take_over":
             self.adventure_start.take_over()
             self.briefing.close_later()
@@ -1624,15 +1686,17 @@ class PythonInterface:
         adventure, lacking = self.adventure_card()
         if adventure is None or lacking:
             print(f"{TAG} adventure not started: {lacking}")
-            self.briefing.show(adventure, lacking)
+            self.briefing.show(adventure, lacking, self.attempt)
             return
         if self.adventure_start.ask(adventure, time.monotonic()):
-            self.briefing.show(adventure, "")
+            self.briefing.show(adventure, "", self.attempt)
             xp.scheduleFlightLoop(self.adventure_loop, -1, 1)
 
     def adventure_flight_loop(self, sinceLast, elapsedTime, counter, refCon):
         try:
-            return -1 if self.adventure_start.step(time.monotonic()) else 0
+            if self.adventure_start.step(time.monotonic()):
+                return -1
+            return ATTEMPT_PERIOD_S if self.follow_attempt() else 0
         except Exception:
             print(f"{TAG} error starting an adventure:\n" + traceback.format_exc())
             try:
@@ -1641,21 +1705,47 @@ class PythonInterface:
                 print(f"{TAG} and giving the settings back failed too:\n" + traceback.format_exc())
             return 0
 
-    def lend_settings(self, values):
-        """An adventure's settings in use, all at once; the pilot's own stay what is saved."""
+    def follow_attempt(self):
+        """The try being flown looked at; False once there is none. Its window comes by itself when the
+        flight has ended, landed or not: before that it would be in the pilot's way."""
+        if self.computer.lent_task is None or self.attempt is None:
+            return False
+        seen, on_tow = self.adventure_start.io.look(), self.attempt.on_tow
+        ended = seen is not None and self.attempt.look(*seen, self.computer.lent_progress())
+        if self.attempt.on_tow and not on_tow:
+            self.briefing.close_later()  # the wheel brake is off: the pilot has to see the tug
+        if ended:
+            print(f"{TAG} adventure {self.attempt.adventure.id}: {' '.join(self.attempt.lines)}")
+            self.briefing.show(self.attempt.adventure, "", self.attempt)
+        self.computer.start_closed = not self.attempt.start_open
+        return True
+
+    def lend_adventure(self, adventure):
+        """An adventure's settings and task in use, all at once; the pilot's own stay what is saved."""
         hotspots = self.settings.hotspots
-        for attr, value in values.items():
+        lent = adventure.settings()
+        # What only the adventure flown before this one had lent (a tow's, the computer) goes back first.
+        for attr, value in self.settings.give_back([key for key in LENT_KEYS if key not in lent]).items():
+            self.apply_setting(attr, value)
+        for attr, value in lent.items():
             self.apply_setting(attr, value, lent=True)
         if self.settings.hotspots != hotspots:
             self.use_hotspots()
+        if adventure.task is None:
+            self.computer.take_task_back()  # of the adventure flown before this one
+        else:
+            self.attempt = self.briefing.attempt = Attempt(adventure)
+            self.computer.lend_task(adventure.task)
+            self.computer.start_closed = True
 
-    def take_settings_back(self):
-        """The pilot's own again, those an adventure had lent."""
+    def take_adventure_back(self):
+        """The pilot's own settings and task again, those an adventure had lent."""
         hotspots = self.settings.hotspots
-        for attr, value in self.settings.give_back(SKY_KEYS).items():
+        for attr, value in self.settings.give_back(LENT_KEYS).items():
             self.apply_setting(attr, value)
         if self.settings.hotspots != hotspots:
             self.use_hotspots()
+        self.computer.take_task_back()
 
     def wave_stands(self):
         """The wave of the flight begun now: its ground probed, and standing."""

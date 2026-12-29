@@ -287,11 +287,11 @@ def instrument_of(settings):
 
 
 def choose_instrument(settings, name):
-    """Show one instrument, or none: the others are turned off."""
-    settings.hud_enabled = name == "hud"
-    settings.computer_enabled = name in COMPUTERS
+    """Show one instrument, or none: the others are turned off. The pilot's choice, also where an
+    adventure had lent the computer."""
+    settings.update({"hud_enabled": name == "hud", "computer_enabled": name in COMPUTERS})
     if name in COMPUTERS:
-        settings.computer_layout = COMPUTERS[name]
+        settings.update({"computer_layout": COMPUTERS[name]})
 
 
 def instrument_on(settings, name):

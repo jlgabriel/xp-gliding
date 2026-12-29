@@ -67,6 +67,8 @@ Inspired by Alex Ferrer's [xplane_thermals](https://github.com/alexferrer/xplane
 
 The Flight Computer's map is drawn with [Leaflet](https://leafletjs.com/) (BSD-2-Clause, included with its licence in `xp_gliding/web/vendor/leaflet/`). Its tiles are not part of the plugin: by default they come from [OpenTopoMap](https://opentopomap.org/) (map style CC-BY-SA), drawn from [OpenStreetMap](https://www.openstreetmap.org/copyright) data (© OpenStreetMap contributors, ODbL) and SRTM elevation data.
 
+The Soaring Adventures window is set in [Barlow Semi Condensed](https://github.com/jpt/barlow), by Jeremy Tribby (SIL Open Font License 1.1, included with its licence in `xp_gliding/web/vendor/barlow/`).
+
 ## License
 
 [GPL-3.0-or-later](LICENSE).

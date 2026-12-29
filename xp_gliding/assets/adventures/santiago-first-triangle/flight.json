@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "id": "santiago-first-triangle",
+  "revision": 1,
+  "author": "XP-Gliding",
+  "name": "Santiago: First Triangle",
+  "place": "Tobalaba, Santiago, Chile (SCTB)",
+  "briefing": {
+    "about": "A late spring afternoon over Santiago, with a light wind and cumulus over the city's edge. The tug takes you up over Tobalaba; the rest is yours.",
+    "goal": "Cross the start line northward, round Cerro Manquehue and Cerro San Cristobal in that order, and come home to Tobalaba.",
+    "question": "How high will you be when you leave Cerro Manquehue?",
+    "hint": "From 1700 m (5580 ft) the glide home needs no other thermal.",
+    "tips": [
+      "After the release, climb under a cumulus near the field first. The start counts once you are off the tow, and crossing the line again before the first hill starts the clock again.",
+      "The computer opens with the task and names the point to fly to."
+    ],
+    "lift": "Thermals",
+    "level": "First triangle",
+    "minutes": 45
+  },
+  "glider": {
+    "name": "Schleicher ASK 21",
+    "path": "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf",
+    "payload_kg": [90.2, 90.2]
+  },
+  "start": {
+    "kind": "aerotow",
+    "airport_id": "SCTB",
+    "runway": "01",
+    "latitude": -33.4562,
+    "longitude": -70.5467,
+    "elevation_msl_m": 648,
+    "tug": {
+      "name": "Piper PA-18 Super Cub",
+      "path": "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf"
+    },
+    "tow_route": "left_circuit",
+    "release_above_field_m": 600
+  },
+  "time": {"month": 11, "day": 19, "local_hour": 14.0},
+  "weather": {
+    "ground_msl_m": 648,
+    "visibility_km": 60,
+    "wind": [
+      {"altitude_msl_ft": 2000, "speed_kt": 6, "from_true_deg": 250},
+      {"altitude_msl_ft": 30000, "speed_kt": 6, "from_true_deg": 250}
+    ]
+  },
+  "sky": {
+    "seed": 56,
+    "wstar_ms": 3.0,
+    "zi_m": 2400,
+    "sky": "wide_carriers",
+    "streets_enabled": true
+  },
+  "task": {
+    "file": "task.cup",
+    "height_when_left": {"point": 1, "within_m": 1500}
+  }
+}

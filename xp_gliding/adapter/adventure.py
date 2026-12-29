@@ -1,14 +1,18 @@
 """A prepared flight (an adventure): its file, and the way from a click to a glider flying in it.
 
-The file is `flight.json` in a folder of its own (`assets/adventures/<id>/`). It says everything
+The file is `flight.json` in a folder of its own: those that come with the plugin in `assets/adventures/`,
+the pilot's in `Output/xp-gliding/adventures/`. It says everything
 the flight depends on, in the units a pilot uses, each in its key's name: the glider, the place, the
-hour, X-Plane's weather and our sky. `read_adventure` checks all of it before anything is
+hour, X-Plane's weather, our sky and, if it has one, the task, a CUP or PLN file beside it. `read_adventure` checks all of it before anything is
 touched: a file with a mistake, or a glider that is not installed, never ends the pilot's flight.
+
+It starts in the air, or on the runway behind X-Plane's tug, which our tug pilot flies.
 
 Our sky's settings (SKY_KEYS) are put in use whole: what the file does not say is the plugin's
 default, never what the pilot or the flight before had. They are lent (`Settings.lend`), so that
 the pilot's own are what is saved, and given back when another flight begins. How things are shown
-(units, instruments, markers, cloud style) stays the pilot's.
+(units, instruments, markers, cloud style) stays the pilot's; with a task, the computer that shows it
+is opened for the flight.
 
 `Start` takes the flight from asked to flying, a frame at a time (the plugin calls `step` before the
 flight model). What X-Plane does, seen in 12.4.4 on 2026-12-23 and 24, and why it is so:
@@ -24,7 +28,12 @@ flight model). What X-Plane does, seen in 12.4.4 on 2026-12-23 and 24, and why i
   hair, 6 to 19 s later. So it is written only when no axis has it.
 
 Then the sim is paused, for the pilot to take the stick when ready (a load takes from seconds to
-minutes, and at zero trim the nose drops when nobody holds it).
+minutes, and at zero trim the nose drops when nobody holds it). On the runway there is nothing to
+hold and no pause: the tug waits until the pilot releases the wheel brake. Some gliders do not stand
+braked: the ASG29's wheel brake goes with its airbrakes, so with the lever closed the tug went off at once
+(12.4.4, 2026-12-28). There the brake is kept on while the flight comes up, and then it is paused like an air
+start: the tug goes when the pilot takes over. That glider also fills itself with 50 kg of water when it
+appears on a runway, so the water is set too.
 
 Pure Python: no `xp`; X-Plane is behind `io` (`xpio.FlightIO`).
 """
@@ -33,6 +42,8 @@ import json
 import math
 import os
 
+from ..nav import taskfiles
+from ..nav.task import Task
 from .config import DEFAULTS, setting_ok
 
 FORMAT = 1
@@ -49,6 +60,8 @@ SKY_KEYS = (
     "areas_enabled", "streets_enabled", "slopes_enabled", "wave_ms", "wave_weather", "wave_terrain", "wave_lens",
     "clouds_enabled", "hotspots", "xpsky_level", "blue_day", "wstar_ms", "zi_m", "weather_base_enabled", "seed", "sky",
 )
+# All that can be lent for an adventure: the day, the tug's way and the computer that shows its task.
+LENT_KEYS = SKY_KEYS + ("tow_route", "tow_release_m", "computer_enabled")
 FILE_SKY_KEYS = tuple(key for key in SKY_KEYS if key not in ("enabled", "hotspots"))  # hotspots: a file of the pilot's
 
 
@@ -58,6 +71,8 @@ class AdventureError(ValueError):
 
 class Adventure:
     """A checked `flight.json`."""
+
+    folder = ""  # where it was read from
 
     def __init__(self, data):
         top = _Part(data, "")
@@ -74,30 +89,45 @@ class Adventure:
         self.about = brief.text("about", 600)
         self.goal = brief.text("goal", 400)
         self.tips = tuple(brief.texts("tips", 6, 300))
+        # What the flight asks of the pilot, in a line, and what helps to answer it: a file may do without.
+        self.question = brief.text("question", 120) if "question" in brief.data else ""
+        self.hint = brief.text("hint", 300) if "hint" in brief.data else ""
         self.lift = brief.text("lift", 60)
         self.level = brief.text("level", 60)
         self.minutes = int(brief.number("minutes", 1, 1440))
 
         glider = top.part("glider")
         self.glider = glider.text("name", 80)
-        self.acf = glider.text("path", 300)
-        parts = self.acf.split("/")
-        if parts[0] != "Aircraft" or ".." in parts or not self.acf.endswith(".acf") or "\\" in self.acf or ":" in self.acf:
-            raise AdventureError("glider.path has to be an .acf file under Aircraft/, written with /")
+        self.acf = _aircraft(glider)
         self.payload_kg = glider.numbers("payload_kg", STATIONS, 0.0, 1000.0)
+        self.water_kg = glider.number("water_kg", 0.0, 1000.0) if "water_kg" in glider.data else 0.0
 
         start = top.part("start")
-        kind = start.text("kind", 20)
-        if kind != "air":
-            raise AdventureError(f"start.kind {kind!r} is not known to this version of XP-Gliding")
+        self.kind = start.text("kind", 20)
+        if self.kind not in ("air", "aerotow"):
+            raise AdventureError(f"start.kind {self.kind!r} is not known to this version of XP-Gliding")
         self.lat = start.number("latitude", -89.0, 89.0)
         self.lon = start.number("longitude", -180.0, 180.0)
-        self.msl_m = start.number("altitude_msl_m", -400.0, 11000.0)
-        self.heading = start.number("heading_true_deg", 0.0, 360.0)
-        self.ias_ms = start.number("indicated_airspeed_kmh", 50.0, 300.0) / 3.6
-        self.pitch = start.number("pitch_deg", -20.0, 20.0)
-        self.sink_ms = start.number("sink_ms", 0.0, 5.0)
-        self.trim = start.number("trim", -1.0, 1.0)
+        self.launch = {}  # our settings for the launch
+        if self.on_tow:
+            self.airport = start.text("airport_id", 8)
+            self.runway = start.text("runway", 3)
+            self.msl_m = start.number("elevation_msl_m", -430.0, 6000.0)
+            tug = start.part("tug")
+            self.tug, self.tug_acf = tug.text("name", 80), _aircraft(tug)
+            route, release = start.text("tow_route", 20), start.number("release_above_field_m", 0.0, 10000.0)
+            for key, value, where in (("tow_route", route, "tow_route"),
+                                      ("tow_release_m", release, "release_above_field_m")):
+                if not setting_ok(key, value) or value == "xplane":
+                    raise AdventureError(f"start.{where} cannot be {value!r}")
+                self.launch[key] = value
+        else:
+            self.msl_m = start.number("altitude_msl_m", -400.0, 11000.0)
+            self.heading = start.number("heading_true_deg", 0.0, 360.0)
+            self.ias_ms = start.number("indicated_airspeed_kmh", 50.0, 300.0) / 3.6
+            self.pitch = start.number("pitch_deg", -20.0, 20.0)
+            self.sink_ms = start.number("sink_ms", 0.0, 5.0)
+            self.trim = start.number("trim", -1.0, 1.0)
 
         time = top.part("time")
         month = int(time.number("month", 1, 12))
@@ -127,6 +157,33 @@ class Adventure:
             self.sky[key] = value
         self.sky["enabled"] = True
 
+        # The task: a CUP or PLN file in the adventure's folder (`read_adventure` loads it), its first task;
+        # and the point whose height, as the pilot leaves it, is told at the end.
+        self.task = None
+        self.task_file = self.left_point = None
+        self.left_within_m = 0.0
+        if "task" in data:
+            task = top.part("task")
+            self.task_file = task.text("file", 80)
+            if os.path.basename(self.task_file) != self.task_file or not self.task_file.lower().endswith((".cup", ".pln")):
+                raise AdventureError("task.file has to be a .cup or .pln file in the adventure's own folder")
+            if "height_when_left" in task.data:
+                left = task.part("height_when_left")
+                self.left_point = int(left.number("point", 1, 50))
+                self.left_within_m = left.number("within_m", 100.0, 20000.0)
+
+    @property
+    def on_tow(self):
+        return self.kind == "aerotow"
+
+    def same(self, other):
+        """The same adventure, though read again. Two folders may give the same id."""
+        return other is not None and (self.id, self.folder) == (other.id, other.folder)
+
+    def settings(self):
+        """Our settings for the flight, all of them lent."""
+        return dict(self.sky, **self.launch, **({"computer_enabled": True} if self.task is not None else {}))
+
     def wind_at(self, msl_m):
         """(m/s toward the east, toward the north) asked for at a height."""
         ft = msl_m * FT_PER_M
@@ -145,8 +202,7 @@ class Adventure:
         return {
             "aircraft": {"path": self.acf},
             "weight": {"payload_weight_in_kilograms": payload, "fueltank_weight_in_kilograms": [0.0] * STATIONS},
-            "lle_air_start": {"latitude": self.lat, "longitude": self.lon, "elevation_in_meters": self.msl_m,
-                              "heading_true": self.heading, "speed_in_meters_per_second": self.ias_ms},
+            **self._init_start(),
             "local_time": {"day_of_year": self.day_of_year, "time_in_24_hours": self.hour},
             "weather": {
                 "vertical_speed_in_thermal_in_feet_per_minute": 0.0,
@@ -164,6 +220,22 @@ class Adventure:
                 },
             },
         }
+
+    def _init_start(self):
+        if self.on_tow:
+            return {"runway_start": {"airport_id": self.airport, "runway": self.runway, "tow_type": "tug",
+                                     "tow_aircraft": {"path": self.tug_acf}}}
+        return {"lle_air_start": {"latitude": self.lat, "longitude": self.lon, "elevation_in_meters": self.msl_m,
+                                  "heading_true": self.heading, "speed_in_meters_per_second": self.ias_ms}}
+
+
+def _aircraft(part):
+    """The `path` of an aircraft in X-Plane's folder, never one outside it."""
+    path = part.text("path", 300)
+    parts = path.split("/")
+    if parts[0] != "Aircraft" or ".." in parts or not path.endswith(".acf") or "\\" in path or ":" in path:
+        raise AdventureError(f"{part.name}.path has to be an .acf file under Aircraft/, written with /")
+    return path
 
 
 def _toward(speed_kt, from_deg):
@@ -240,14 +312,42 @@ def read_adventure(folder):
         raise
     except (ValueError, RecursionError) as exc:
         raise AdventureError(f"{FILE} is not good JSON: {exc}") from None
-    return Adventure(data)
+    adventure = Adventure(data)
+    adventure.folder = str(folder)
+    if adventure.task_file is not None:
+        adventure.task = _read_task(adventure, os.path.join(folder, adventure.task_file))
+    return adventure
+
+
+def _read_task(adventure, path):
+    try:
+        found = taskfiles.load(path)
+    except OSError as exc:
+        raise AdventureError(f"{adventure.task_file} could not be read: {exc.strerror}") from None
+    if not found.tasks:
+        raise AdventureError(f"{adventure.task_file} has no task: {found.refused or 'none in it'}")
+    task = Task(found.tasks[0], adventure.task_file)
+    if adventure.left_point is not None and adventure.left_point >= len(task.points) - 1:
+        raise AdventureError("task.height_when_left.point has to be a turn point of the task")
+    return task
+
+
+def find_adventures(folder):
+    """The adventures' folders in a folder, by name."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    return [path for path in (os.path.join(folder, name) for name in names) if os.path.isfile(os.path.join(path, FILE))]
 
 
 def missing(adventure, xplane_folder):
     """What the adventure needs that is not installed, for the pilot, or None."""
-    if os.path.isfile(os.path.join(xplane_folder, *adventure.acf.split("/"))):
-        return None
-    return f"{adventure.glider} is not installed ({adventure.acf})"
+    needed = [(adventure.glider, adventure.acf)] + ([(adventure.tug, adventure.tug_acf)] if adventure.on_tow else [])
+    for name, acf in needed:
+        if not os.path.isfile(os.path.join(xplane_folder, *acf.split("/"))):
+            return f"{name} is not installed ({acf})"
+    return None
 
 
 # --- from asked to flying ---------------------------------------------------------
@@ -256,19 +356,24 @@ IDLE, ASKED, HOLDING, READY, FLYING, FAILED = range(6)
 SHOWN_S = 0.3  # from asked to the call: time for the window to say that it is loading
 HELD_FRAMES = 10  # in a row with all as asked
 PATIENCE_S = 45.0  # of running sim, for all to be as asked
-NEAR_M = 1500.0  # the hold flies on, some 45 m/s over the ground with a wind behind
+NEAR_M = 1500.0  # the hold flies on, some 45 m/s over the ground with a wind behind; on a runway, its
+# end is this near the place in the file, which is the airfield's
 HEIGHT_M = 100.0
 CLOCK_S = 120.0
 LOAD_KG = 2.0
 WIND_MS = 1.0
+# On the runway X-Plane slows the wind near the ground: 3.4 kt of the 6 asked for (12.4.4, 2026-12-28). So much
+# of it may be missing there; none at all is still a wind that has not come, from some 5 kt up.
+GROUND_WIND_SHARE = 0.6
 AIRSPEED_MS = 0.8
+BRAKED = 0.5  # the wheel brake from which the tug waits (0 to 1)
 
 
 class Start:
     """Starts an adventure and holds the glider until the flight is as asked.
 
-    io: `xpio.FlightIO`. lend(settings), give_back(): our settings put in use, and the pilot's
-    back. wave_stands(): our wave, probed and standing; cloud_stands(): its lenses, whole. log(text)."""
+    io: `xpio.FlightIO`. lend(adventure), give_back(): its settings and task put in use, and the
+    pilot's back. wave_stands(): our wave, probed and standing; cloud_stands(): its lenses, whole. log(text)."""
 
     def __init__(self, io, lend, give_back, wave_stands, cloud_stands, log):
         self.io, self.lend, self.give_back, self.log = io, lend, give_back, log
@@ -281,6 +386,7 @@ class Start:
         self.flights = 0  # begun since the plugin started
         self._since = self._last = self._ran = 0.0
         self._held = 0
+        self._brake = None  # the glider's own wheel brake, on the runway, while ours is on
 
     @property
     def busy(self):
@@ -310,7 +416,7 @@ class Start:
         self.log(f"adventure {a.id}, revision {a.revision}: loading")
         if self.io.paused():  # asked again before taking over, or by a pilot who had paused
             self.io.pause(False)
-        self.lend(a.sky)
+        self.lend(a)
         self.loading = True
         try:
             took = self.io.init_flight(a.init())
@@ -321,7 +427,7 @@ class Start:
             self.loading = False
         self.flights += 1
         self.log(f"adventure {a.id}: loaded in {took:.1f} s")
-        self.stage, self._held, self._ran, self._last = HOLDING, 0, 0.0, None
+        self.stage, self._held, self._ran, self._last, self._brake = HOLDING, 0, 0.0, None, None
 
     def _hold(self, now):
         a, io = self.adventure, self.io
@@ -329,16 +435,27 @@ class Start:
         if self._last is not None and not paused:
             self._ran += min(0.5, max(0.0, now - self._last))
         self._last = now
-        io.hold(a.heading, a.pitch, a.ias_ms, a.sink_ms)
+        io.set_water(a.water_kg)
+        if a.on_tow:
+            brake = io.brake()
+            if self._brake is None or brake < BRAKED:  # not as we left it: the glider let it go
+                self._brake = brake
+            io.set_brake(1.0)
+        else:
+            io.hold(a.heading, a.pitch, a.ias_ms, a.sink_ms)
         self.checks = self._look()
         ok = all(check[1] for check in self.checks)
         self._held = self._held + 1 if ok and not paused else 0
-        if self._held >= HELD_FRAMES:
-            trimmed = io.trim(a.trim)
+        if self._held >= HELD_FRAMES and a.on_tow and self._brake >= BRAKED:
+            self.log(f"adventure {a.id}: on the runway, as asked after {self._ran:.1f} s; "
+                     + ", ".join(f"{what} {seen}" for what, _, seen, _ in self.checks))
+            self._flying()  # nothing to take over: the tug waits for the wheel brake
+        elif self._held >= HELD_FRAMES:
+            trimmed = a.on_tow or io.trim(a.trim)
             io.pause(True)
             self.stage = READY
             self.log(f"adventure {a.id}: ready after {self._ran:.1f} s held"
-                     f"{'' if trimmed else ', the trim left to its axis'}; "
+                     f"{', paused as this glider does not stand braked' if a.on_tow else '' if trimmed else ', the trim left to its axis'}; "
                      + ", ".join(f"{what} {seen}" for what, _, seen, _ in self.checks))
         elif self._ran > PATIENCE_S:
             wrong = "; ".join(f"{what} {seen}, not {asked}" for what, good, seen, asked in self.checks if not good)
@@ -350,7 +467,8 @@ class Start:
         east = math.radians((s.lon - a.lon + 180.0) % 360.0 - 180.0) * 6371000.0 * math.cos(math.radians(a.lat))
         away = math.hypot(east, north)
         wind_e, wind_n = a.wind_at(s.msl_m)
-        load, clock = sum(a.payload_kg), 3600.0 * a.hour
+        near_wind = WIND_MS + (GROUND_WIND_SHARE * math.hypot(wind_e, wind_n) if a.on_tow else 0.0)
+        load, clock = sum(a.payload_kg) + a.water_kg, 3600.0 * a.hour
         checks = [
             ("glider", s.acf.replace("\\", "/").lower().endswith("/" + a.acf.lower()), os.path.basename(s.acf), a.glider),
             ("load", abs(s.load_kg - load) <= LOAD_KG, f"{s.load_kg:.0f} kg", f"{load:.0f} kg"),
@@ -358,10 +476,15 @@ class Start:
             ("height", abs(s.msl_m - a.msl_m) <= HEIGHT_M, f"{s.msl_m:.0f} m", f"{a.msl_m:.0f} m"),
             ("clock", s.day == a.day_of_year and 0.0 <= s.local_s - clock + 1.0 <= CLOCK_S,
              f"day {s.day}, {s.local_s / 3600.0:.2f} h", f"day {a.day_of_year}, {a.hour:.2f} h"),
-            ("wind", math.hypot(s.wind_e - wind_e, s.wind_n - wind_n) <= WIND_MS,
+            ("wind", math.hypot(s.wind_e - wind_e, s.wind_n - wind_n) <= near_wind,
              _wind(s.wind_e, s.wind_n), _wind(wind_e, wind_n)),
-            ("airspeed", abs(s.ias_ms - a.ias_ms) <= AIRSPEED_MS, f"{s.ias_ms * 3.6:.0f} km/h", f"{a.ias_ms * 3.6:.0f} km/h"),
         ]
+        if a.on_tow:
+            there = self.io.tug_there()
+            checks.append(("tug", there, "there" if there else "not there", "there"))
+        else:
+            checks.append(("airspeed", abs(s.ias_ms - a.ias_ms) <= AIRSPEED_MS, f"{s.ias_ms * 3.6:.0f} km/h",
+                           f"{a.ias_ms * 3.6:.0f} km/h"))
         if a.sky["wave_ms"] > 0.0:
             stands = bool(self.wave_stands())
             checks.append(("wave", stands, "standing" if stands else "not standing", "standing"))
@@ -379,6 +502,8 @@ class Start:
             self._flying()
 
     def _flying(self):
+        if self.stage == READY and self._brake is not None:
+            self.io.set_brake(self._brake)
         self.stage = FLYING
         self.log(f"adventure {self.adventure.id}: flying")
 

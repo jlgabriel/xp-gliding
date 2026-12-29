@@ -51,6 +51,13 @@ def test_the_zip_brings_the_folder_for_the_pilots_cloud_styles(tmp_path):
                                                         "flight.js", "map.js", "task.js", "glide.js", "vendor/leaflet/leaflet.js",
                                                         "vendor/leaflet/leaflet.css",
                                                         "vendor/leaflet/LICENSE")} <= names
+    # The adventures' page with its font, and the adventures with their pictures.
+    assert {f"{top}/xp_gliding/web/{name}" for name in (
+        "adventures.html", "adventures.css", "adventures.js", "vendor/barlow/LICENSE",
+        "vendor/barlow/barlow-semi-condensed-latin-400-normal.woff2")} <= names
+    assert {f"{top}/xp_gliding/assets/adventures/{folder}/{name}"
+            for folder in ("bishop-first-wave", "santiago-first-triangle")
+            for name in ("flight.json", "cover.jpg", "banner.jpg", "map.jpg", "map.json")} <= names
     assert [n for n in names if f"/{OWN_FOLDER}/" in n] == [f"{top}/{OWN_FOLDER}/README.txt"]
     # What is for development only stays out.
     assert not [n for n in names if "/web/dev/" in n or "__pycache__" in n or n.endswith((".pyc", ".pyo"))

@@ -7,7 +7,9 @@
   "place": "Sierra Nevada, California (KBIH)",
   "briefing": {
     "about": "A 30 kt wind blows across the Sierra Nevada, and in its lee the air stands in waves. You start in the air, upwind of the first band, with the long lens-shaped cloud ahead.",
-    "goal": "Find the first band, stay in it, and see where the climb is: under the cloud's upwind edge, not under its middle.",
+    "goal": "Find the first band, stay in it, and climb.",
+    "question": "Where under the cloud is the climb?",
+    "hint": "Under its upwind edge, not under its middle.",
     "tips": [
       "Turn on Oxygen for the pilot in the XP-Gliding menu first: at this height the screen goes dark within a minute.",
       "Fly on at 80 to 85 km/h. When the vario rises, turn left, nose well into the wind (about 300 to 330).",

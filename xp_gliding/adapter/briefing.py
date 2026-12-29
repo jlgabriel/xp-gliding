@@ -1,8 +1,10 @@
-"""The adventure's window: its card, and the buttons that start it and start it again.
+"""The adventure's plain window: its card, and the buttons that start it and start it again.
 
-A first, plain one (the vision for 3.0, first assignment): X-Plane's own window, font and boxes, one
-adventure. Opening and closing it changes nothing in the flight. A click only asks: the flight is
-loaded by `adventure.Start` before the flight model, never while the window is drawn.
+X-Plane's own window, font and boxes, one adventure's card at a time, and how far the last try at it
+came (`attempt.py`). It is the one behind the page (`adventure_window.py`), for where X-Plane has no browser
+windows or the page fails, and its words for each stage are the page's too. Opening and closing it
+changes nothing in the flight. A click only asks: the flight is loaded by `adventure.Start` before the
+flight model, never while the window is drawn.
 
 The text is laid out when something changes, not every frame. An error here closes the window and
 never reaches X-Plane.
@@ -14,6 +16,7 @@ import xp
 
 from . import adventure as adv
 
+TITLE = "XP-Gliding: Soaring Adventures (trial)"
 WIDTH, MARGIN, LINE, GAP = 480, 18, 16, 8
 BUTTON_HEIGHT, BUTTON_PAD = 26, 14
 # X-Plane shows a grey much darker than its number: 0.75 could hardly be read.
@@ -38,14 +41,25 @@ def wrap(text, width, measure):
 def facts(a):
     """The card's lines of plain facts."""
     wind = a.wind_at(a.msl_m)
-    return (f"{a.lift}  |  {a.level}  |  about {a.minutes} min  |  {a.glider}",
-            f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {int(a.hour):02d}:{int(a.hour % 1 * 60 + 0.5):02d} local  |  wind "
-            f"{adv._wind(*wind)}  |  start at {a.msl_m:.0f} m ({round(a.msl_m * adv.FT_PER_M, -1):.0f} ft)")
+    if a.on_tow:
+        up = a.launch["tow_release_m"]
+        begins = f"tow from runway {a.runway} to {up:.0f} m ({round(up * adv.FT_PER_M, -1):.0f} ft) above the field"
+    else:
+        begins = f"start at {a.msl_m:.0f} m ({round(a.msl_m * adv.FT_PER_M, -1):.0f} ft)"
+    lines = [f"{a.lift}  |  {a.level}  |  about {a.minutes} min  |  {a.glider}",
+             f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {int(a.hour):02d}:{int(a.hour % 1 * 60 + 0.5):02d} local  |  wind "
+             f"{adv._wind(*wind)}  |  {begins}"]
+    if a.task is not None:
+        lines.append(f"{a.task.total_m / 1000.0:.1f} km: " + ", ".join(point.name for point in a.task.points))
+    return lines
 
 
-def state_lines(start, a, lacking):
-    """(text, colour) of what is going on, and [(label, action)] of the buttons."""
+def state_lines(start, a, lacking, tried=()):
+    """(text, colour) of what is going on, and [(label, action)] of the buttons. tried: the lines of the
+    last try at this adventure (`attempt.Attempt`), the one being flown or the one before."""
     close = ("Close", "close")
+    # Another adventure's card, looked at while one is flown or after one that did not start
+    other = a is not None and start.adventure is not None and not a.same(start.adventure)
     if a is None:
         return [(lacking, AMBER)], [close]
     if start.stage == adv.ASKED:
@@ -53,27 +67,46 @@ def state_lines(start, a, lacking):
     if start.stage == adv.HOLDING:
         if start.io.paused():
             return [("X-Plane is paused. Unpause it to go on.", AMBER)], []
+        if start.adventure.on_tow:
+            return [("Loaded. Waiting for the tug and the day's wind.", AMBER)], []
         return [("Loaded. The glider is held in flight while the wind, the wave and its cloud come up.", AMBER)], []
+    if start.stage == adv.READY and start.adventure.on_tow:
+        return ([("Ready, and paused for you. This glider's wheel brake is off, so the tug goes as soon as you take over.", GREEN)],
+                [("Take over", "take_over"), close])
     if start.stage == adv.READY:
         return ([("Ready, and paused for you. Take the stick: at this speed the nose drops if nobody holds it.", GREEN)],
                 [("Take over", "take_over"), close])
     if lacking:
         return [(f"This adventure cannot start: {lacking}.", AMBER)], [close]
-    if start.stage == adv.FLYING:
+    if start.stage == adv.FLYING and not other:
+        if tried:
+            return ([(tried[0], GREEN)] + [(line, WHITE) for line in tried[1:]]
+                    + [("Fly again puts everything back to the start.", GREY)], [("Fly again", "fly"), close])
         return [("You are flying it. Fly again puts everything back to the start.", GREY)], [("Fly again", "fly"), close]
-    if start.stage == adv.FAILED:
+    if start.stage == adv.FAILED and not other:
         return [(f"It did not start: {start.problem}.", AMBER)], [("Try again", "fly"), close]
-    return ([("The flight you are in will end. Your XP-Gliding settings come back with your next flight.", GREY)],
+    before = [("Your last try: " + " ".join(tried), WHITE)] if tried else []
+    return (before + [("The flight you are in will end. Your XP-Gliding settings come back with your next flight.", GREY)],
             [("Fly Adventure", "fly"), close])
+
+
+def tried_lines(start, a, attempt):
+    """The lines of the last try, if it was at this adventure."""
+    if attempt is None or a is None or not a.same(attempt.adventure):
+        return ()
+    # One given up on the tow or before it is nothing to tell once it is over.
+    return attempt.lines if attempt.released or start.stage == adv.FLYING else ()
 
 
 class Briefing:
     """start: `adventure.Start`; adventure: the one on the card, or None with what is wrong in
-    lacking; act(action): "fly" or "take_over"."""
+    lacking; act(action): "fly", "take_over" or "next"; more: there is more than one adventure."""
 
-    def __init__(self, start, act, log):
-        self.start, self.act, self.log = start, act, log
+    def __init__(self, start, act, log, more=False):
+        self.start, self.act, self.log, self.more = start, act, log, more
+        self.chosen = 0  # the adventure on the card, its place in the plugin's list
         self.adventure, self.lacking = None, ""
+        self.attempt = None  # the last try at any adventure, or None
         self.window = None
         self.failed = False
         self._shown = None  # what the layout was made for
@@ -85,8 +118,8 @@ class Briefing:
     def visible(self):
         return self.window is not None and bool(xp.getWindowIsVisible(self.window))
 
-    def show(self, adventure, lacking):
-        self.adventure, self.lacking = adventure, lacking
+    def show(self, adventure, lacking, attempt=None, view=None):  # view: the page's, no use here
+        self.adventure, self.lacking, self.attempt = adventure, lacking, attempt
         self._shown = None
         if self.visible or self.failed:
             return
@@ -97,7 +130,7 @@ class Briefing:
         self.window = xp.createWindowEx(x, y, x + WIDTH, y - self._height, visible=1, draw=self.on_draw,
                                         click=self.on_click, decoration=xp.WindowDecorationRoundRectangle,
                                         layer=xp.WindowLayerFloatingWindows)
-        xp.setWindowTitle(self.window, "XP-Gliding: Soaring Adventures (trial)")
+        xp.setWindowTitle(self.window, TITLE)
         if xp.getDatai(self._vr):
             xp.setWindowPositioningMode(self.window, xp.WindowVR, -1)
 
@@ -110,6 +143,9 @@ class Briefing:
         window, self.window = self.window, None
         if window is not None:
             xp.destroyWindow(window)
+
+    alive = 0  # no page here (`adventure_window.py`)
+    stop = close  # nothing else to leave behind when the plugin ends
 
     def _measure(self, text):
         return xp.measureString(xp.Font_Proportional, text)
@@ -137,11 +173,16 @@ class Briefing:
             down += GAP
             say("Goal: " + a.goal, WHITE)
             down += GAP
+            if a.question:
+                say(f"{a.question} {a.hint}", WHITE)
+                down += GAP
             for tip in a.tips:
                 self._lines.append(("-", GREY, MARGIN, down))
                 say(tip, GREY, 12)
             down += GAP
-        said, buttons = state_lines(self.start, a, self.lacking)
+        said, buttons = state_lines(self.start, a, self.lacking, self._tried())
+        if self.more and buttons and self.start.stage != adv.READY:
+            buttons = buttons + [("Next adventure", "next")]
         for text, colour in said:
             say(text, colour)
         down += GAP
@@ -153,9 +194,12 @@ class Briefing:
         self._height = down + BUTTON_HEIGHT + MARGIN
         self._shown = self._state()
 
+    def _tried(self):
+        return tried_lines(self.start, self.adventure, self.attempt)
+
     def _state(self):
         start = self.start
-        return start.stage, start.problem, start.stage == adv.HOLDING and start.io.paused()
+        return start.stage, start.problem, start.stage == adv.HOLDING and start.io.paused(), self._tried()
 
     def on_draw(self, window, refcon):
         try:

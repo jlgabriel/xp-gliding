@@ -119,7 +119,7 @@ XPSKY_ITEMS = [f"X-Plane's sky, {level} difficulty" for level in ("low", "medium
 OWN_STYLES = "xp-gliding-cloud-styles"  # in the fake X-Plane's folder, for the pilot's cloud styles
 ADAPTER_MODULES = ("xp_gliding.adapter.xpio", "xp_gliding.adapter.hud", "xp_gliding.adapter.link",
                    "xp_gliding.adapter.computer",
-                   "xp_gliding.adapter.styles", "xp_gliding.adapter.briefing",
+                   "xp_gliding.adapter.styles", "xp_gliding.adapter.briefing", "xp_gliding.adapter.adventure_window",
                    "xp_gliding.adapter.plugin")
 
 
@@ -6216,22 +6216,25 @@ def test_a_flight_begun_again_asks_again_for_the_ground_that_did_not_answer(plug
 BISHOP_ACF = "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf"
 
 
-@pytest.fixture
-def bishop(plugin, tmp_path):
-    """The plugin in an X-Plane that starts flights, and what the window needs of it."""
-    pi, xp, data = plugin
+def add_flights(pi, xp, data, tmp_path):
+    """An X-Plane that starts flights, with the ASK 21 installed."""
     acf = tmp_path.joinpath(*BISHOP_ACF.split("/"))
     acf.parent.mkdir(parents=True)
     acf.write_text("")
     data.update({
         "sim/flightmodel/position/" + name: 0.0 for name in ("local_vx", "local_vy", "local_vz", "P", "Q", "R")})
     data.update({"sim/flightmodel/position/q": [1.0, 0.0, 0.0, 0.0], "sim/aircraft/weight/acf_m_empty": 360.6,
-                 "sim/cockpit2/controls/elevator_trim": 0.0, "sim/joystick/joystick_axis_assignments": [0] * 20})
+                 "sim/cockpit2/controls/elevator_trim": 0.0, "sim/flightmodel2/misc/has_crashed": 0, "sim/flightmodel/weight/m_jettison": 0.0,
+                 "sim/flightmodel/controls/parkbrake": 1.0, "sim/joystick/joystick_axis_assignments": [0] * 20})
     xp.flights = []
 
     def init_flight(init):
         xp.flights.append(init)
-        start = init["lle_air_start"]
+        if "runway_start" in init:  # Tobalaba, the glider on the runway behind the tug
+            start = {"latitude": -33.4610, "longitude": -70.5475, "elevation_in_meters": 650.0}
+            data.update({"sim/flightmodel/failures/onground_any": 1, "sim/flightmodel/position/groundspeed": 0.0})
+        else:
+            start = init["lle_air_start"]
         data.update({
             "acf_path": str(acf), "sim/flightmodel/position/latitude": start["latitude"],
             "sim/flightmodel/position/longitude": start["longitude"],
@@ -6240,6 +6243,10 @@ def bishop(plugin, tmp_path):
             "sim/time/local_time_sec": 3600.0 * init["local_time"]["time_in_24_hours"],
             "sim/flightmodel/weight/m_total": 541.0, "sim/flightmodel/position/indicated_airspeed": 0.0,
             "sim/weather/aircraft/wind_now_x_msc": 14.5026, "sim/weather/aircraft/wind_now_z_msc": -5.2785})
+        if "runway_start" in init:
+            data.update({"sim/weather/aircraft/wind_now_x_msc": 2.9005, "sim/weather/aircraft/wind_now_z_msc": -1.0557})
+            data.update({"sim/multiplayer/position/plane1_" + c: data["sim/flightmodel/position/local_" + c] + d
+                         for c, d in (("x", 0.0), ("y", 0.0), ("z", -56.0))})
         pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
 
     xp.initFlight = init_flight
@@ -6254,6 +6261,13 @@ def bishop(plugin, tmp_path):
         data[ref][offset:offset + count] = values[:count]
 
     xp.getDatavi, xp.setDatavf = get_vector_i, set_vector_f
+
+
+@pytest.fixture
+def bishop(plugin, tmp_path):
+    """The plugin in an X-Plane that starts flights, and what the plain window needs of it."""
+    pi, xp, data = plugin
+    add_flights(pi, xp, data, tmp_path)
     xp.Font_Proportional, xp.MouseDown = "font", "down"
     xp.WindowDecorationRoundRectangle = xp.WindowLayerFloatingWindows = "x"
     xp.measureString = lambda font, text: 6.0 * len(text)
@@ -6365,7 +6379,7 @@ def test_an_adventure_without_its_glider_never_touches_the_flight(bishop, tmp_pa
     pi, xp, data = bishop
     tmp_path.joinpath(*BISHOP_ACF.split("/")).unlink()
     command(xp, "fly")
-    assert "is not installed" in drawn(xp) and [b[0] for b in pi.briefing._buttons] == ["Close"]
+    assert "is not installed" in drawn(xp) and [b[0] for b in pi.briefing._buttons] == ["Close", "Next adventure"]
     assert dataref(xp, "adventures/stage") == 0 and not xp.flights and not pi.settings.lent
     press(pi, xp, "Close")
     assert not xp.wins["w"]["visible"]
@@ -6382,3 +6396,119 @@ def test_an_adventure_x_plane_refuses_gives_the_settings_back(bishop, monkeypatc
     command(xp, "fly")
     run_adventure(pi, xp, data, monkeypatch, until=5)
     assert "no such place" in drawn(xp) and pi.settings.wave_ms == wave and not pi.settings.lent
+
+
+@pytest.fixture
+def santiago(bishop, tmp_path):
+    """The card on Santiago, whose tug is installed, and the pilot with a task of his own chosen."""
+    pi, xp, data = bishop
+    tug = tmp_path.joinpath(*"Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf".split("/"))
+    tug.parent.mkdir(parents=True)
+    tug.write_text("")
+    pi.settings.update({"computer_task": "santiago-short-triangle.cup#0", "tow_route": "straight"})
+    command(xp, "toggle")
+    press(pi, xp, "Next adventure")
+    assert dataref(xp, "adventures/chosen") == 1
+    return pi, xp, data
+
+
+def fly_to(pi, xp, data, lat, lon, seconds=30.0, **more):
+    data["sim/time/total_running_time_sec"] += seconds
+    data.update({"sim/flightmodel/position/latitude": lat, "sim/flightmodel/position/longitude": lon})
+    data.update({"sim/" + key.replace("__", "/"): value for key, value in more.items()})
+    # The place, then the computer's look and the try's, twice each: the first after a release opens the start
+    for _ in range(2):
+        for _ in range(2):
+            data["sim/time/total_running_time_sec"] += 0.1
+            pi.computer.tick(time.monotonic())
+        assert pi.adventure_flight_loop(0, 0, 0, None) == 0.25
+
+
+def test_santiago_from_the_card_to_home(santiago, monkeypatch, tmp_path):
+    pi, xp, data = santiago
+    text = drawn(xp)
+    assert "Santiago: First Triangle" in text and "tow from runway 01 to 600 m" in text and "29.5 km: Tobalaba" in text
+    press(pi, xp, "Fly Adventure")
+    assert run_adventure(pi, xp, data, monkeypatch, until=4) == 0.25
+    assert not data["sim/time/paused"] and pi.settings.tow_route == "left_circuit" and pi.settings.computer_enabled
+    assert "Release the wheel brake" in drawn(xp)
+    pi.save()
+    saved = json.loads((tmp_path / "Output" / "xp-gliding" / "config.json").read_text(encoding="utf-8"))
+    assert (saved["tow_route"], saved["computer_enabled"], saved["computer_task"]) == (
+        "straight", False, "santiago-short-triangle.cup#0")
+    # No browser window here, so no computer is shown: its task is followed all the same.
+    ground, tow = "flightmodel__failures__onground_any", "flightmodel2__misc__tow_in_progress"
+    assert xp.wins["w"]["visible"]
+    fly_to(pi, xp, data, -33.4600, -70.5470, **{ground: 0, tow: 1})
+    assert not xp.wins["w"]["visible"]  # the pilot has to see the tug
+    fly_to(pi, xp, data, -33.4400, -70.5530)  # over the line with the tug: no start
+    assert dataref(xp, "computer/nav_index") in (-1, 0) and "On the tow" in drawn(xp)
+    fly_to(pi, xp, data, -33.4600, -70.5470, **{tow: 0})
+    command(xp, "toggle")  # looked at on the way
+    assert "not crossed yet" in drawn(xp)
+    press(pi, xp, "Close")
+    fly_to(pi, xp, data, -33.4500, -70.5490, 45.0)
+    assert pi.computer.progress.started and pi.attempt.lines[0].startswith("0 of 3 points")
+    for lat, lon in ((-33.3650, -70.5770), (-33.3551, -70.5800), (-33.4200, -70.6250), (-33.4256, -70.6336),
+                     (-33.4500, -70.5600), (-33.4547, -70.5469)):
+        fly_to(pi, xp, data, lat, lon, 300.0)
+    assert pi.attempt.completed and not xp.wins["w"]["visible"]  # not in the pilot's way in the air
+    for _ in range(3):
+        fly_to(pi, xp, data, -33.4547, -70.5469, 2.0, **{ground: 1})
+    text = drawn(xp)
+    assert xp.wins["w"]["visible"] and "Completed: 29.5 km" in text and "Landed at Tobalaba" in text
+    assert "Fly again" in [b[0] for b in pi.briefing._buttons]
+    # Another flight of the pilot's: all of his is back, and the card still tells the try.
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert not pi.settings.lent and pi.settings.tow_route == "straight" and not pi.settings.computer_enabled
+    assert pi.computer.lent_task is None and not pi.computer.start_closed and pi.adventure_flight_loop(0, 0, 0, None) == 0
+    pi.show_adventure()
+    assert "Your last try: Completed" in drawn(xp)
+
+
+def test_the_pilots_task_is_not_touched_by_an_adventures(santiago, monkeypatch):
+    pi, xp, data = santiago
+    pi.computer.available = True
+    pi.computer._load_saved_task()
+    his = pi.computer.task
+    pi.computer.available = False
+    press(pi, xp, "Fly Adventure")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    assert pi.computer.task is pi.computer.lent_task is not his
+    pi.computer._actions.append({"cmd": "clear_task"})
+    pi.computer.tick(time.monotonic())
+    assert pi.computer.task is None and pi.settings.computer_task == "santiago-short-triangle.cup#0"
+    pi.computer.available = True
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert pi.computer.task.key == his.key and pi.computer.lent_task is None
+    # One the pilot loads in the adventure is theirs, and stays after it.
+    pi.computer.available = False
+    command(xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    pi.computer._actions.append({"cmd": "load_task", "file": "santiago-short-triangle.cup", "index": 0, "key": his.key})
+    pi.computer.tick(time.monotonic())
+    loaded = pi.computer.task
+    assert loaded is not pi.computer.lent_task and pi.computer.lent_progress() is None
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert pi.computer.task is loaded and pi.computer.lent_task is None
+
+
+def test_bishop_after_santiago_leaves_no_task_of_it(santiago, monkeypatch):
+    pi, xp, data = santiago
+    press(pi, xp, "Fly Adventure")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    press(pi, xp, "Next adventure")
+    text = drawn(xp)
+    assert "Bishop: First Wave" in text and "The flight you are in will end" in text  # its card, not this flight's
+    press(pi, xp, "Fly Adventure")
+    run_adventure(pi, xp, data, monkeypatch)
+    assert pi.computer.lent_task is None and pi.settings.tow_route == "straight" and not pi.settings.computer_enabled
+
+
+def test_an_instrument_chosen_in_an_adventure_is_the_pilots(santiago, monkeypatch):
+    pi, xp, data = santiago
+    press(pi, xp, "Fly Adventure")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    from xp_gliding.adapter.config import choose_instrument
+    choose_instrument(pi.settings, "computer")
+    assert pi.settings.as_dict()["computer_enabled"] and not pi.settings.as_dict()["hud_enabled"]

@@ -1023,6 +1023,7 @@ class LaunchIO:
 
 
 KT_TO_MS = 0.514444
+TUG_NEAR_M = 120.0  # the tug, AI plane 1, waits this near the glider: X-Plane's rope is some 56 m
 TRIM_AXIS = 17  # what `joystick_axis_assignments` calls an axis with the elevator trim
 
 
@@ -1048,8 +1049,16 @@ class FlightIO:
         self._rates = tuple(ref(position + c) for c in "PQR")
         self._q = ref(position + "q")
         self._paused = ref("sim/time/paused")
+        self._wheel_brake = ref("sim/flightmodel/controls/parkbrake")
+        self._water = ref("sim/flightmodel/weight/m_jettison")
         self._trim, self._axes = ref("sim/cockpit2/controls/elevator_trim"), ref("sim/joystick/joystick_axis_assignments")
         self._pause = {on: xp.findCommand("sim/operation/pause_" + name) for on, name in ((True, "on"), (False, "off"))}
+        self._here = tuple(ref(position + "local_" + c) for c in "xyz")
+        self._tug = tuple(ref("sim/multiplayer/position/plane1_" + c) for c in "xyz")
+        self._towing = ref("sim/flightmodel2/misc/tow_in_progress")
+        self._on_ground, self._speed = ref("sim/flightmodel/failures/onground_any"), ref(position + "groundspeed")
+        self._crashed = ref("sim/flightmodel2/misc/has_crashed")
+        self._time, self._replay = ref("sim/time/total_running_time_sec"), ref("sim/time/is_in_replay")
         self._reading = FlightReading()
 
     @staticmethod
@@ -1075,6 +1084,19 @@ class FlightIO:
         r.ias_ms = xp.getDataf(self._ias) * KT_TO_MS
         return r
 
+    def tug_there(self):
+        """Is X-Plane's tug waiting ahead of the glider?"""
+        return math.dist([xp.getDatad(ref) for ref in self._here],
+                         [xp.getDatad(ref) for ref in self._tug]) <= TUG_NEAR_M
+
+    def look(self):
+        """(time s, latitude, longitude, height m, on the ground, speed over it m/s, on tow, crashed) for
+        `attempt.Attempt`; None in a pause or a replay."""
+        if xp.getDatai(self._paused) or xp.getDatai(self._replay):
+            return None
+        return (xp.getDataf(self._time), *(xp.getDatad(ref) for ref in self._place), bool(xp.getDatai(self._on_ground)),
+                xp.getDataf(self._speed), bool(xp.getDatai(self._towing)), bool(xp.getDatai(self._crashed)))
+
     def paused(self):
         return bool(xp.getDatai(self._paused))
 
@@ -1094,6 +1116,18 @@ class FlightIO:
         xp.setDatavf(self._q, [ch * cp, -sh * sp, ch * sp, sh * cp], 0, 4)
         for ref in self._rates:
             xp.setDataf(ref, 0.0)
+
+    def brake(self):
+        """The wheel brake held on, 0 to 1."""
+        return xp.getDataf(self._wheel_brake)
+
+    def set_brake(self, ratio):
+        xp.setDataf(self._wheel_brake, ratio)
+
+    def set_water(self, kg):
+        """The water ballast, written only where it is not so already."""
+        if abs(xp.getDataf(self._water) - kg) > 0.5:
+            xp.setDataf(self._water, kg)
 
     def trim(self, ratio):
         """Set the elevator trim, unless one of the pilot's axes has it. True if set."""

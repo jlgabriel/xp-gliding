@@ -70,7 +70,15 @@ def cessna(api, seconds=300.0):
     else:
         sys.exit("the Cessna's flight never came")
     time.sleep(5.0)
-    unpause(api)
+    # The menu may come up late, over a flight begun from a pause, and under it nothing is started (2026-12-28).
+    for _ in range(10):
+        before = api.get("sim/time/total_running_time_sec")
+        time.sleep(1.0)
+        if api.get("sim/time/total_running_time_sec") > before:
+            break
+        unpause(api)
+    else:
+        sys.exit("the Cessna's flight does not run")
     time.sleep(2.0)
 
 
@@ -125,6 +133,11 @@ def main(shots):
     here, clock = place(api), api.get("sim/time/local_time_sec")
     api.command(G + "adventures/toggle")
     time.sleep(1.5)
+    for _ in range(5):  # Bishop's card, whichever was left chosen
+        if api.get(G + "adventures/chosen") == 0:
+            break
+        api.command(G + "adventures/next")
+        time.sleep(1.0)
     if shots:
         screenshot(api, "card")
     check("the card open, the flight as it was",

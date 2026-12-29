@@ -1,0 +1,5 @@
+Barlow Semi Condensed (weights 400, 500, 600 and 700, Latin and Latin extended), unchanged, from the npm
+package @fontsource/barlow-semi-condensed 5.3.0
+(https://registry.npmjs.org/@fontsource/barlow-semi-condensed/-/barlow-semi-condensed-5.3.0.tgz).
+Files: files/barlow-semi-condensed-{latin,latin-ext}-{400,500,600,700}-normal.woff2 and LICENSE.
+By Jeremy Tribby, SIL Open Font License 1.1: see LICENSE. https://github.com/jpt/barlow

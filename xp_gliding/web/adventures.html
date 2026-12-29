@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- Soaring Adventures: the page in X-Plane's browser window (adapter/adventure_window.py). One of three
+     at a time, body[data-mode]: the cover with every adventure, one adventure's card, and the strip beside
+     the pilot's view while the flight waits or is flown. adventures.js fills it.
+     License: GPL-3.0-or-later. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XP-Gliding Soaring Adventures</title>
+<link rel="stylesheet" href="adventures.css">
+</head>
+<body data-mode="none">
+
+<main id="cover">
+  <h1>What do you want to fly today?</h1>
+  <div id="posters"></div>
+</main>
+
+<main id="card">
+  <section id="chart" aria-label="The flight on the map, and the ground along it">
+    <div id="map"><svg id="map-svg" role="img" aria-label="The map"></svg><div id="wind"></div></div>
+    <svg id="profile" role="img" aria-label="The ground along the flight"></svg>
+  </section>
+  <section id="side">
+    <div id="photo"><img id="banner" alt=""><div><h1 id="name"></h1><p id="kind"></p></div></div>
+    <div id="read">
+      <div id="result"></div>
+      <p id="goal"></p>
+      <div id="question"><h2></h2><p></p></div>
+      <dl id="facts"></dl>
+      <details id="tips"><summary>Tips for the flight</summary><ul></ul></details>
+      <p id="about"></p>
+    </div>
+    <div id="go"><div id="said"></div><div id="buttons"></div></div>
+  </section>
+</main>
+
+<main id="strip">
+  <h1 id="strip-name"></h1>
+  <div id="strip-said"></div>
+  <div id="strip-buttons"></div>
+</main>
+
+<script src="adventures.js"></script>
+</body>
+</html>

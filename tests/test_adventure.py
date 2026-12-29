@@ -9,15 +9,25 @@ import types
 import pytest
 
 from xp_gliding.adapter import adventure as adv
+from xp_gliding.adapter.attempt import Attempt
 from xp_gliding.adapter.config import DEFAULTS, Settings
+from xp_gliding.nav import taskfiles
+from xp_gliding.nav.geodesy import destination
+from xp_gliding.nav.task import Progress, task_key
 
 FOLDERS = sorted((pathlib.Path(adv.__file__).parent.parent / "assets" / "adventures").iterdir())
 BISHOP = next(f for f in FOLDERS if f.name == "bishop-first-wave")
+SANTIAGO = next(f for f in FOLDERS if f.name == "santiago-first-triangle")
 
 
 @pytest.fixture
 def data():
     return json.loads((BISHOP / adv.FILE).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def santiago():
+    return json.loads((SANTIAGO / adv.FILE).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("folder", FOLDERS, ids=lambda f: f.name)
@@ -37,6 +47,62 @@ def test_bishop_is_the_tutorials_flight():
     east, north = a.wind_at(4100.0)
     assert math.hypot(east, north) == pytest.approx(30 * 0.514444) and east > 0 and north > 0
     assert (a.sky["wave_ms"], a.sky["wave_terrain"], a.sky["thermals_enabled"]) == (3.0, True, False)
+
+
+def test_santiago_is_a_tow_and_the_example_triangle():
+    a = adv.read_adventure(SANTIAGO)
+    init = a.init()
+    assert init["local_time"] == {"day_of_year": 322, "time_in_24_hours": 14.0}  # 19 November, from 0
+    assert init["runway_start"] == {"airport_id": "SCTB", "runway": "01", "tow_type": "tug",
+                                    "tow_aircraft": {"path": a.tug_acf}} and "lle_air_start" not in init
+    example = taskfiles.load(SANTIAGO.parent.parent / "tasks" / "santiago-short-triangle.cup").tasks[0]
+    assert a.task.key == task_key(example) and a.task.total_m == pytest.approx(29500, abs=100)
+    lent = a.settings()
+    assert set(lent) == set(adv.LENT_KEYS)
+    assert (lent["tow_route"], lent["tow_release_m"], lent["computer_enabled"]) == ("left_circuit", 600.0, True)
+    # One without a tow or a task leaves the pilot's tug and instruments alone.
+    assert set(adv.read_adventure(BISHOP).settings()) == set(adv.SKY_KEYS)
+
+
+@pytest.mark.parametrize("where, value, told", [
+    (("start", "tow_route"), "xplane", "start.tow_route"),  # the route would not be the one on the card
+    (("start", "tow_route"), "nowhere", "start.tow_route"),
+    (("start", "release_above_field_m"), 50, "start.release_above_field_m"),
+    (("start", "tug", "path"), "Aircraft/../x.acf", "start.tug.path"),
+    (("start", "runway"), "", "start.runway"),
+    (("task", "file"), "../task.cup", "task.file"),
+    (("task", "file"), "task.tsk", "task.file"),
+    (("task", "height_when_left", "point"), 0, "task.height_when_left.point"),
+])
+def test_a_mistake_in_a_tow_or_a_task_is_told(santiago, where, value, told):
+    part = santiago
+    for key in where[:-1]:
+        part = part[key]
+    part[where[-1]] = value
+    with pytest.raises(adv.AdventureError, match=told):
+        adv.Adventure(santiago)
+
+
+def test_the_task_beside_the_file_is_checked_too(santiago, tmp_path):
+    def read():
+        (tmp_path / adv.FILE).write_text(json.dumps(santiago), encoding="utf-8")
+        return adv.read_adventure(tmp_path)
+
+    with pytest.raises(adv.AdventureError, match="task.cup could not be read"):
+        read()
+    (tmp_path / "task.cup").write_text("name,code,country,lat,lon,elev,style\n")
+    with pytest.raises(adv.AdventureError, match="task.cup has no task"):
+        read()
+    (tmp_path / "task.cup").write_bytes((SANTIAGO / "task.cup").read_bytes())
+    assert len(read().task.points) == 4
+    santiago["task"]["height_when_left"]["point"] = 3  # the finish is not left
+    with pytest.raises(adv.AdventureError, match="turn point"):
+        read()
+
+
+def test_the_adventures_in_a_folder_by_name(tmp_path):
+    assert adv.find_adventures(tmp_path / "not there") == []
+    assert [pathlib.Path(p).name for p in adv.find_adventures(BISHOP.parent)] == [f.name for f in FOLDERS]
 
 
 def test_what_the_file_does_not_say_is_the_plugins_default(data):
@@ -87,7 +153,7 @@ def test_a_mistake_in_the_file_is_told_by_its_name(data, where, value, told):
 
 def test_each_key_is_needed(data):
     for section in ("briefing", "glider", "start", "time", "weather"):
-        for key in data[section]:
+        for key in data[section].keys() - {"question", "hint"}:  # those a file may do without
             less = copy.deepcopy(data)
             del less[section][key]
             with pytest.raises(adv.AdventureError, match=f"{section}.{key} is missing"):
@@ -110,6 +176,7 @@ def test_a_glider_not_installed_is_named(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text("")
     assert adv.missing(a, tmp_path) is None
+    assert "Piper PA-18 Super Cub is not installed" in adv.missing(adv.read_adventure(SANTIAGO), tmp_path)
 
 
 class FakeIO:
@@ -119,6 +186,8 @@ class FakeIO:
         self.a, self.frames, self.held, self.refuse = a, 0, 0, None
         self.is_paused, self.axis, self.trimmed, self.inside = False, False, None, None
         self.wind_after, self.ias_after, self.loads = 2, 240, 0
+        self.tug = True
+        self.wheel, self.lets_go, self.tank = 1.0, None, 0.0  # lets_go: the frame the glider's own script does so
 
     def init_flight(self, init):
         if self.inside:
@@ -130,11 +199,26 @@ class FakeIO:
 
     def read(self):
         a, there = self.a, self.frames > self.wind_after
-        wind_e, wind_n = a.wind_at(a.msl_m) if there else (0.0, 0.0)
+        slowed = 0.57 if a.on_tow else 1.0  # near the ground, as X-Plane does
+        wind_e, wind_n = (slowed * w for w in a.wind_at(a.msl_m)) if there else (0.0, 0.0)
         return types.SimpleNamespace(
-            acf="D:\\X-Plane 12/" + a.acf, lat=a.lat, lon=a.lon, msl_m=a.msl_m - 4.0, load_kg=180.4 if there else 79.0,
+            acf="D:\\X-Plane 12/" + a.acf, lat=a.lat, lon=a.lon, msl_m=a.msl_m - 4.0, load_kg=(180.4 if there else 79.0) + self.tank,
             day=a.day_of_year, local_s=3600.0 * a.hour + self.frames / 60.0, wind_e=wind_e, wind_n=wind_n,
-            ias_ms=a.ias_ms if self.frames > self.ias_after else 0.0)
+            ias_ms=a.ias_ms if not a.on_tow and self.frames > self.ias_after else 0.0)
+
+    def brake(self):
+        if self.frames == self.lets_go:
+            self.wheel = 0.0
+        return self.wheel
+
+    def set_brake(self, ratio):
+        self.wheel = ratio
+
+    def set_water(self, kg):
+        self.tank = kg
+
+    def tug_there(self):
+        return self.tug
 
     def hold(self, *flight):
         self.held += 1
@@ -151,16 +235,16 @@ class FakeIO:
 
 
 class Flight:
-    def __init__(self):
-        self.a = adv.read_adventure(BISHOP)
+    def __init__(self, folder=BISHOP):
+        self.a = adv.read_adventure(folder)
         self.io, self.settings, self.log = FakeIO(self.a), Settings(), []
         self.wave = self.cloud = True
-        self.start = adv.Start(self.io, self.settings.lend, self.back, lambda: self.wave, lambda: self.cloud,
+        self.start = adv.Start(self.io, lambda a: self.settings.lend(a.settings()), self.back, lambda: self.wave, lambda: self.cloud,
                                self.log.append)
         self.now = 100.0
 
     def back(self):
-        self.settings.update(self.settings.give_back(adv.SKY_KEYS))
+        self.settings.update(self.settings.give_back(adv.LENT_KEYS))
 
     def run(self, seconds):
         for _ in range(int(60 * seconds)):
@@ -289,3 +373,188 @@ def test_a_setting_the_pilot_changes_in_the_adventure_is_the_pilots():
     f.settings.update({"wave_ms": 2.0})
     f.start.new_flight()
     assert f.settings.wave_ms == 2.0 and f.settings.thermals_enabled
+
+
+def test_a_tow_is_neither_held_nor_paused():
+    f = Flight(SANTIAGO)
+    f.io.tug = False
+    f.start.ask(f.a, f.now)
+    f.run(5.0)
+    assert f.start.stage == adv.HOLDING and [c[0] for c in f.start.checks if not c[1]] == ["tug"]
+    f.io.tug, f.io.wind_after = True, 10 ** 6
+    f.run(1.0)
+    assert f.start.stage == adv.HOLDING and "wind" in [c[0] for c in f.start.checks if not c[1]]  # calm: it has not come yet
+    f.io.wind_after = 2
+    f.run(1.0)
+    assert f.start.stage == adv.FLYING and not f.io.held and not f.io.is_paused and f.io.trimmed is None
+    assert f.settings.tow_route == "left_circuit" and f.settings.as_dict()["tow_route"] == DEFAULTS["tow_route"]
+    f.start.new_flight()
+    assert not f.settings.lent
+
+
+def test_a_glider_that_does_not_stand_braked_waits_in_a_pause():
+    f = Flight(SANTIAGO)
+    f.io.lets_go, f.io.tank = 2, 50.0  # and it fills itself with water, as the ASG29 does
+    f.start.ask(f.a, f.now)
+    f.run(5.0)
+    assert f.start.stage == adv.READY and f.io.is_paused and f.io.wheel == 1.0 and not f.io.held and f.io.tank == 0.0
+    assert "does not stand braked" in f.log[-1]
+    f.start.take_over()
+    assert f.start.stage == adv.FLYING and f.io.wheel == 0.0 and not f.io.is_paused
+
+
+def test_the_water_asked_for(santiago):
+    santiago["glider"]["water_kg"] = 100
+    f = Flight(SANTIAGO)
+    f.a = f.io.a = adv.Adventure(santiago)
+    f.start.ask(f.a, f.now)
+    f.run(5.0)
+    assert f.start.stage == adv.FLYING and f.io.tank == 100.0
+    santiago["glider"]["water_kg"] = -1
+    with pytest.raises(adv.AdventureError, match="glider.water_kg"):
+        adv.Adventure(santiago)
+
+
+# --- the try at a task (adapter/attempt.py) -----------------------------------------------------
+
+class Try:
+    """A glider moved round the task by the test, looked at four times a second as the plugin does."""
+
+    def __init__(self):
+        self.a = adv.read_adventure(SANTIAGO)
+        self.points = [(p.lat, p.lon) for p in self.a.task.points]
+        self.attempt, self.progress = Attempt(self.a), Progress(self.a.task)
+        self.t, self.landings = 1000.0, 0
+
+    def at(self, place, msl=1500.0, seconds=60.0, towing=False, ground=False, speed=30.0, crashed=False):
+        """There after `seconds`, and looked at, with the task closed to a start until released."""
+        self.t += seconds
+        if self.attempt.on_tow and not towing:  # released: the look before this one opened the start
+            self.attempt.look(self.t, *place, msl, ground, speed, towing, crashed, self.progress)
+        if self.attempt.start_open:
+            self.progress.update(*place, self.t, msl)
+        self.landings += self.attempt.look(self.t, *place, msl, ground, speed, towing, crashed, self.progress)
+        return self.attempt.lines
+
+    def round(self, heights=(1300.0, 1900.0, 1400.0, 1000.0)):
+        south, north = (destination(*self.points[0], 344.0, d) for d in (-400.0, 400.0))
+        self.at(south, 1250.0, towing=True)
+        self.at(south, 1250.0)
+        self.at(north, heights[0], 30.0)
+        for i, msl in zip((1, 2, 3), heights[1:]):
+            self.at(destination(*self.points[i], 0.0, 900.0), msl, 600.0)
+            self.at(self.points[i], msl, 40.0)
+
+
+def test_a_try_from_the_runway_to_home():
+    f = Try()
+    home = f.points[0]
+    assert "Release the wheel brake" in f.at(home, 648.0, ground=True, speed=0.0)[0]
+    assert "On the tow" in f.at(destination(*home, 344.0, -400.0), 700.0, towing=True)[0]
+    f.at(destination(*home, 344.0, 400.0), 750.0, towing=True)  # the take-off over the line
+    assert not f.progress.started
+    f.round()
+    assert f.attempt.completed and f.progress.finished
+    lines = f.attempt.lines
+    assert lines[0].startswith("Completed: 29.5 km in 32:") and "km/h" in lines[0]
+    assert lines[1] == "You left Cerro Manquehue at 1900 m (6230 ft)."
+    for _ in range(3):
+        f.at(home, 648.0, 2.0, ground=True, speed=0.2)
+    assert f.landings == 1 and f.attempt.lines[2] == "Landed at Tobalaba."
+
+
+def test_a_try_not_finished_says_how_far_it_came():
+    f = Try()
+    south, north = (destination(*f.points[0], 344.0, d) for d in (-400.0, 400.0))
+    f.at(south, towing=True)
+    assert f.at(south) == ("The start line at Tobalaba is not crossed yet.",)
+    f.at(north, seconds=30.0)
+    f.at(destination(*f.points[1], 180.0, 900.0), 1650.0, 600.0)
+    f.at(f.points[1], 1640.0, 40.0)
+    f.at(destination(*f.points[1], 212.0, 1400.0), 1580.0, 40.0)  # the last look within 1500 m of it
+    field = destination(*f.points[1], 212.0, 5000.0)
+    f.at(field, 700.0, 200.0)
+    for _ in range(3):
+        lines = f.at(field, 600.0, 2.0, ground=True, speed=0.0)
+    assert lines[0].startswith("1 of 3 points, 13.") and lines[0].endswith("km left. Next: Cerro San Cristobal.")
+    assert lines[1].startswith("You left Cerro Manquehue at 1580 m")
+    assert lines[2].startswith("Landed ") and lines[2].endswith("km from Tobalaba.") and f.landings == 1
+
+
+def test_a_point_passed_by_hand_is_not_told_as_flown():
+    f = Try()
+    f.at(f.points[0], towing=True)
+    f.at(f.points[0])
+    for _ in range(4):
+        f.progress.step(1, f.t)
+    assert f.progress.finished
+    assert f.at(f.points[0])[0].startswith("Round, with a point passed by hand") and not f.attempt.completed
+
+
+def test_a_start_left_on_the_runway_is_no_landing():
+    f = Try()
+    for _ in range(5):
+        f.at(f.points[0], 648.0, 2.0, ground=True, speed=0.0)
+    assert not f.landings and not f.attempt.landed
+
+
+def test_another_task_loaded_leaves_the_try_as_it_was():
+    f = Try()
+    f.at(destination(*f.points[0], 344.0, -400.0), towing=True)
+    f.at(destination(*f.points[0], 344.0, -400.0))
+    f.at(destination(*f.points[0], 344.0, 400.0), seconds=30.0)
+    f.at(destination(*f.points[0], 344.0, 1000.0), seconds=30.0)
+    told = f.attempt.lines
+    f.attempt.look(f.t + 60.0, *f.points[2], 900.0, False, 30.0, False, False, None)
+    assert f.attempt.lines == told and "0 of 3" in told[0]
+
+
+def test_up_without_the_tug_is_released_too_but_not_the_drop_on_the_runway():
+    f = Try()
+    f.at(f.points[0], 650.0, 0.25)
+    f.at(f.points[0], 648.0, 0.25, ground=True, speed=0.0)
+    assert not f.attempt.start_open
+    f.at(f.points[0], 700.0, 5.0)
+    f.at(f.points[0], 800.0, 9.0)
+    assert not f.attempt.start_open
+    f.at(f.points[0], 820.0, 2.0)
+    assert f.attempt.start_open
+
+
+def test_landed_and_towed_up_again():
+    f = Try()
+    home = f.points[0]
+    f.at(home, towing=True)
+    f.at(home)
+    for _ in range(3):
+        f.at(home, 648.0, 2.0, ground=True, speed=0.0)
+    assert f.attempt.landed
+    assert f.at(home, 700.0, towing=True)[0].startswith("On the tow") and not f.attempt.start_open
+    f.at(home)
+    assert f.attempt.start_open and not any("Landed" in line for line in f.attempt.lines)
+
+
+def test_a_crash_is_no_landing():
+    f = Try()
+    f.round()
+    for _ in range(4):
+        lines = f.at(f.points[0], 648.0, 2.0, ground=True, speed=0.0, crashed=True)
+    assert f.landings == 1 and not f.attempt.landed
+    assert lines[0].startswith("Completed") and lines[-1] == "The flight ended in a crash."
+    f = Try()  # on the tow
+    f.at(f.points[0], towing=True)
+    assert f.at(f.points[0], towing=True, crashed=True) == ("The flight ended in a crash.",)
+
+
+def test_a_finish_named_finish_is_told_as_words():
+    """As in PLN soaring tasks, whose points are called Start and Finish."""
+    f = Try()
+    points = f.attempt.task.points
+    points[0], points[-1] = copy.copy(points[0]), copy.copy(points[-1])  # Tobalaba is both
+    points[0].name, points[-1].name = "Start 6000", "Finish"
+    home = f.points[0]
+    f.at(home, towing=True)
+    assert f.at(home) == ("The start line is not crossed yet.",)
+    for _ in range(3):
+        f.at(home, 648.0, 2.0, ground=True, speed=0.0)
+    assert f.attempt.lines[-1] == "Landed at the finish."
