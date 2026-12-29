@@ -30,6 +30,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
@@ -38,7 +39,7 @@ import numpy as np
 from PIL import Image
 
 import make_adventure_pictures as pictures  # beside this file; it puts the repository on the path
-from xp_gliding.adapter.adventure import MONTH_DAYS, read_adventure
+from xp_gliding.adapter.adventure import FILE, MONTH_DAYS, read_adventure
 from xp_gliding.engine import daycycle, geo, sun
 from xp_gliding.engine import field as fields
 from xp_gliding.engine import tug as tugs
@@ -396,17 +397,31 @@ def convert(args):
         data["task"]["height_when_left"] = {"point": len(points) - 2, "within_m": round(near + 500.0)}
 
     folder = os.path.join(args.out or os.path.join(args.xplane, "Output", "xp-gliding", "adventures"), data["id"])
-    if os.path.exists(os.path.join(folder, "flight.json")) and not args.again:
+    if os.path.exists(os.path.join(folder, FILE)) and not args.again:
         raise SystemExit(f"{folder} has an adventure already: --again writes over it")
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, "task.pln"), "wb") as f:
-        f.write(package.plan)
-    with open(os.path.join(folder, "flight.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    read_adventure(folder)  # by the plugin's own rules
-    draw(package, ground, task, folder, edges, base, (leave, arrive) if direct or nearly else None, direct)
+    # Made whole beside it first: if anything fails, the adventure that was there is still the one to fly. In a
+    # folder within a folder, which the plugin does not look into.
+    os.makedirs(os.path.dirname(folder), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".making-", dir=os.path.dirname(folder)) as making:
+        made = os.path.join(making, data["id"])
+        os.mkdir(made)
+        with open(os.path.join(made, "task.pln"), "wb") as f:
+            f.write(package.plan)
+        with open(os.path.join(made, FILE), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        read_adventure(made)  # by the plugin's own rules
+        draw(package, ground, task, made, edges, base, (leave, arrive) if direct or nearly else None, direct)
+        put(made, folder)
     print("done:", folder)
+
+
+def put(made, folder):
+    """The files made into the adventure's folder, over those of the same name; others there, as a photo of the
+    pilot's, stay. flight.json goes last: a new folder is no adventure before it is whole."""
+    os.makedirs(folder, exist_ok=True)
+    for name in sorted(os.listdir(made), key=lambda name: name == FILE):
+        os.replace(os.path.join(made, name), os.path.join(folder, name))
 
 
 def crop(image, ratio, width, path):

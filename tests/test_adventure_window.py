@@ -4,11 +4,12 @@ import json
 import pathlib
 import re
 import shutil
+import time
 
 import pytest
 
 from test_computer import add_browser, start
-from test_plugin_smoke import add_flights, command, dataref, only_two_adventures, run_adventure
+from test_plugin_smoke import add_flights, command, dataref, fly_to, only_two_adventures, run_adventure
 from xp_gliding.adapter import adventure as adv
 from xp_gliding.adapter import adventure_card as ac
 
@@ -122,6 +123,131 @@ def test_the_result_is_on_the_card_when_the_flight_ends(page, monkeypatch):
     pi.adventure_flight_loop(0, 0, 0, None)
     pi.briefing.tick()
     assert pi.adventure_start.stage == adv.FLYING and call(xp, "adventures")["mode"] == "strip"
+
+
+def begin_santiago(page, monkeypatch, towing=True):
+    """On the tow, or released near the field."""
+    pi, xp, data = page
+    command(xp, "next")
+    answer(xp)
+    click(pi, xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    pi.briefing.tick()
+    fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel__failures__onground_any=0, flightmodel2__misc__tow_in_progress=1)
+    if not towing:
+        fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel2__misc__tow_in_progress=0)
+
+
+def land(pi, xp, data):
+    for _ in range(3):
+        fly_to(pi, xp, data, -33.4547, -70.5469, 2.0, flightmodel__failures__onground_any=1,
+               flightmodel__position__groundspeed=0.0)
+
+
+def look_at_bishop(pi, xp):
+    command(xp, "toggle")
+    answer(xp)
+    click(pi, xp, "card")
+    click(pi, xp, "back")
+    assert click(pi, xp, "open", n=0)["name"].startswith("Bishop")
+
+
+def refuse(init):
+    raise RuntimeError("no such place")
+
+
+def test_a_flight_refused_leaves_the_pilots_task_and_pause(page, monkeypatch):
+    pi, xp, data = page
+    c = pi.computer
+    shutil.copyfile(SANTIAGO / "task.cup", c.tasks_folder + "/mine.cup")
+    assert c._load_task("mine.cup", 0, "")
+    c.progress.update(-33.4600, -70.5470, 1, 1500)
+    c.progress.update(-33.4500, -70.5490, 46, 1500)
+    progress = c.progress
+    assert progress.started
+    before = c.task, progress.active, progress.start_t
+    data["sim/time/paused"], xp.initFlight = 1, refuse
+    xp.commands_run.clear()
+    command(xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch, until=5)
+    assert c.progress is progress and (c.task, progress.active, progress.start_t) == before
+    assert xp.commands_run[-1] == "sim/operation/pause_on"
+    pi.briefing.tick()
+    assert "It did not start" in call(xp, "adventures")["said"][0][0]
+
+
+def test_another_adventure_refused_while_one_is_flown(page, monkeypatch):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch, towing=False)
+    attempt, progress, seed = pi.attempt, pi.computer.progress, pi.settings.seed
+    look_at_bishop(pi, xp)
+    xp.initFlight, good = refuse, xp.initFlight
+    click(pi, xp, "fly")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    pi.briefing.tick()
+    state = call(xp, "adventures")
+    assert state["mode"] == "card" and state["name"].startswith("Bishop") and state["buttons"][0][0] == "Try again"
+    assert "no such place" in state["said"][0][0] and "goes on" in state["said"][0][0]
+    assert pi.attempt is attempt and pi.computer.progress is progress and pi.settings.seed == seed
+    assert pi.computer.task is pi.computer.lent_task and pi.adventure_start.adventure is attempt.adventure
+    # It is still followed to its end, and then its own result is told.
+    click(pi, xp, "close")
+    land(pi, xp, data)
+    state = answer(xp)
+    assert state["name"].startswith("Santiago") and state["buttons"][0][0] == "Fly again" and state["result"]
+    xp.initFlight = good
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert not pi.settings.lent and pi.computer.lent_task is None
+
+
+def test_fly_again_flies_the_one_whose_result_is_shown(page, monkeypatch):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch, towing=False)
+    look_at_bishop(pi, xp)
+    click(pi, xp, "close")
+    land(pi, xp, data)
+    state = answer(xp)
+    assert state["name"].startswith("Santiago") and state["chosen"] == 1 and state["buttons"][0][0] == "Fly again"
+    click(pi, xp, "fly")
+    assert pi.adventure_start.stage == adv.ASKED and pi.adventure_start.adventure.name.startswith("Santiago")
+
+
+def test_fly_again_with_its_folder_gone_starts_no_other(page, monkeypatch):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch, towing=False)
+    flown = pi.adventure_start.adventure
+    pi.adventures = [folder for folder in pi.adventures if folder != flown.folder]
+    pi.briefing.chosen = 0
+    land(pi, xp, data)
+    answer(xp)
+    state = click(pi, xp, "fly")
+    assert "its folder is no longer there" in state["said"][0][0] and state["name"].startswith("Santiago")
+    assert pi.adventure_start.stage == adv.FLYING and pi.adventure_start.adventure is flown and len(xp.flights) == 1
+
+
+@pytest.mark.parametrize("by_link", [False, True])
+def test_no_start_by_hand_on_the_tow_and_the_target_can_be_moved(page, monkeypatch, by_link):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch)
+    c = pi.computer
+
+    def step():
+        if by_link:
+            c._actions.append({"cmd": "next_point", "only_at": [c.task_rev, c.progress.at()]})
+        else:
+            c.on_do(c.window, '{"cmd":"next_point"}', None)
+        c.tick(time.monotonic())
+
+    assert c.start_closed
+    step()
+    assert not c.progress.started and c.progress.start_t is None and not c.progress.taken
+    c._actions.append({"cmd": "target", "delta": 1})
+    c.tick(time.monotonic())
+    assert c.progress.target_index() == 1 and not c.progress.started
+    c._actions.append({"cmd": "follow"})
+    fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel2__misc__tow_in_progress=0)
+    step()  # off the tow it is the pilot's to do, and told as by hand
+    assert c.progress.started and c.progress.taken == [(1, "hand")]
 
 
 def test_its_close_box_destroys_it_and_its_place_is_kept(page):

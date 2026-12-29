@@ -28,7 +28,7 @@ body[data-mode="strip"] #strip { display: flex; }
 .good { color: var(--good); }
 .wait { color: var(--wait); }
 
-/* The cover: up to three side by side, more in rows */
+/* The cover: up to three side by side; more in rows, all in sight (`arrange` in adventures.js) while they fit */
 #cover { flex-direction: column; }
 #cover > h1 { font-size: 34px; padding: 22px 28px 18px; }
 #posters { flex: 1; min-height: 0; display: flex; gap: 6px; }
@@ -48,6 +48,14 @@ body[data-mode="strip"] #strip { display: flex; }
 .many .words h2 { font-size: 27px; }
 .many .words .about { display: none; }
 .many .short { margin-top: 8px; font-size: 16px; }
+#posters.fit { overflow: hidden; }
+.small .words { inset: auto 14px 11px; }
+.small .words h2 { font-size: 22px; }
+.small .words .place { font-size: 15px; margin-top: 3px; line-height: 1.25; }
+.least .words { inset: auto 12px 8px; }
+.least .words h2 { font-size: 18px; }
+.least .words .place { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.small .short { font-size: 15px; gap: 0 14px; margin-top: 4px; line-height: 1.3; }
 
 /* The card */
 #card { grid-template: minmax(0, 1fr) / minmax(0, 1.22fr) minmax(0, 1fr); }

@@ -14,6 +14,8 @@
   var SVG = "http://www.w3.org/2000/svg";
   var GROUND = "#8a7350", TASK = "#e01a80", LINE = "#ff4fa8", CLOUD = "#f6f8fa", SOFT = "#c3d2e6", TAKEN = "#1c8a4b";
 
+  var GAP = 6, LEAST_W = 200, LEAST_H = 150, SHAPE = 1.6;  // the cover's posters, px; their pictures are 16:9
+
   var cards = [], card = null, state = null;
   var cardsRev = null, cardRev = null;
   var last = "", asking = false, clicked = 0;
@@ -277,6 +279,26 @@
       b.addEventListener("click", function () { send({cmd: "open", n: n}); });
       return b;
     }));
+    arrange();
+  }
+
+  // More than three: in the rows and columns that show them all at once, their pictures as near to their own
+  // shape as the window lets them. With too many for that they scroll (adventures.css).
+  function arrange() {
+    var box = $("posters"), n = cards.length, best = null;
+    var wide = box.clientWidth, high = box.clientHeight;
+    if (!wide || !high) return;  // not on the cover
+    for (var columns = 1; n > 3 && columns <= n; columns++) {
+      var rows = Math.ceil(n / columns);
+      var w = (wide - GAP * (columns - 1)) / columns, h = (high - GAP * (rows - 1)) / rows;
+      if (w < LEAST_W || h < LEAST_H) continue;
+      var off = Math.abs(Math.log(w / h / SHAPE));
+      if (!best || off < best.off) best = {off: off, columns: columns, rows: rows, small: w < 300 || h < 230, least: w < 240 || h < 175};
+    }
+    box.classList.toggle("fit", !!best);
+    box.classList.toggle("small", !!best && best.small);
+    box.classList.toggle("least", !!best && best.least);
+    box.style.gridTemplate = best ? "repeat(" + best.rows + ", minmax(0, 1fr)) / repeat(" + best.columns + ", minmax(0, 1fr))" : "";
   }
 
   function setCard(c) {
@@ -366,6 +388,7 @@
     send({cmd: "log", text: String(e.message) + " @ " + e.filename + ":" + e.lineno});
   });
   new ResizeObserver(draw).observe($("card"));
+  new ResizeObserver(arrange).observe($("posters"));
   document.fonts.ready.then(draw);
   setInterval(ask, POLL_MS);
   ask();

@@ -95,6 +95,13 @@ class AdventureWindow:
         return self.window is not None and not self._closing and bool(xp.getWindowIsVisible(self.window))
 
     @property
+    def shown(self):
+        """The adventure the words and buttons are for. The strip is of the flight there is, whatever card was
+        looked at last."""
+        flown = self.start.adventure
+        return flown if self.mode == "strip" and flown is not None and not self.broken else self.adventure
+
+    @property
     def alive(self):
         """For the test pilot: 1 with the page up and answering."""
         return int(self.window is not None and self._answered)
@@ -241,15 +248,16 @@ class AdventureWindow:
         if stage == adv.FAILED:
             return "card"
         if stage == adv.FLYING:
+            refused = self.start.refused
+            if refused is not None and refused.same(self.adventure) and not refused.same(self.start.adventure):
+                return "card"  # it says why
             mine = attempt is not None and attempt.adventure.same(self.start.adventure)
             over = mine and (attempt.landed or attempt.crashed)
             return "card" if over else "strip"
         return "cover"
 
     def _tell(self):
-        start = self.start
-        # The strip is of the flight there is, whatever card was looked at last.
-        a = start.adventure if self.mode == "strip" and start.adventure is not None else self.adventure
+        start, a = self.start, self.shown
         tried = tried_lines(start, a, self.attempt)
         said, buttons = state_lines(start, a, self.lacking if a is self.adventure else "", tried)
         out = {"mode": self.mode, "chosen": self.chosen, "cards_rev": self._cards_rev, "card_rev": self._card_rev, "name": a.name if a is not None else "",
@@ -358,9 +366,6 @@ class AdventureWindow:
         elif cmd == "take_over":
             self.act("take_over")
         elif cmd == "fly":
-            here = self.place(self.start.adventure) if self.mode == "strip" else None
-            if here is not None:
-                self.chosen = here
             self.act("fly")
 
     # --- the page's calls -------------------------------------------------------------------------

@@ -1653,6 +1653,13 @@ class PythonInterface:
         folder = adventure.folder if adventure is not None else None
         return self.adventures.index(folder) if folder in self.adventures else None
 
+    def choose_adventure(self, adventure):
+        """The card chosen is this adventure's. False, and nothing changed, if it is no longer in the list."""
+        place = self.adventure_place(adventure)
+        if place is not None:
+            self.briefing.chosen = place
+        return place is not None
+
     def adventure_card(self, n=None):
         """(the adventure or None, what keeps it from starting or ""), of the one chosen or of number n.
         Read each time, so that a file changed is seen without a restart. Nothing of the flight is touched."""
@@ -1683,10 +1690,15 @@ class PythonInterface:
             self.adventure_start.take_over()
             self.briefing.close_later()
             return
-        adventure, lacking = self.adventure_card()
+        # The one whose button it is, which may not be the last one looked at, and never another in its place.
+        shown = self.briefing.shown
+        if shown is not None and not self.choose_adventure(shown):
+            adventure, lacking = shown, "its folder is no longer there"
+        else:
+            adventure, lacking = self.adventure_card()
         if adventure is None or lacking:
             print(f"{TAG} adventure not started: {lacking}")
-            self.briefing.show(adventure, lacking, self.attempt)
+            self.briefing.show(adventure, lacking, self.attempt, "card")
             return
         if self.adventure_start.ask(adventure, time.monotonic()):
             self.briefing.show(adventure, "", self.attempt)
@@ -1716,6 +1728,8 @@ class PythonInterface:
             self.briefing.close_later()  # the wheel brake is off: the pilot has to see the tug
         if ended:
             print(f"{TAG} adventure {self.attempt.adventure.id}: {' '.join(self.attempt.lines)}")
+            self.adventure_start.refused = None  # its result now, not what was refused on the way
+            self.choose_adventure(self.attempt.adventure)
             self.briefing.show(self.attempt.adventure, "", self.attempt)
         self.computer.start_closed = not self.attempt.start_open
         return True

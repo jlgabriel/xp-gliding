@@ -682,7 +682,7 @@ class Computer:
             self.track_dump = 0
             self._dump_track()
         progress = self.progress
-        if progress is not None and self.start_closed and self.task is self.lent_task and not progress.started:
+        if progress is not None and self._start_waits():
             progress.forget_place()  # once it is open, the line is crossed only from places seen after
             progress = None
         if progress is not None:
@@ -724,6 +724,11 @@ class Computer:
                 self._log_taken()
             if len(progress.refused) > refused:
                 self._log_refused()
+
+    def _start_waits(self):
+        """The task is an adventure's, not started, and its start does not count yet: neither by flying, as the
+        tug crosses the line, nor by hand, which would run the clock on the tow. The target can still be moved."""
+        return self.start_closed and self.task is self.lent_task and not self.progress.started
 
     def _dump_track(self):
         """For the test pilot: the track as kept, to compare with the flight log."""
@@ -789,6 +794,8 @@ class Computer:
                         self.on_settings_changed()
                     self.log("Flight Computer: task cleared")
                     self._list_tasks()  # none of its rows is loaded any more
+            elif self.progress is not None and self._start_waits():
+                self.log("Flight Computer: a step by hand not done, the start counts once off the tow")
             elif self.progress is not None:
                 # Asked for where the task stood on the instrument: a point taken by flying meanwhile, in
                 # this same tick even, is not followed by another.

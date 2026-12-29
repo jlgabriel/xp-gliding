@@ -15,7 +15,10 @@ the pilot's own are what is saved, and given back when another flight begins. Ho
 is opened for the flight.
 
 `Start` takes the flight from asked to flying, a frame at a time (the plugin calls `step` before the
-flight model). What X-Plane does, seen in 12.4.4 on 2026-12-23 and 24, and why it is so:
+flight model). X-Plane may refuse a flight, and then the one there was goes on: so the adventure's settings and
+task are lent only once X-Plane says that another flight begins (its messages come from inside `initFlight`),
+and a refusal before that leaves the pilot's flight, its task and its pause as they were. What X-Plane does, seen in 12.4.4 on
+2026-12-23 and 24, and why it is so:
 
 - `initFlight` returns with the flight loaded, but its wind and the glider's load come one or more
   frames later. So the flight is ready when it reads as asked, not after a wait.
@@ -373,8 +376,8 @@ BRAKED = 0.5  # the wheel brake from which the tug waits (0 to 1)
 class Start:
     """Starts an adventure and holds the glider until the flight is as asked.
 
-    io: `xpio.FlightIO`. lend(adventure), give_back(): its settings and task put in use, and the
-    pilot's back. wave_stands(): our wave, probed and standing; cloud_stands(): its lenses, whole. log(text).
+    io: `xpio.FlightIO`. lend(adventure), give_back(): its settings and task put in use as its flight begins,
+    and the pilot's back. wave_stands(): our wave, probed and standing; cloud_stands(): its lenses, whole. log(text).
     cumulus_stand(): the thermals' clouds, asked in every frame of the hold in the air."""
 
     def __init__(self, io, lend, give_back, wave_stands, cloud_stands, log, cumulus_stand=lambda: True):
@@ -384,11 +387,14 @@ class Start:
         self.adventure = None
         self.loading = False  # inside initFlight: the messages of a new flight are this one's
         self.problem = ""  # why it failed
+        self.refused = None  # the adventure X-Plane did not load, told while the one flown before goes on
         self.checks = ()  # (what, as asked now?, seen, asked), the last look
         self.flights = 0  # begun since the plugin started
         self._since = self._last = self._ran = 0.0
         self._held = 0
         self._brake = None  # the glider's own wheel brake, on the runway, while ours is on
+        self._before = None  # (stage, adventure) of the one being flown as another, or itself again, is asked for
+        self._begun = self._lent = False  # X-Plane began the new flight; its settings and task are in use
 
     @property
     def busy(self):
@@ -398,7 +404,8 @@ class Start:
         """Start it, or start it again, from the next frames on. False while one is on its way."""
         if self.stage in (ASKED, HOLDING):
             return False
-        self.adventure, self.problem, self.checks = adventure, "", ()
+        self._before = (self.stage, self.adventure) if self.stage in (READY, FLYING) else None
+        self.adventure, self.problem, self.refused, self.checks = adventure, "", None, ()
         self.stage, self._since = ASKED, now
         return True
 
@@ -416,20 +423,43 @@ class Start:
     def _load(self, now):
         a = self.adventure
         self.log(f"adventure {a.id}, revision {a.revision}: loading")
-        if self.io.paused():  # asked again before taking over, or by a pilot who had paused
+        paused = self.io.paused()
+        if paused:  # asked again before taking over, or by a pilot who had paused
             self.io.pause(False)
-        self.lend(a)
-        self.loading = True
+        self.loading, self._begun, self._lent = True, False, False
         try:
             took = self.io.init_flight(a.init())
         except Exception as exc:
-            self.fail(f"X-Plane did not load the flight: {getattr(exc, 'message', None) or exc}")
+            self._not_loaded(f"X-Plane did not load the flight: {getattr(exc, 'message', None) or exc}", paused)
             return
         finally:
             self.loading = False
+        self._begin()  # if no message of X-Plane's did
         self.flights += 1
         self.log(f"adventure {a.id}: loaded in {took:.1f} s")
         self.stage, self._held, self._ran, self._last, self._brake = HOLDING, 0, 0.0, None, None
+
+    def _begin(self):
+        """The new flight is there, and the one before is over: the adventure's settings and task in use, once."""
+        self._begun, self._before = True, None
+        if not self._lent:
+            self.lend(self.adventure)
+            self._lent = True
+
+    def _not_loaded(self, problem, paused):
+        """X-Plane refused. If it had not begun another flight, the one there was goes on as it was."""
+        if self._begun:
+            self.fail(problem)
+            return
+        self.log(f"adventure {self.adventure.id} not started: {problem}")
+        self.problem = problem
+        if paused:
+            self.io.pause(True)
+        if self._before is None:
+            self.stage = FAILED
+        else:
+            self.refused = self.adventure
+            (self.stage, self.adventure), self._before = self._before, None
 
     def _hold(self, now):
         a, io = self.adventure, self.io
@@ -511,21 +541,27 @@ class Start:
     def _flying(self):
         if self.stage == READY and self._brake is not None:
             self.io.set_brake(self._brake)
-        self.stage = FLYING
+        self.stage, self.refused = FLYING, None
         self.log(f"adventure {self.adventure.id}: flying")
 
     def fail(self, problem):
-        self.stage, self.problem = FAILED, problem
+        self.stage, self.problem, self.refused, self._before = FAILED, problem, None, None
         self.log(f"adventure {self.adventure.id} stopped: {problem}")
         self.give_back()
 
     def new_flight(self):
         """X-Plane begins a flight. If it is another, this one is over and the pilot's settings
         come back. True if so."""
-        if self.loading or self.stage in (IDLE, ASKED, FAILED):
+        if self.loading:
+            self._begin()
+            return False
+        if self.stage == ASKED and self._before is not None:  # over before the one asked for could load
+            self._before = None
+            self.give_back()
+        if self.stage in (IDLE, ASKED, FAILED):
             return False
         self.log(f"adventure {self.adventure.id}: over, another flight begins")
-        self.stage = IDLE
+        self.stage, self.refused = IDLE, None
         self.give_back()
         return True
 

@@ -72,14 +72,18 @@ def state_lines(start, a, lacking, tried=()):
         wave = start.adventure.sky.get("wave_ms", 0.0) > 0.0
         return [("Loaded. The glider is held in flight while the wind, "
                  f"{'the wave and its cloud' if wave else 'the thermals and their clouds'} come up.", AMBER)], []
+    # One that X-Plane refused, while the flight there was goes on
+    not_loaded = [(f"It did not start: {start.problem}. The flight you are in goes on.", AMBER)] if start.refused is not None else []
     if start.stage == adv.READY and start.adventure.on_tow:
-        return ([("Ready, and paused for you. This glider's wheel brake is off, so the tug goes as soon as you take over.", GREEN)],
+        return (not_loaded + [("Ready, and paused for you. This glider's wheel brake is off, so the tug goes as soon as you take over.", GREEN)],
                 [("Take over", "take_over"), close])
     if start.stage == adv.READY:
-        return ([("Ready, and paused for you. Take the stick: at this speed the nose drops if nobody holds it.", GREEN)],
+        return (not_loaded + [("Ready, and paused for you. Take the stick: at this speed the nose drops if nobody holds it.", GREEN)],
                 [("Take over", "take_over"), close])
     if lacking:
         return [(f"This adventure cannot start: {lacking}.", AMBER)], [close]
+    if not_loaded and a.same(start.refused):
+        return not_loaded + [(line, WHITE) for line in tried], [("Try again", "fly"), close]
     if start.stage == adv.FLYING and not other:
         if tried:
             return ([(tried[0], GREEN)] + [(line, WHITE) for line in tried[1:]]
@@ -146,6 +150,11 @@ class Briefing:
         if window is not None:
             xp.destroyWindow(window)
 
+    @property
+    def shown(self):
+        """The adventure the buttons are for."""
+        return self.adventure
+
     alive = 0  # no page here (`adventure_window.py`)
     stop = close  # nothing else to leave behind when the plugin ends
 
@@ -201,7 +210,7 @@ class Briefing:
 
     def _state(self):
         start = self.start
-        return start.stage, start.problem, start.stage == adv.HOLDING and start.io.paused(), self._tried()
+        return start.stage, start.problem, start.refused, start.stage == adv.HOLDING and start.io.paused(), self._tried()
 
     def on_draw(self, window, refcon):
         try:

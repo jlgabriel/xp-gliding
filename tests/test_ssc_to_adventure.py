@@ -134,6 +134,39 @@ def test_its_card_has_a_map_and_a_profile(made):
     assert "At most 1829 m" in said and "At least 914 m" in said
 
 
+def written(folder):
+    return {f.name: f.read_bytes() for f in folder.iterdir()}
+
+
+def retell(args, old, new):
+    """The package again, with other words in its sheet."""
+    with zipfile.ZipFile(args.package) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    assert old in parts["task.dph"]
+    parts["task.dph"] = parts["task.dph"].replace(old, new)
+    with zipfile.ZipFile(args.package, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+
+
+def test_one_that_cannot_be_made_leaves_the_one_there_whole(made, monkeypatch):
+    args, folder = made
+    before, args.again = written(folder), True
+    retell(args, b"<DurationMax>60<", b"<DurationMax>0<")  # no such minutes
+    with pytest.raises(adv.AdventureError):
+        ssc.convert(args)
+    assert written(folder) == before
+    retell(args, b"<DurationMax>0<", b"<DurationMax>75<")
+    with monkeypatch.context() as m:
+        m.setattr(ssc.pictures, "write", lambda *a, **kw: 1 / 0)  # the last picture
+        with pytest.raises(ZeroDivisionError):
+            ssc.convert(args)
+    assert written(folder) == before and [f.name for f in folder.parent.iterdir()] == [folder.name]
+    (folder / "mine.jpg").write_bytes(b"mine")
+    ssc.convert(args)
+    assert adv.read_adventure(folder).minutes == 75 and (folder / "mine.jpg").read_bytes() == b"mine"
+
+
 def test_an_adventure_there_is_not_written_over_unasked(made):
     args, folder = made
     (folder / "flight.json").write_text(json.dumps({"mine": 1}))

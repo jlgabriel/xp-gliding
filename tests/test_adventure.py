@@ -341,6 +341,49 @@ def test_a_flight_refused_gives_the_settings_back():
     assert (f.settings.wave_ms, f.settings.seed) == (1.0, 4) and not f.settings.lent
 
 
+def test_a_flight_refused_leaves_the_adventure_being_flown_as_it_was():
+    for taken_over in (True, False):
+        f = Flight()
+        f.settings.update({"seed": 4})
+        f.start.ask(f.a, f.now)
+        f.run(6.0)
+        if taken_over:
+            f.start.take_over()
+        stage, bishop = f.start.stage, f.a
+        f.a, f.io.refuse = adv.read_adventure(SANTIAGO), "no such place"
+        f.start.ask(f.a, f.now)
+        f.run(1.0)
+        assert (f.start.stage, f.start.adventure) == (stage, bishop) and f.io.is_paused != taken_over
+        assert f.start.refused is f.a and "no such place" in f.start.problem and f.settings.seed == 7
+        assert f.start.new_flight() and f.settings.seed == 4 and not f.settings.lent and f.start.refused is None
+
+
+def test_a_flight_that_fails_after_it_began_gives_the_settings_back():
+    f = Flight()
+    f.settings.update({"seed": 4})
+    f.start.ask(f.a, f.now)
+    f.run(6.0)
+    f.start.take_over()
+    f.start.ask(f.a, f.now)
+    f.io.inside, f.io.refuse = f.start.new_flight, "it stopped half way"
+    f.run(1.0)
+    assert f.start.stage == adv.FAILED and f.start.refused is None and f.settings.seed == 4 and not f.settings.lent
+
+
+def test_an_adventure_that_ends_as_another_is_asked_for_gives_its_settings_back():
+    f = Flight()
+    f.settings.update({"seed": 4})
+    f.start.ask(f.a, f.now)
+    f.run(6.0)
+    f.start.take_over()
+    f.start.ask(f.a, f.now)
+    f.start.new_flight()  # the pilot's own, in the moment before it loads
+    assert f.settings.seed == 4 and f.start.stage == adv.ASKED
+    f.io.refuse = "no such place"
+    f.run(1.0)
+    assert f.start.stage == adv.FAILED and not f.settings.lent
+
+
 def test_its_own_new_flight_messages_do_not_end_it_and_anothers_do():
     f = Flight()
     f.settings.update({"seed": 4})

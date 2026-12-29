@@ -9,9 +9,9 @@
     "about": "A summer tailwind takes you east over the Pine Nut Mountains to Yerington. Turn for home, and the same ridge stands before you again, now with the wind against you.",
     "goal": "Cross the start line eastward, round Yerington, and come home to Minden.",
     "question": "How high will you be when you leave Yerington?",
-    "hint": "The computer counts the height to reach the field, not the ridge half way. To clear that one too, leave with 3450 m (11,320 ft).",
+    "hint": "The computer counts the height to reach the field, not the ridge half way. To clear that one too with MacCready 1 m/s (2 kt), leave with 3450 m (11,320 ft), and higher with a higher MacCready.",
     "tips": [
-      "Turn on Oxygen for the pilot in the XP-Gliding menu first: the clouds stand near 4000 m (13,120 ft).",
+      "Once loaded and still paused, turn on Oxygen for the pilot in the XP-Gliding menu: the clouds stand near 4000 m (13,120 ft).",
       "After the release, climb near the field first. The ridge is 2530 m (8300 ft) high on the straight line.",
       "The wind lends you 22 km/h (12 kt) on the way out, and wants them back.",
       "The computer opens with the task and names the point to fly to."

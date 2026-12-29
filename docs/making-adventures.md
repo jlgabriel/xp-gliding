@@ -50,7 +50,7 @@ The Sim Soaring Club's tasks come as a package, a `.zip` or `.dphx` file with th
 python tools/ssc_to_adventure.py "package.zip" --xplane "D:/X-Plane 12" --utc-offset 2
 ```
 
-It takes the task, the airfield, the date and the hour as they are. The weather it reads for what it means: those presets are tuned for MSFS, with 25 kt at the ground and 1 kt at 1900 m where the name says *N15*, so the wind is the one in the name, the same at every height, and *T8-12* is taken as thermals of 8 to 12 kt. It chooses the tow, the seed of the sky, a glider (`--glider`), the words of the card and the map. Read the card before you fly, and change in `flight.json` what you like. An airfield that X-Plane does not have is told, and nothing is made.
+It takes the task, the airfield, the date and the hour as they are. The weather it reads for what it means: those presets are tuned for MSFS, with 25 kt at the ground and 1 kt at 1900 m where the name says *N15*, so the wind is the one in the name, the same at every height, and *T8-12* is taken as thermals of 8 to 12 kt. It chooses the tow, the seed of the sky, a glider (`--glider`), the words of the card and the map. Read the card before you fly, and change in `flight.json` what you like. An airfield that X-Plane does not have is told, and nothing is made. `--again` makes an adventure anew over the one already there, which stays as it was if anything goes wrong.
 
 These tasks belong to their authors. Ask them before you give one out as an adventure.
 

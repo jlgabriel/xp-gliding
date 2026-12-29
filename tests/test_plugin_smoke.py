@@ -6456,6 +6456,23 @@ def fly_to(pi, xp, data, lat, lon, seconds=30.0, **more):
         assert pi.adventure_flight_loop(0, 0, 0, None) == 0.25
 
 
+def test_fly_again_in_the_plain_window_after_looking_at_another(santiago, monkeypatch):
+    pi, xp, data = santiago
+    press(pi, xp, "Fly Adventure")
+    run_adventure(pi, xp, data, monkeypatch, until=4)
+    fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel__failures__onground_any=0, flightmodel2__misc__tow_in_progress=1)
+    fly_to(pi, xp, data, -33.4600, -70.5470, flightmodel2__misc__tow_in_progress=0)
+    command(xp, "next")
+    assert "Bishop: First Wave" in drawn(xp)
+    press(pi, xp, "Close")
+    for _ in range(3):
+        fly_to(pi, xp, data, -33.4547, -70.5469, 2.0, flightmodel__failures__onground_any=1,
+               flightmodel__position__groundspeed=0.0)
+    assert "Landed at Tobalaba" in drawn(xp)
+    press(pi, xp, "Fly again")
+    assert pi.adventure_start.adventure.name == "Santiago: First Triangle"
+
+
 def test_santiago_from_the_card_to_home(santiago, monkeypatch, tmp_path):
     pi, xp, data = santiago
     text = drawn(xp)
