@@ -124,6 +124,7 @@ from .radar import CloudRadar
 from .clouds import CumulusClouds
 from .lenticular import Lenticular
 from .hud import MC_STEP_MS, Hud
+from .importer import Importer, downloads
 from .markers import RING_HEIGHTS_M, TrainingMarkers
 from .tow import TowRope
 from .tug import ROUTE_CHOICES, TugControl
@@ -841,6 +842,7 @@ class PythonInterface:
             self.settings.computer_enabled = False
             self.settings.hud_enabled = True
         self.adventures_folder = os.path.join(folder, "adventures")
+        self.import_folder = os.path.join(folder, "import")  # for packages that are not in Downloads
         self.adventures = []
         self.find_adventures()
         self.attempt = None  # `attempt.Attempt` at an adventure with a task; kept after it, for its card
@@ -851,7 +853,10 @@ class PythonInterface:
                                  len(self.adventures) > 1)
         if browser_available():
             self.briefing = AdventureWindow(self.adventure_start, self.adventure_act, lambda text: print(f"{TAG} {text}"),
-                                            self.adventure_posters, self.adventure_place, self.briefing)
+                                            self.adventure_posters, self.adventure_place, self.briefing,
+                                            Importer(xp.getSystemPath(), self.adventures_folder,
+                                                     [("Downloads", downloads()), ("import", self.import_folder)],
+                                                     lambda text: print(f"{TAG} {text}")))
         self.eligible = False
         self.acf_path = ""
         self.acf = ""  # the user's aircraft file name, "" when none is loaded
@@ -1625,11 +1630,12 @@ class PythonInterface:
         return 1
 
     def find_adventures(self):
-        """The plugin's adventures and then the pilot's, whose folder is made if it is missing."""
-        try:
-            os.makedirs(self.adventures_folder, exist_ok=True)
-        except OSError as exc:
-            print(f"{TAG} could not make {self.adventures_folder}: {exc}")
+        """The plugin's adventures and then the pilot's, whose folders are made if they are missing."""
+        for folder in (self.adventures_folder, self.import_folder):
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except OSError as exc:
+                print(f"{TAG} could not make {folder}: {exc}")
         own = find_adventures(self.adventures_folder)
         found = find_adventures(ADVENTURES) + own
         if found != self.adventures:
@@ -1646,7 +1652,8 @@ class PythonInterface:
 
     def adventure_posters(self):
         """Every adventure for the window's first page."""
-        return [poster(*self.adventure_card(n), folder) for n, folder in enumerate(self.adventures)]
+        return [poster(*self.adventure_card(n), folder, own=os.path.dirname(folder) == self.adventures_folder)
+                for n, folder in enumerate(self.adventures)]
 
     def adventure_place(self, adventure):
         """An adventure's place in the list, or None."""
@@ -1685,6 +1692,12 @@ class PythonInterface:
                 wanted = self.briefing.chosen + 1 if n is None else n
                 self.briefing.chosen = wanted % len(self.adventures)
                 self.show_adventure("card")
+            return
+        if action == "imported":  # n: its folder
+            self.find_adventures()
+            self.briefing.chosen = self.adventures.index(n) if n in self.adventures else 0
+            self.briefing.more = len(self.adventures) > 1
+            self.show_adventure("card")
             return
         if action == "take_over":
             self.adventure_start.take_over()

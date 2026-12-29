@@ -59,6 +59,12 @@ def test_nav_never_imports_xp_nor_the_engine():
     assert {m.name: engine_imports(m) for m in modules if engine_imports(m)} == {}
 
 
+def test_the_import_of_packages_never_imports_xp_nor_what_x_plane_lacks():
+    modules = [*sorted((PACKAGE / "ssc").glob("*.py")), PACKAGE / "adapter" / "importer.py"]
+    assert len(modules) > 4
+    assert [m.name for m in modules if imports_xp(m) or "import numpy" in m.read_text(encoding="utf-8")] == []
+
+
 def test_the_flight_computer_reads_nothing_of_the_thermals():
     assert engine_imports(PACKAGE / "adapter" / "computer.py") & ENGINE_KNOWS_THERMALS == set()
 

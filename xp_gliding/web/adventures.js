@@ -16,8 +16,8 @@
 
   var GAP = 6, LEAST_W = 200, LEAST_H = 150, SHAPE = 1.6;  // the cover's posters, px; their pictures are 16:9
 
-  var cards = [], card = null, state = null;
-  var cardsRev = null, cardRev = null;
+  var cards = [], card = null, state = null, tab = "featured";
+  var cardsRev = null, cardRev = null, importRev = null;
   var last = "", asking = false, clicked = 0;
 
   function $(id) { return document.getElementById(id); }
@@ -225,7 +225,7 @@
   }
 
   function draw() {
-    if (!state || state.mode !== "card" || !card || !card.name) return;
+    if (!state || state.mode !== "card" && state.mode !== "draft" || !card || !card.name) return;
     var done = state.result ? state.result.points : 0;
     drawMap(card.map, done);
     placeWind();
@@ -238,7 +238,7 @@
     var b = el("button", label, main ? "main" : "");
     b.type = "button";
     b.addEventListener("click", function () {
-      if (action === "fly") waiting("Loading the flight. X-Plane stops for a while: seconds, or some minutes with much scenery.");
+      if (action === "fly" || action === "import_fly") waiting("Loading the flight. X-Plane stops for a while: seconds, or some minutes with much scenery.");
       send({cmd: action});
     });
     return b;
@@ -252,11 +252,31 @@
     document.querySelectorAll("#buttons button, #strip-buttons button").forEach(function (b) { b.disabled = true; });
   }
 
+  // The cover's tabs. Featured and My Adventures are the same cards, told apart here; importing is Python's.
+  function setTab(name) {
+    tab = name;
+    var importing = name === "import";
+    document.querySelectorAll("#tabs button").forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-tab") === name); });
+    hide($("posters"), importing);
+    hide($("import"), !importing);
+    if (!importing) drawCards();
+  }
+
   function setCards(list) {
     cards = list;
-    var box = $("posters");
-    box.classList.toggle("many", cards.length > 3);
-    fill(box, cards.map(function (c, n) {
+    if (tab !== "import") drawCards();
+  }
+
+  function drawCards() {
+    var box = $("posters"), mine = tab === "mine";
+    var shown = cards.map(function (c, n) { return [c, n]; }).filter(function (p) { return !!p[0].own === mine; });
+    box.classList.toggle("many", shown.length > 3);
+    if (mine && !shown.length) {
+      fill(box, [el("p", "None yet. Import takes the Sim Soaring Club packages you have downloaded.", "none")]);
+      return;
+    }
+    fill(box, shown.map(function (pair) {
+      var c = pair[0], n = pair[1];
       var b = el("button", "", "poster"), words = el("div", "", "words");
       b.type = "button";
       if (c.cover) {
@@ -285,7 +305,7 @@
   // More than three: in the rows and columns that show them all at once, their pictures as near to their own
   // shape as the window lets them. With too many for that they scroll (adventures.css).
   function arrange() {
-    var box = $("posters"), n = cards.length, best = null;
+    var box = $("posters"), n = box.querySelectorAll(".poster").length, best = null;
     var wide = box.clientWidth, high = box.clientHeight;
     if (!wide || !high) return;  // not on the cover
     for (var columns = 1; n > 3 && columns <= n; columns++) {
@@ -301,8 +321,70 @@
     box.style.gridTemplate = best ? "repeat(" + best.rows + ", minmax(0, 1fr)) / repeat(" + best.columns + ", minmax(0, 1fr))" : "";
   }
 
+  // The packages to import from.
+  function setImport(list) {
+    var some = list.files.length > 0;
+    $("import-said").textContent = list.busy ? "Looking for packages..." : some ? "Choose a Sim Soaring Club package. You see what it makes before anything is flown."
+      : "No Sim Soaring Club package found. Download one (.zip or .dphx) and look again.";
+    fill($("packages"), list.files.map(function (f, n) {
+      var b = el("button", "", "package");
+      b.type = "button";
+      b.appendChild(el("span", f.name, "file"));
+      b.appendChild(el("span", f.folder));
+      b.appendChild(el("span", f.day));
+      b.addEventListener("click", function () { send({cmd: "pick", n: n}); });
+      return b;
+    }));
+    $("import-from").textContent = "Looked for in " + list.folders.join(" and ");
+  }
+
+  function choice(key, value, label, chosen) {
+    var b = el("button", label, chosen ? "chosen" : "");
+    b.type = "button";
+    b.addEventListener("click", function () { if (!chosen) send({cmd: "answer", key: key, value: value}); });
+    return b;
+  }
+
+  // What only a package's card has: what to answer, where each thing comes from, and what was left out.
+  function setDraft(c) {
+    var draft = !!c.draft;
+    fill($("questions"), (draft ? c.questions : []).map(function (q) {
+      var box = el("div", "", q.chosen === null ? "open" : "");
+      box.appendChild(el("p", q.text));
+      q.options.forEach(function (o) { box.appendChild(choice(q.key, o[0], o[1], o[0] === q.chosen)); });
+      return box;
+    }));
+    fill($("notes"), (draft ? c.notes : []).map(function (n) { return el("li", n); }));
+    hide($("details"), !draft || !c.details.length);
+    fill($("details").lastElementChild, (draft ? c.details : []).map(function (d) {
+      var box = el("div"), head = el("h3", d[0]);
+      head.appendChild(el("span", d[3], "how"));
+      box.append(head, el("p", "In the package: " + d[1]), el("p", "Here: " + d[2]));
+      return box;
+    }));
+  }
+
+  function draftFact(f) {
+    var dd = el("dd");
+    if (f.set && f.set.chosen !== null) {
+      f.set.options.forEach(function (o) { dd.appendChild(choice(f.set.key, o[0], o[1], o[0] === f.set.chosen)); });
+    } else {
+      dd.appendChild(document.createTextNode(f.text));
+      if (f.set) f.set.options.forEach(function (o) {
+        var b = choice(f.set.key, o[0], o[1], false);
+        b.classList.add("nudge");
+        dd.appendChild(b);
+      });
+    }
+    if (f.how) dd.appendChild(el("span", f.how, "how"));
+    if (f.note) dd.appendChild(el("p", f.note, "note"));
+    return dd;
+  }
+
   function setCard(c) {
+    var same = card && c.draft && card.draft && card.name === c.name;  // an answer given: the pilot stays where they were
     card = c;
+    setDraft(c);
     var known = !!c.name;
     $("name").textContent = known ? c.name : "This adventure cannot be read";
     $("kind").textContent = known ? c.kind : "";
@@ -314,7 +396,9 @@
       $("question").children[1].textContent = c.hint;
     }
     var facts = [];
-    (known ? c.facts : []).forEach(function (f) { facts.push(el("dt", f[0]), el("dd", f[1])); });
+    (known ? c.facts : []).forEach(function (f) {
+      facts.push(el("dt", c.draft ? f.name : f[0]), c.draft ? draftFact(f) : el("dd", f[1]));
+    });
     fill($("facts"), facts);
     hide($("tips"), !known || !c.tips.length);
     $("tips").open = true;  // Bishop's first is about oxygen: not to be missed
@@ -327,13 +411,15 @@
     $("card").classList.toggle("no-chart", !map);
     document.getElementById("profile").classList.toggle("hidden", !map || !map.profile);
     drawWind(map);
-    $("read").scrollTop = 0;
+    if (!same) $("read").scrollTop = 0;
   }
 
   function show(s) {
     state = s;
     clicked = 0;
     document.body.setAttribute("data-mode", s.mode);
+    if (s.mode === "import") setTab("import");
+    if (s.mode === "cover" && tab === "import") setTab("mine");  // back from one just imported
     var said = function () { return s.said.map(function (line) { return el("p", line[0], line[1]); }); };
     var main = {fly: true, take_over: true};
     if (s.mode === "card") {
@@ -345,6 +431,11 @@
         .map(function (line) { return el("p", line[0], line[1]); }));
       var buttons = s.waits ? [] : [button("Back", "back")];
       fill($("buttons"), buttons.concat(s.buttons.map(function (b) { return button(b[0], b[1], main[b[1]]); })));
+      draw();
+    } else if (s.mode === "draft") {
+      hide($("result"), true);
+      fill($("said"), said());
+      fill($("buttons"), s.buttons.map(function (b) { return button(b[0], b[1], b[1] === "import_fly" || b[1] === "open_twin"); }));
       draw();
     } else if (s.mode === "strip") {
       $("strip-name").textContent = s.name;
@@ -367,6 +458,7 @@
     x.xpg_adventures().then(function (r) {
       var s = data(r), wants = [];
       if (s.cards_rev !== cardsRev) wants.push(x.xpg_cards().then(function (c) { setCards(data(c).cards || []); cardsRev = s.cards_rev; }));
+      if (s.mode === "import" && s.import_rev !== importRev) wants.push(x.xpg_import().then(function (c) { setImport(data(c)); importRev = s.import_rev; }));
       if (s.card_rev !== cardRev) wants.push(x.xpg_card().then(function (c) { setCard(data(c)); cardRev = s.card_rev; }));
       return Promise.all(wants).then(function () {
         var now = JSON.stringify(s);
@@ -387,6 +479,19 @@
   window.addEventListener("error", function (e) {
     send({cmd: "log", text: String(e.message) + " @ " + e.filename + ":" + e.lineno});
   });
+  document.querySelectorAll("#tabs button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var name = b.getAttribute("data-tab");
+      if (name === tab) return;
+      if (name === "import") send({cmd: "import"});
+      else {
+        setTab(name);
+        if (state && state.mode === "import") send({cmd: "back"});
+      }
+    });
+  });
+  $("import-look").addEventListener("click", function () { send({cmd: "import"}); });
+  setTab(tab);
   new ResizeObserver(draw).observe($("card"));
   new ResizeObserver(arrange).observe($("posters"));
   document.fonts.ready.then(draw);

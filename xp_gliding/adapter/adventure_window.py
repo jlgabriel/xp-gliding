@@ -1,5 +1,6 @@
-"""The adventures' window as a page: a first page with every adventure, each one's card with its map, and
-a small strip beside the pilot's view while the flight waits for him or is flown.
+"""The adventures' window as a page: a first page with every adventure, each one's card with its map, a
+page to import others from the pilot's own packages (`importer.py`), and a small strip beside the pilot's view while
+the flight waits for the pilot or is flown.
 
 It is a browser window of X-Plane 12.4.4, as the computers' is (`computer.py`, which says what was
 found out about them), showing `web/adventures.html`. It takes the place of the plain window
@@ -8,15 +9,17 @@ keeps that one behind it: where there are no browser windows the plugin uses the
 if this one does not open, or its page does not load or answer, the plain one is shown instead for the rest
 of the session.
 
-The page asks for three things and says one:
+The page asks for four things and says one:
 
   xplane.xpg_cards()       every adventure for the first page (`adventure_card.poster`)
   xplane.xpg_card()        the whole card of the one chosen (`adventure_card.card`); both are asked for again
                            when the number of theirs in the next one changes
-  xplane.xpg_adventures()  what is going on, a few times a second: which of the three it is (`mode`), the
+  xplane.xpg_import()      the packages there are to import from, asked for again in the same way
+  xplane.xpg_adventures()  what is going on, a few times a second: which of them it is (`mode`), the
                            card chosen, the words and buttons, and the last try's result
   xplane.xpg_do({cmd})     a click: "open" a card (n), "back", "card" (from the strip), "fly", "take_over",
-                           "close"; "release_keys" after every click, as the computers' page does
+                           "close"; to import: "import" (its page), "pick" (n), "answer" (key, value), "cancel",
+                           "save", "import_fly", "open_twin"; "release_keys" after every click, as the computers' page does
 
 A click only asks: it is done at the next tick of this window's own loop, never inside the page's call,
 and the flight itself is loaded by `adventure.Start` before the flight model. The page draws again only when
@@ -25,11 +28,15 @@ not hidden: a hidden page keeps running.
 
 Ticks are counted, not seconds, where the page is waited for: X-Plane stands still while a flight loads,
 and a page that could not answer then is not a page that does not answer.
+
+A package chosen is read by the same loop, which then runs every frame with IMPORT_S for it, and the rest at its
+own pace. Its card is the mode "draft": the same card, made of what `importer.draft` says.
 """
 
 import json
 import os
 import pathlib
+import time
 import traceback
 
 import xp
@@ -39,6 +46,7 @@ from .adventure_card import card
 from .briefing import AMBER, GREEN, TITLE, state_lines, tried_lines
 
 PERIOD_S = 0.1
+IMPORT_S = 0.005  # of each frame, while a package is read: some 3 s of work in all
 LOAD_TICKS = 150  # for the page to load
 ANSWER_TICKS = 40  # and to ask for something after it: reloaded once, then given up
 LOOK_EVERY = 5
@@ -53,16 +61,21 @@ TONES = {GREEN: "good", AMBER: "wait"}
 
 class AdventureWindow:
     """start, act, log: as `Briefing`'s; act("open", n) too, for a card. cards(): every adventure's `poster`,
-    read again. place(adventure): its place in that list, or None. plain: the `Briefing` behind this one."""
+    read again. place(adventure): its place in that list, or None. plain: the `Briefing` behind this one.
+    importer: `importer.Importer`."""
 
-    def __init__(self, start, act, log, cards, place, plain):
+    def __init__(self, start, act, log, cards, place, plain, importer):
+        self.importer = importer
+        self._import = "{}"
+        self._import_rev = self._import_seen = 0
+        self._ticked = 0.0
         self.start, self.act, self.log, self.cards, self.place, self.plain = start, act, log, cards, place, plain
         self.chosen = 0
         self.adventure, self.lacking, self.attempt = None, "", None
         self.window = None
         self.broken = False  # the plain window is used: for this session, or until it is closed
         self._tries = 0  # windows that did not open
-        self.mode = "cover"  # "cover", "card" or "strip", the last drawn
+        self.mode = "cover"  # "cover", "card", "import", "draft" or "strip", the last drawn
         self.view = None  # the one the pilot asked for, None for the one that fits the moment
         self.requests = 0  # calls the page made, for the test pilot to see that it is alive
         self.url = pathlib.Path(PAGE).as_uri()
@@ -107,7 +120,9 @@ class AdventureWindow:
         return int(self.window is not None and self._answered)
 
     def show(self, adventure, lacking, attempt=None, view=None):
-        """The window opened, or its card changed. view: "cover" or "card", or None for the one that fits."""
+        """The window opened, or its card changed. view: "cover", "card" or "import", or None for the one that fits."""
+        if view != "import":
+            self.importer.drop()
         self.adventure, self.lacking, self.attempt, self.view = adventure, lacking, attempt, view
         if self.broken and self._tries and self._tries < OPEN_TRIES and not self.plain.visible:
             self.broken = False  # it could not open then (X-Plane refuses under its main menu)
@@ -141,6 +156,7 @@ class AdventureWindow:
         window, self.window = self.window, None
         self._closing = False
         self._asked = []
+        self.importer.drop()
         if window is not None:
             try:
                 self._keep_place(window)
@@ -153,9 +169,13 @@ class AdventureWindow:
 
     # --- the window ---------------------------------------------------------------------------
 
-    def _open(self):
+    def renew_cards(self):
+        """The first page's adventures read again."""
         self._cards = json.dumps({"cards": self.cards()}, ensure_ascii=False)
         self._cards_rev += 1
+
+    def _open(self):
+        self.renew_cards()
         self.mode = self._mode()
         self._in_vr = False
         self._put = self._rect()
@@ -167,6 +187,7 @@ class AdventureWindow:
         # Before the first URL: functions added after it are ignored.
         xp.windowAddBrowserFunction(window, "xpg_cards", self.on_cards)
         xp.windowAddBrowserFunction(window, "xpg_card", self.on_card)
+        xp.windowAddBrowserFunction(window, "xpg_import", self.on_import)
         xp.windowAddBrowserFunction(window, "xpg_adventures", self.on_state)
         xp.windowAddBrowserFunction(window, "xpg_do", self.on_do)
         self._loaded = self._answered = self._refreshed = self._closing = False
@@ -241,6 +262,8 @@ class AdventureWindow:
         stage, attempt = self.start.stage, self.attempt
         if stage in (adv.HOLDING, adv.READY):
             return "strip"
+        if self.view == "import":
+            return "import" if self.importer.item is None else "draft"
         if self.view is not None:
             return self.view
         if stage == adv.ASKED:
@@ -257,6 +280,8 @@ class AdventureWindow:
         return "cover"
 
     def _tell(self):
+        if self.mode in ("import", "draft"):
+            return self._tell_import()
         start, a = self.start, self.shown
         tried = tried_lines(start, a, self.attempt)
         said, buttons = state_lines(start, a, self.lacking if a is self.adventure else "", tried)
@@ -267,6 +292,20 @@ class AdventureWindow:
         if tried and self.attempt.released and not (self.mode == "strip"):
             out["result"] = self._result(tried)
         return json.dumps(out, ensure_ascii=False)
+
+    def _tell_import(self):
+        """The importer's page or card; what it shows is made again only when it changes."""
+        importer = self.importer
+        if self._import_seen != importer.rev or self.mode == "draft" and self._card_of is not importer.item:
+            self._import_seen = importer.rev
+            if self.mode == "import":
+                self._import, self._import_rev = json.dumps(importer.listing(), ensure_ascii=False), self._import_rev + 1
+            else:
+                self._card, self._card_of, self._card_rev = json.dumps(importer.draft(), ensure_ascii=False), importer.item, self._card_rev + 1
+        said, buttons = importer.words() if self.mode == "draft" else ([], [])
+        return json.dumps({"mode": self.mode, "cards_rev": self._cards_rev, "card_rev": self._card_rev, "import_rev": self._import_rev, "name": importer.name,
+                           "said": [list(line) for line in said], "buttons": [list(button) for button in buttons],
+                           "waits": importer.busy, "flying": False, "result": None}, ensure_ascii=False)
 
     def _result(self, tried):
         attempt = self.attempt
@@ -285,7 +324,14 @@ class AdventureWindow:
 
     def on_loop(self, sinceLast, elapsedTime, counter, refCon):
         try:
-            return PERIOD_S if self.tick() else 0
+            busy = self.window is not None and self.importer.step(IMPORT_S)
+            now = time.monotonic()
+            if busy and now - self._ticked < PERIOD_S:
+                return -1
+            self._ticked = now
+            if not self.tick():
+                return 0
+            return -1 if self.importer.busy else PERIOD_S
         except Exception:
             try:
                 self._give_up(traceback.format_exc())
@@ -356,7 +402,15 @@ class AdventureWindow:
             if isinstance(n, int) and not isinstance(n, bool):
                 self.act("open", n)
         elif cmd == "back":
+            self.importer.drop()
             self.view = "cover"
+        elif cmd == "import":
+            if not self.start.busy:
+                self.view = "import"
+                self.importer.look()
+        elif cmd in ("pick", "answer", "cancel", "save", "import_fly", "open_twin"):
+            if self.view == "import" and not self.start.busy:
+                self._do_import(cmd, request)
         elif cmd == "card":
             here = self.place(self.start.adventure)
             if here is not None:
@@ -367,6 +421,22 @@ class AdventureWindow:
             self.act("take_over")
         elif cmd == "fly":
             self.act("fly")
+
+    def _do_import(self, cmd, request):
+        importer = self.importer
+        if cmd == "pick":
+            importer.pick(request.get("n"))
+        elif cmd == "answer":
+            importer.answer(request.get("key"), request.get("value"))
+        elif cmd == "cancel":
+            importer.look()
+        elif importer.ready:
+            folder = importer.twin if cmd == "open_twin" else importer.save()
+            if folder is not None:
+                self.act("imported", folder)
+                self.renew_cards()
+                if cmd == "import_fly":
+                    self.act("fly")
 
     # --- the page's calls -------------------------------------------------------------------------
 
@@ -384,6 +454,10 @@ class AdventureWindow:
     def on_card(self, window, argument, refCon=None):
         self.requests += 1
         return self._card
+
+    def on_import(self, window, argument, refCon=None):
+        self.requests += 1
+        return self._import
 
     def on_state(self, window, argument, refCon=None):
         self.requests += 1

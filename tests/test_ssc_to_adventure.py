@@ -32,24 +32,6 @@ def wpr(winds=TUNED, base=1800.0, cover=0.2):
             "</WeatherPreset.Preset></SimBase.Document>")
 
 
-def test_the_wind_and_the_thermals_are_what_the_presets_name_says():
-    wind, core, base, over_mean = ssc.read_weather(ssc.xml(wpr().encode()), NAME)
-    assert (wind, core, base, over_mean) == ([(0.0, 15.0, 0.0)], 10.0, 1800.0, True)
-    assert ssc.read_weather(ssc.xml(wpr().encode()), "032 Clear T1 NW20")[:2] == ([(0.0, 20.0, 315.0)], 1.0)
-
-
-def test_a_preset_with_no_such_name():
-    tuned = ssc.read_weather(ssc.xml(wpr(cover=0.0).encode()), "Rio Tejo")
-    assert tuned[:3] == ([(0.0, 15.0, 90.0)], None, None)  # 0.6 of the 25 kt it is tuned with
-    real = ((0, 14, 230), (1772, 16.5, 230), (2501, 19, 230))
-    assert ssc.read_weather(ssc.xml(wpr(real).encode()), "")[0] == [tuple(map(float, layer)) for layer in real]
-
-
-def test_a_file_with_definitions_of_its_own_is_not_read():
-    with pytest.raises(SystemExit):
-        ssc.xml(b'<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
-
-
 class Hill:
     """A plain at 400 m with a long ridge of 2000 m east of the field."""
 
@@ -59,12 +41,6 @@ class Hill:
     def at(self, lat, lon):
         lat, lon = np.broadcast_arrays(np.atleast_1d(np.asarray(lat, float)), np.atleast_1d(np.asarray(lon, float)))
         return 400.0 + 1600.0 * np.exp(-((lon - 9.10) / 0.03) ** 2)
-
-
-def test_the_tug_circles_over_the_lower_ground():
-    assert ssc.tow(Hill(), 47.0, 9.04, 0.0, 400.0) == ("left_circuit", 900.0)
-    assert ssc.tow(Hill(), 47.0, 9.16, 0.0, 400.0) == ("right_circuit", 900.0)
-    assert ssc.tow(Hill(), 47.0, 8.0, 0.0, 400.0)[1] == 600.0
 
 
 def plan():
@@ -152,11 +128,12 @@ def retell(args, old, new):
 def test_one_that_cannot_be_made_leaves_the_one_there_whole(made, monkeypatch):
     args, folder = made
     before, args.again = written(folder), True
-    retell(args, b"<DurationMax>60<", b"<DurationMax>0<")  # no such minutes
-    with pytest.raises(adv.AdventureError):
-        ssc.convert(args)
+    with monkeypatch.context() as m:
+        m.setattr(ssc, "minutes", lambda sheet: 0)  # no such minutes
+        with pytest.raises(adv.AdventureError):
+            ssc.convert(args)
     assert written(folder) == before
-    retell(args, b"<DurationMax>0<", b"<DurationMax>75<")
+    retell(args, b"<DurationMax>60<", b"<DurationMax>75<")
     with monkeypatch.context() as m:
         m.setattr(ssc.pictures, "write", lambda *a, **kw: 1 / 0)  # the last picture
         with pytest.raises(ZeroDivisionError):

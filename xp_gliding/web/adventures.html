@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- Soaring Adventures: the page in X-Plane's browser window (adapter/adventure_window.py). One of three
-     at a time, body[data-mode]: the cover with every adventure, one adventure's card, and the strip beside
-     the pilot's view while the flight waits or is flown. adventures.js fills it.
+     at a time, body[data-mode]: the cover with every adventure, or the packages to import from; one adventure's
+     card, or a package's as it is read; and the strip beside the pilot's view while the flight waits or is flown.
+     adventures.js fills it.
      License: GPL-3.0-or-later. -->
 <html lang="en">
 <head>
@@ -13,8 +14,20 @@
 <body data-mode="none">
 
 <main id="cover">
-  <h1>What do you want to fly today?</h1>
+  <header>
+    <h1>What do you want to fly today?</h1>
+    <nav id="tabs">
+      <button type="button" data-tab="featured">Featured</button>
+      <button type="button" data-tab="mine">My Adventures</button>
+      <button type="button" data-tab="import">Import</button>
+    </nav>
+  </header>
   <div id="posters"></div>
+  <section id="import">
+    <div id="import-head"><p id="import-said"></p><button type="button" id="import-look">Look again</button></div>
+    <div id="packages"></div>
+    <p id="import-from"></p>
+  </section>
 </main>
 
 <main id="card">
@@ -26,9 +39,12 @@
     <div id="photo"><img id="banner" alt=""><div><h1 id="name"></h1><p id="kind"></p></div></div>
     <div id="read">
       <div id="result"></div>
+      <div id="questions"></div>
       <p id="goal"></p>
       <div id="question"><h2></h2><p></p></div>
       <dl id="facts"></dl>
+      <ul id="notes"></ul>
+      <details id="details"><summary>Weather details</summary><div></div></details>
       <details id="tips"><summary>Tips for the flight</summary><ul></ul></details>
       <p id="about"></p>
     </div>

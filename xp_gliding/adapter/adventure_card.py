@@ -52,13 +52,15 @@ def launch(a):
     return f"In the air, at {height(a.msl_m)}"
 
 
-def poster(a, lacking, folder):
-    """What the first page shows of an adventure; a None when its file cannot be used, told in lacking."""
+def poster(a, lacking, folder, own=False):
+    """What the first page shows of an adventure; a None when its file cannot be used, told in lacking.
+    own: one of the pilot's folder."""
     if a is None:
-        return {"name": os.path.basename(folder), "place": "", "about": "", "short": [], "lacking": lacking, "cover": None}
+        return {"name": os.path.basename(folder), "place": "", "about": "", "short": [], "lacking": lacking, "cover": None, "own": own}
     middle = f"{a.task.total_m / 1000.0:.1f} km task" if a.task is not None else "Aerotow" if a.on_tow else "Air start"
-    return {"name": a.name, "place": a.place, "about": a.about, "short": [a.lift, middle, f"About {a.minutes} min"],
-            "lacking": lacking, "cover": _picture(folder, "cover.jpg")}
+    short = [middle, a.glider, f"By {a.author}"] if own else [a.lift, middle, f"About {a.minutes} min"]
+    return {"name": a.name, "place": a.place, "about": a.about, "short": short,
+            "lacking": lacking, "cover": _picture(folder, "cover.jpg"), "own": own}
 
 
 def card(a):

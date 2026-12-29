@@ -1,0 +1,559 @@
+"""A package made into an adventure: what was read, what it was taken for, and the `flight.json`.
+
+`Import` holds one package while the pilot looks at it. `steps` does the work, a millisecond or so at a time, as
+far as it can go: `questions` are what only the pilot can say, `problems` what keeps it from being flown, and
+with neither there is `adventure`, checked by the plugin's own rules. The preview is drawn from that same
+adventure, so that what is seen is what is flown. After an `answer` the steps are done again; what was read
+(the airfield, the ground) is kept.
+
+`save` writes the folder whole beside the others, and only then gives it its name: a folder half made is never
+in the catalogue. No adventure there is ever written over. The author's plan goes in byte for byte, and beside it
+`import.json` says what was read and decided; the flight does not need that one.
+
+Pure Python: no `xp`, no numpy.
+"""
+
+import json
+import math
+import os
+import re
+import tempfile
+import unicodedata
+
+from ..adapter.adventure import FILE, FT_PER_M, MONTH_DAYS, Adventure, AdventureError, read_adventure
+from ..engine import daycycle, geo, sun
+from ..engine import field as fields
+from ..engine import tug as tugs
+from ..engine.clouds import CloudParams, carries_cloud
+from ..engine.streets import ASPECT, Streets
+from ..nav import pln
+from ..nav.task import Task
+from . import places, weather
+from .package import Package, PackageError, date_and_hour, digest, plain, read_sheet
+from .weather import CHOICE, DEFAULT, ESTIMATED, INTERPRETED, READ
+
+VERSION = 1  # of the way a package is converted
+IMPORT_FILE = "import.json"
+SKY = "wide_carriers"
+BASE_ZZI = fields.sky_named(SKY).cloud_base_zzi
+ZI_M = (1000.0, 5000.0)  # the setting's own limits
+MIN_DEPTH = 0.3  # under it the sun is too low to work the depth out from
+BASE_AFTER_S = 1800.0  # the clouds' base is the package's half an hour after the start
+STANDARD = ":standard"  # for the weather: none of the package's
+SEEDS = 20
+KT_MS = 0.514444
+CORRIDOR_KM = (-5.0, -2.5, 0.0, 2.5, 5.0)  # the ground along the task, to each side of it
+TOW_S = 420.0
+LEVELS = {"1": "Beginner", "2": "Student", "3": "Experienced", "4": "Professional"}
+# Name, .acf file, payload (the ASG 29's pilot is in its empty weight).
+GLIDERS = {
+    "ask21": ("Schleicher ASK 21", "ASK21.acf", [90.2, 90.2]),
+    "asg29ng": ("Schleicher ASG 29 (B21 NG)", "ASG29_B21_NG.acf", [0.0]),
+}
+TUG = {"name": "Piper PA-18 Super Cub", "path": "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf"}
+
+
+class Import:
+    def __init__(self, path, xplane):
+        self.path, self.xplane = path, xplane
+        self.answers = {}  # by question: "pln", "dph", "wpr", "names", "practice"; and "glider", "utc"
+        self.package = None
+        self.doing = "Reading the package"
+        self.ground = places.Ground(xplane)
+        self._kept = {}
+        self._clear()
+
+    def _clear(self):
+        self.questions, self.problems, self.notes, self.details = [], [], [], []
+        self.facts = []  # {name, text, how, note, set}
+        self.adventure = self.data = self.task = self.digest = None
+        self.title = self.author = ""
+
+    @property
+    def ready(self):
+        return self.adventure is not None and not self.problems and not any(q["chosen"] is None for q in self.questions)
+
+    def answer(self, key, value):
+        self.answers[key] = value
+
+    # --- the work --------------------------------------------------------------------------
+
+    def steps(self):
+        """All of it, again from what is kept. Raises PackageError if the package cannot be used at all."""
+        self._clear()
+        if self.package is None:
+            self.package = Package(self.path)
+            yield
+        package = self.package
+        if not package.sheets:
+            raise PackageError("there is no sheet (.dph) in it, so its airfield, its day and its hour are not known")
+        plan = self._one_of("pln", "The package has more than one task. Which one?", package.plans)
+        paper = self._one_of("dph", "The package has more than one sheet. Which one?", package.sheets)
+        if plan is None or paper is None:
+            return
+        found = pln.parse(plan.data)
+        if not found.tasks:
+            raise PackageError(f"its task cannot be flown: {found.refused}")
+        sheet = read_sheet(paper.data)
+        plan_task = found.tasks[0]
+        self.task = task = Task(plan_task, "task.pln")
+        self.title = (sheet.get("Title") or plain(task.name) or "A task")[:80]
+        credit = sheet.get("Credits", "")
+        self.author = (re.sub(r"^All credits to @?(.*?) for this task\.?$", r"\1", credit) or "Author unknown")[:80]
+        self.notes += found.notes
+        aat = [plain(remark)[:300] for remark in plan_task.remarks]
+        if aat:
+            self._ask("practice", "This task has rules that are not flown here: " + " ".join(aat), [("yes", "Fly it as practice")])
+
+        date, hour = date_and_hour(sheet)
+        if date is None or hour is None:
+            raise PackageError("its sheet does not give the day and the hour")
+        day, sources = self._weather(sheet, plan, paper)
+        if day is None:
+            return
+        yield
+
+        home = plan_task.takeoff or plan_task.points[0]
+        code = re.sub(r"[^A-Za-z0-9_-]", "", sheet.get("DepartureICAO", ""))[:8]
+        self.doing = "Looking for the airfield"
+        if "field" not in self._kept or self._kept["field"][0] != (code, home.lat, home.lon):
+            self._kept["field"] = (code, home.lat, home.lon), (yield from places.find_airfield(self.xplane, code, home.lat, home.lon))
+        field, near = self._kept["field"][1]
+        if field is None:
+            wanted = " ".join(filter(None, (sheet.get("DepartureName"), f"({code})" if code else "")))
+            self.problems.append(f"X-Plane has no airfield where this task begins, {wanted or 'by its place'}"
+                                 + (f". The nearest is {near.name} ({near.code}), {near.km:.0f} km away" if near else ""))
+
+        self.doing = "Reading the ground"
+        line = list(corridor(home, task.points))
+        around = [] if field is None else [(field.ends[0].lat + n / 111.1, field.ends[0].lon + e / 111.1 / math.cos(math.radians(field.ends[0].lat)))
+                                           for n in (-6.0, 6.0) for e in (-6.0, 6.0)]
+        for n, count in self.ground.load(line + around):
+            self.doing = f"Reading the ground, part {n + 1} of {count}"
+            yield
+        self.doing = "Making the day"
+        mean = yield from mean_height(self.ground, line)
+        if mean is None:
+            self.problems.append("X-Plane's scenery for this part of the world is not installed")
+        if field is not None and mean is not None:
+            yield from self._compose(sheet, day, sources, field, code, mean, date, hour)
+
+    def _one_of(self, key, words, parts):
+        """The part to use, asked for if there is more than one. None until it is chosen."""
+        if len(parts) == 1:
+            return parts[0]
+        self._ask(key, words, [(part.path, part.path) for part in parts])
+        return next((part for part in parts if part.path == self.answers.get(key)), None)
+
+    def _ask(self, key, words, options):
+        given = self.answers.get(key)
+        chosen = given if given in [value for value, _ in options] else None
+        self.questions.append({"key": key, "text": words, "options": options, "chosen": chosen})
+        return chosen
+
+    def _weather(self, sheet, plan, paper):
+        """(the Day or None if there is something to ask first, the names of the files used)."""
+        package, wanted = self.package, sheet.get("WeatherFilename", "")
+        named = package.named_weather(sheet)
+        parts = named or package.weathers
+        sources = {"task": plan.path, "sheet": paper.path, "weather": None}
+        if len(parts) == 1 and (named or not wanted):
+            part = parts[0]
+        else:
+            words = ("There is no weather in the package." if not parts else
+                     "The weather the sheet names is not in the package. Which one?" if wanted and not named else
+                     "The package has more than one weather. Which one?")
+            chosen = self._ask("wpr", words, [(part.path, part.path) for part in parts] + [(STANDARD, "Use a standard day")])
+            part = next((part for part in parts if part.path == chosen), None)
+            if chosen is None:
+                return None, sources
+        self.digest = digest(plan, paper, part)
+        if part is None:
+            return weather.standard_day(), sources
+        sources["weather"] = part.path
+        preset = weather.Preset(part.data, part.name)
+        follow = "file"
+        differ = weather.names_differ(preset, sheet)
+        if differ is not None:
+            (wind, core), words = differ
+            follow = self._ask("names", "The package's sheet and its weather file do not say the same. Which one?",
+                               [("sheet", f"The sheet: {words}{_meant(wind, core)}"),
+                                ("file", f"The weather file: {preset.name}{_meant(*weather.said(preset.name))}")])
+            if follow is None:
+                return None, sources
+        return weather.interpret(preset, sheet, follow), sources
+
+    # --- the flight ------------------------------------------------------------------------
+
+    def _compose(self, sheet, day, sources, field, code, mean, date, hour):
+        task, points = self.task, self.task.points
+        self.notes += day.notes
+        wind = weather.for_x_plane(day, mean)
+        self.end, asked_for, why = places.choose_runway(field, sheet.get("DepartureExtra", ""), wind[0][2])
+        end = self.end
+        lat, lon, elev = end.lat, end.lon, field.elev_m
+        same_code = field.code == code.upper()
+
+        month, monthday = date[0], min(date[1], MONTH_DAYS[date[0] - 1])
+        day_of_year = sum(MONTH_DAYS[:month - 1]) + monthday - 1
+        guess = places.utc_offset(code, lat, lon, month, monthday)
+        zone = self.answers.get("utc", guess)
+        t0 = (hour - zone) * 3600.0
+        cycle = daycycle.DayCycle(day_of_year)
+        depth = cycle.depth_share(lat, lon, t0 + BASE_AFTER_S)
+        wanted = day.base_m + (mean if day.base_over_mean else 0.0)
+        zi = min(ZI_M[1], max(ZI_M[0], round((wanted - elev) / BASE_ZZI / max(depth, MIN_DEPTH), -1)))
+        base = elev + BASE_ZZI * depth * zi
+        yield
+        strength = cycle.strength_share(lat, lon, t0 + BASE_AFTER_S)
+        if day.wstar > 0.0 and strength < 0.6:
+            self.notes.append(f"The sun is low at that hour: the thermals have {strength:.0%} of the day's strength.")
+        if abs(base - wanted) > 150.0:
+            self.notes.append(f"The package asks for {'clouds' if not day.blue else 'thermals'} up to {height(wanted)}; here, at that hour, it is {height(base)}.")
+
+        route, release = yield from tow(self.ground.at, lat, lon, end.heading, elev)
+        first = int(self.digest[:6], 16) % 10000 + 1
+        seed = first
+        if day.wstar > 0.0 and not day.blue:
+            key = (self.digest, seed, zi, zone, end.name, wind[0])
+            if self._kept.get("seed", (None,))[0] != key:
+                self.doing = "Looking for a sky with clouds near the field"
+                way = [(TOW_S + extra, lat, lon) for extra in (0.0, 180.0, 420.0)]
+                self._kept["seed"] = key, (yield from choose_seed(way, day_of_year, t0, zi, wind[-1], base - elev, range(first, first + SEEDS)))[0]
+            seed = self._kept["seed"][1]
+
+        if "aircraft" not in self._kept:
+            self.doing = "Looking for the gliders installed"
+            self._kept["aircraft"] = yield from installed(self.xplane, [acf for _, acf, _ in GLIDERS.values()])
+        gliders = {kind: path for kind, path in zip(GLIDERS, self._kept["aircraft"]) if path}
+        kind = self.answers.get("glider")
+        if kind not in gliders:
+            kind = "asg29ng" if wants_flaps(sheet) and "asg29ng" in gliders or "ask21" not in gliders else "ask21"
+        glider, acf, payload = GLIDERS[kind]
+        if kind not in gliders:
+            self.problems.append(f"no glider it knows is installed: {', '.join(name for name, _, _ in GLIDERS.values())}")
+        elif not os.path.isfile(os.path.join(self.xplane, *TUG["path"].split("/"))):
+            self.problems.append(f"the tug, {TUG['name']}, is not installed ({TUG['path']})")
+
+        ridge, thermal = (sheet.get(k, "").lower() == "true" for k in ("SoaringRidge", "SoaringThermals"))
+        low = task.zones[-1].min_m
+        turns = [short(p.name) for p in points[1:-1]]
+        back = places.km_apart(lat, lon, points[-1].lat, points[-1].lon) < 5.0
+        where = ", ".join(filter(None, (f"{field.name} ({field.code})", sheet.get("Countries"))))
+        standard = sources["weather"] is None
+        about = (f"A task by {self.author}, imported from a Sim Soaring Club package. "
+                 + ("The weather is a standard day of XP-Gliding's, not the package's. " if standard else
+                    "The day is made after the package's weather for MSFS. "))
+        words = re.sub(r"\*\*|(?:^|(?<=\s))#+\s", "", sheet.get("LongDescription") or "")  # some are in Markdown
+        if words:
+            about += f"The author's notes: {words}"
+        limits = limits_of(task)
+        self.data = {
+            "format": 1, "id": slug(self.title), "revision": 1, "author": self.author, "name": self.title, "place": where[:120],
+            "briefing": {
+                "about": about if len(about) <= 600 else about[:597].rstrip() + "...",
+                "goal": (f"Cross the start line{', round ' + (and_so(turns) if len(turns) <= 5 else f'the {len(turns)} turn points') if turns else ''}, and reach the finish"
+                         f"{' at ' + field.name if back else ''}{' at ' + height(low) + ' or higher' if low else ''}.")[:400],
+                "tips": ([f"Cross the start line {limits[0][1]}: otherwise the start does not count."] if limits and limits[0][0] == 0 else [])
+                + [plain(remark)[:300] for remark in task.remarks][:4],
+                "lift": "Thermals and ridge" if ridge and thermal else "Ridge" if ridge else "Thermals",
+                "level": LEVELS.get(sheet.get("DifficultyRating", "")[:1], "Club task"),
+                "minutes": minutes(sheet)},
+            "glider": {"name": glider, "path": gliders.get(kind, f"Aircraft/{acf}"), "payload_kg": payload},
+            "start": {"kind": "aerotow", "airport_id": field.code, "runway": end.name, "latitude": round(lat, 5), "longitude": round(lon, 5),
+                      "elevation_msl_m": round(elev), "tug": TUG, "tow_route": route, "release_above_field_m": release},
+            "time": {"month": month, "day": monthday, "local_hour": min(23.99, round(hour, 4))},
+            "weather": {"ground_msl_m": round(elev), "visibility_km": 60,
+                        "wind": [{"altitude_msl_ft": round(ft), "speed_kt": min(200.0, round(kt, 1)), "from_true_deg": round(deg, 1)} for ft, kt, deg in wind]},
+            "sky": {"seed": seed, "wstar_ms": day.wstar or DEFAULT_WSTAR, "zi_m": zi, "sky": SKY, "streets_enabled": True,
+                    "thermals_enabled": day.wstar > 0.0, "blue_day": day.blue},
+            "task": {"file": "task.pln"}}
+        try:
+            self.adventure = Adventure(self.data)
+        except AdventureError as exc:
+            raise PackageError(f"it does not make a flight: {exc}") from None
+        self.adventure.task = task
+
+        self._tell(day, sources, wind, mean, base, zone, guess, hour, field, near_code=None if same_code else code,
+                   runway_how=READ if asked_for else INTERPRETED, runway_note=why, kind=kind, gliders=gliders, limits=limits)
+
+    def _tell(self, day, sources, wind, mean, base, zone, guess, hour, field, near_code, runway_how, runway_note, kind, gliders, limits):
+        a, end = self.adventure, self.end
+        clock = f"{int(hour):02d}:{round(hour % 1 * 60):02d}"
+        at = hour * 60 + BASE_AFTER_S / 60
+        by = f"{int(at // 60) % 24:02d}:{int(at % 60):02d}"
+
+        def fact(name, text, how="", note="", options=None, key=None, chosen=None):
+            self.facts.append({"name": name, "text": text, "how": how, "note": note,
+                               "set": None if options is None else {"key": key, "options": options, "chosen": chosen}})
+
+        fact("Glider", a.glider, CHOICE if "glider" in self.answers else "", "" if len(gliders) > 1 else "the only one it knows that is installed",
+             [[k, GLIDERS[k][0]] for k in gliders] if len(gliders) > 1 else None, "glider", kind)
+        fact("Field", f"{field.name} ({field.code})", READ if near_code is None else INTERPRETED,
+             "" if near_code is None else f"the package calls it {near_code or 'by no code'}; found by its place, {field.km:.1f} km off")
+        fact("Launch", f"Aerotow from runway {end.name}, {end.length_m:.0f} m long, to {height(a.launch['tow_release_m'])} above the field", runway_how, runway_note)
+        fact("Task", f"{self.task.total_m / 1000.0:.1f} km: " + ", ".join(p.name for p in self.task.points), READ)
+        if limits:
+            names = ["Start" if k == 0 else "Finish" if k == len(self.task.points) - 1 else self.task.points[k].name for k, _ in limits]
+            fact("Limits", "; ".join(f"{name} {words}" for name, (_, words) in zip(names, limits)), READ)
+        fact("Day", f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {clock} local", READ)
+        fact("Clock", f"UTC{clock_words(zone)}", CHOICE if zone != guess else ESTIMATED, "",
+             [[zone - 0.5, "−"], [zone + 0.5, "+"]], "utc")
+        knots = [f"{kt:.0f} kt from {round(deg) % 360 or 360:03d}" + (f" at {height(ft / FT_PER_M)}" if len(day.layers) > 1 else "") for ft, kt, deg in wind[:-1]]
+        said = "Calm" if all(kt < 0.5 for _, kt, _ in wind) else "; ".join(knots) + ("" if len(day.layers) > 1 else ", at every height")
+        fact("Wind", said, day.wind_how)
+        thermals = ("None" if day.wstar <= 0.0 else f"Cores of {weather.cores(day.core)}" if day.core and day.wstar * weather.KT_PER_WSTAR >= day.core[0] - 0.01
+                    and day.wstar * weather.KT_PER_WSTAR <= day.core[1] + 0.01 else f"Cores of about {day.wstar * weather.KT_PER_WSTAR:.0f} kt")
+        fact("Thermals", thermals, day.wstar_how)
+        if day.blue:
+            fact("Clouds", "No cumulus" + (f"; the thermals reach about {height(base)} at {by}" if day.wstar > 0.0 else ""), READ)
+        elif day.wstar > 0.0:
+            fact("Cloud base", f"About {height(base)} near the field at {by}", DEFAULT if day.base_how == DEFAULT else ESTIMATED)
+        else:
+            fact("Clouds", "None: XP-Gliding's come with its thermals", INTERPRETED)
+
+        file = sources["weather"] or "a standard day"
+        self.details = [
+            ["Weather file", file, file, READ if sources["weather"] else CHOICE],
+            ["Wind", day.wind_read, said, day.wind_how],
+            ["Thermals", day.core_read, f"w* {day.wstar:.1f} m/s, some {day.wstar * weather.KT_PER_WSTAR:.0f} kt in the core; the variometer shows less" if day.wstar else "none", day.wstar_how],
+            ["Cloud base", day.base_read, "none, with no thermals" if day.wstar <= 0.0 else f"{height(day.base_m + (mean if day.base_over_mean else 0.0))} above sea level asked for, {height(base)} reached at {by}; "
+             f"zi {a.sky['zi_m']:.0f} m", day.base_how],
+            ["Ground along the task", "X-Plane's scenery", f"{height(mean)} on average", ESTIMATED],
+            ["Visibility", "not read", f"{a.visibility_km:.0f} km", DEFAULT],
+        ]
+        self.sources = sources
+
+    # --- the folder ------------------------------------------------------------------------
+
+    def twin(self, adventures):
+        """The folder of this same package imported before, or None."""
+        if self.data is None:
+            return None
+        for folder in _named(adventures, self.data["id"]):
+            try:
+                with open(os.path.join(folder, IMPORT_FILE), encoding="utf-8") as f:
+                    if json.load(f).get("digest") == self.digest and os.path.isfile(os.path.join(folder, FILE)):
+                        return folder
+            except (OSError, ValueError, AttributeError):
+                pass
+        return None
+
+    def save(self, adventures):
+        """The adventure's folder, new. PackageError, and nothing left behind, if it could not be made."""
+        if not self.ready:
+            raise PackageError("it is not ready")
+        plan = next(part for part in self.package.plans if part.path == self.sources["task"])
+        name = self.data["id"]
+        taken, n = set(_named(adventures, name)), 1
+        while os.path.join(adventures, name) in taken or os.path.exists(os.path.join(adventures, name)):
+            n += 1
+            name = f"{self.data['id']}-{n}"
+        data = dict(self.data, id=name)
+        beside = {"version": VERSION, "package": os.path.basename(self.path), "digest": self.digest, "author": self.author, "files": self.sources,
+                  "answers": self.answers, "weather": [dict(zip(("what", "read", "used", "how"), row)) for row in self.details], "notes": self.notes}
+        try:
+            os.makedirs(adventures, exist_ok=True)
+            # In a folder within a folder, which the catalogue does not look into.
+            with tempfile.TemporaryDirectory(prefix=".making-", dir=adventures) as making:
+                made = os.path.join(making, name)
+                os.mkdir(made)
+                with open(os.path.join(made, "task.pln"), "wb") as f:
+                    f.write(plan.data)
+                for file, what in ((IMPORT_FILE, beside), (FILE, data)):
+                    with open(os.path.join(made, file), "w", encoding="utf-8", newline="\n") as f:
+                        json.dump(what, f, indent=2, ensure_ascii=False)
+                        f.write("\n")
+                again = read_adventure(made)
+                if again.task.to_json(0) != self.task.to_json(0):
+                    raise PackageError("the task written is not the one read")
+                os.rename(made, os.path.join(adventures, name))
+        except OSError as exc:
+            raise PackageError(f"it could not be saved: {exc.strerror or exc}") from None
+        except AdventureError as exc:
+            raise PackageError(f"it does not make a flight: {exc}") from None
+        return os.path.join(adventures, name)
+
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+DEFAULT_WSTAR = weather.DEFAULT_WSTAR
+
+
+def _named(adventures, name):
+    """The folders with an adventure's id, or that and a number."""
+    try:
+        names = os.listdir(adventures)
+    except OSError:
+        return []
+    return [os.path.join(adventures, n) for n in sorted(names) if n == name or re.fullmatch(re.escape(name) + r"-\d+", n)]
+
+
+def _meant(wind, core):
+    words = [f"{wind[0]:.0f} kt from {wind[1] or 360:03.0f}"] if wind else []
+    words += [f"thermals of {weather.cores(core)}"] if core else []
+    return f" ({', '.join(words)})" if words else ""
+
+
+# --- the ground of the flight -------------------------------------------------------------------
+
+
+def corridor(home, points):
+    """Places along the way from the field round the task, a kilometre apart, and to each side of it."""
+    lat, lon = home.lat, home.lon
+    for p in points:
+        cos = math.cos(math.radians(lat))
+        north, east = (p.lat - lat) * places.KM_PER_DEG, (p.lon - lon) * places.KM_PER_DEG * cos
+        km = math.hypot(north, east)
+        if km < 0.5:
+            continue
+        for k in range(round(km) + 1):
+            along = k / round(km) if round(km) else 0.0
+            for off in CORRIDOR_KM:
+                yield (lat + (north * along - east / km * off) / places.KM_PER_DEG,
+                       lon + (east * along + north / km * off) / (places.KM_PER_DEG * cos))
+        lat, lon = p.lat, p.lon
+
+
+def mean_height(ground, line):
+    """Steps to the mean height of these places, the sea at 0; None if no tile of them is there."""
+    total = count = 0
+    known = False
+    for n, (lat, lon) in enumerate(line):
+        h = ground.at(lat, lon)
+        known |= h is not None
+        total, count = total + (h or 0.0), count + 1
+        if n % 200 == 199:
+            yield
+    return total / count if known else None
+
+
+def tow(at, lat, lon, heading, elev):
+    """Steps to (route, release above the field): the circuit over the lower ground; higher among mountains.
+    at(lat, lon): the ground's height there, or None."""
+    def there(along, right, course):
+        north = along * math.cos(course) - right * math.sin(course)
+        east = along * math.sin(course) + right * math.cos(course)
+        h = at(lat + north / 111132.0, lon + east / (111132.0 * math.cos(math.radians(lat))))
+        return 0.0 if h is None else h
+    top = {}
+    for route in ("left_circuit", "right_circuit"):
+        ways = [(0.0, 0.0), *tugs.ROUTES[route][0]]
+        top[route] = max(there(p[0] + k / 39.0 * (q[0] - p[0]), p[1] + k / 39.0 * (q[1] - p[1]), heading)
+                         for p, q in zip(ways, ways[1:]) for k in range(40))
+        yield
+    high = 0.0
+    side = [-5000.0 + 10000.0 / 39.0 * k for k in range(40)]
+    for north in side:
+        high = max(high, max(there(north, east, 0.0) for east in side) - elev)
+        yield
+    return min(top, key=top.get), 900.0 if high > 600.0 else 600.0
+
+
+def choose_seed(way, day, t0, zi, wind, base_agl, seeds):
+    """Steps to (the best of these seeds, the clouds within 3 km of each place of the way with it). way: [(s after
+    the start, lat, lon)], the glider's place over the ground, the first three round the release. A thermal is born over its
+    place in the air, which has drifted since the flight began. The streets are the plugin's. Water is not looked
+    at, nor how long the pilot waits."""
+    speed, course = wind[1] * KT_MS, math.radians(wind[2])
+    toward_e, toward_n = -speed * math.sin(course), -speed * math.cos(course)
+    frame, best = geo.LocalFrame(way[0][1], way[0][2]), None
+    params = CloudParams()
+    for seed in seeds:
+        streets = Streets(seed, day)
+        streets.consider(t0, [0.0, 10000.0], [toward_e] * 2, [toward_n] * 2, base_agl, ASPECT * zi, way[0][1])
+        field = fields.ThermalField(fields.FieldConfig(
+            streets=streets, seed=seed, day=day, zi_m=zi, sky=fields.sky_named(SKY), sun_min_deg=sun.SUN_MIN_DEG, depth_cycle=True,
+            range_m=4000.0), frame)
+        near = []
+        for s, lat, lon in way:
+            t = t0 + s
+            air_lat = lat - toward_n * s / 111132.0
+            air_lon = lon - toward_e * s / (111132.0 * math.cos(math.radians(lat)))
+            field.queue_build(t, air_lat, air_lon)
+            while field.building:
+                field.build_some(0.001)
+                yield
+            field.update(t, air_lat, air_lon)
+            e, n = frame.to_enu(air_lat, air_lon)
+            near.append(sum(1 for th, _ in field.alive_within(e, n, t, 3000.0)
+                            if carries_cloud(th, params) and 0.15 <= (t - th.birth) / (th.death - th.birth) <= 0.75))
+            yield
+        gap = longest = 0
+        for clouds in near[3:]:
+            gap = 0 if clouds else gap + 1
+            longest = max(longest, gap)
+        score = (min(3, min(near[:3])), -longest, sum(1 for c in near if c), sum(near[:3]))
+        if best is None or score > best[0]:
+            best = score, seed, near
+    return best[1], best[2]
+
+
+# --- words ----------------------------------------------------------------------------------------
+
+
+def installed(xplane, acfs):
+    """Steps to these aircraft's paths from X-Plane's folder, wherever the pilot has them, or None for each.
+    Laminar's own first."""
+    level, found = [os.path.join(xplane, "Aircraft")], {acf.lower(): [] for acf in acfs}
+    for _ in range(4):
+        deeper = []
+        for folder in level:
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.is_dir():
+                            deeper.append(entry.path)
+                        elif entry.name.lower() in found:
+                            found[entry.name.lower()].append(os.path.relpath(entry.path, xplane).replace("\\", "/"))
+            except OSError:
+                pass
+            yield
+        level = deeper
+    return [min(found[acf.lower()], key=lambda path: ("/Laminar Research/" not in path, path), default=None) for acf in acfs]
+
+
+def wants_flaps(sheet):
+    """The sheet's gliders are of the ASG 29's kind: with flaps, or of 15 or 18 m."""
+    return bool(re.search(r"(?<!un)flapped|(?<!\d)1[58](?!\d)", sheet.get("RecommendedGliders", ""), re.I))
+
+
+def minutes(sheet):
+    for key in ("DurationMax", "DurationMin"):
+        if re.fullmatch(r"\d{1,4}", sheet.get(key, "")) and 1 <= int(sheet[key]) <= 1440:
+            return int(sheet[key])
+    return 90
+
+
+def limits_of(task):
+    """[(point's number, "at 1829 m (6000 ft) or lower")] of those with a limit."""
+    out = []
+    for k, zone in enumerate(task.zones):
+        words = [f"at {height(zone.max_m)} or lower"] if zone.max_m is not None else []
+        words += [f"at {height(zone.min_m)} or higher"] if zone.min_m is not None else []
+        if words:
+            out.append((k, " and ".join(words)))
+    return out
+
+
+def height(m):
+    return f"{m:.0f} m ({round(m * FT_PER_M, -1):.0f} ft)"
+
+
+def short(name):
+    """A point's name without its number: "TP 1 Stoss-Pass Kirche"."""
+    return re.sub(r"^(?:TP|WP)\s*\d+\W*", "", name).strip() or name
+
+
+def and_so(names):
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def clock_words(hours):
+    sign = "−" if hours < 0 else "+"
+    whole, part = divmod(round(abs(hours) * 60), 60)
+    return f"{sign}{whole}" + (f":{part:02d}" if part else "")
+
+
+def slug(title):
+    text = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:60] or "ssc-task"

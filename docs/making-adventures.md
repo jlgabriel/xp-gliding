@@ -44,13 +44,34 @@ All of them are optional. Without `cover.jpg` the first page shows the name on a
 
 ## From a Sim Soaring Club task
 
-The Sim Soaring Club's tasks come as a package, a `.zip` or `.dphx` file with the task (`.pln`), its sheet and its weather for MSFS. `tools/ssc_to_adventure.py`, in the repository, makes an adventure of one, in your own folder. It needs Python with numpy and Pillow, and X-Plane's scenery of the place:
+The Sim Soaring Club's tasks come as a package, a `.zip` or `.dphx` file with the task (`.pln`), its sheet (`.dph`) and its weather for MSFS (`.wpr`). The plugin makes an adventure of one by itself:
+
+1. Download the package, and leave it in your Downloads folder or put it in `Output/xp-gliding/import/`. Don't unzip it.
+2. In the Soaring Adventures window, open *Import* and click the package. It takes some 5 to 10 seconds to read.
+3. Look at the card. Beside each thing it says where it comes from: *Read* in the package, *Interpreted* from it, *Estimated*, a *Default* of the plugin's or your own *Pilot choice*. *Weather details* shows what the package says and what is flown.
+4. *Import & Fly* ends the flight you are in and loads this one. *Save for later* only keeps it.
+
+It stays in *My Adventures*, and the package is not needed again. The package itself is never changed or moved.
+
+You can choose the glider, the ASK 21 or the ASG29 B21 NG if you have both, and correct the field's clock from UTC if the one estimated is wrong. Where the package leaves something open, the card asks: which weather, if the one it names is not there; which to follow, if its sheet and its weather say different things. With no weather it can be flown on a standard day of the plugin's, and the card says so.
+
+What is not taken as it is:
+
+- **The wind.** Most of these presets are tuned for MSFS and are no real atmosphere: 25 kt at the ground and 1 kt at 1900 m where the name says *N15*. They are told by their 60 °C at sea level. The wind flown is then the one in the name, the same at every height, or 0.6 of the lowest layer if the name has none. A weather that is a real one keeps its layers.
+- **The thermals.** *T8-12* is taken as cores of 8 to 12 kt. The variometer shows less, as the glider circles beside the core and sinks through the air.
+- **The clouds.** The base of the lowest layer, half an hour after the start. A package that counts it above the ground is taken above the mean ground along the task. A weather with no clouds makes a day with thermals and no cumulus.
+- **The airfield.** By its place, when X-Plane knows it by another code. If X-Plane has none there, the card says which is the nearest, and the task cannot be flown.
+- **The rules of a task with assigned areas or a minimum time** are not flown. The card says so, and it can be flown as practice.
+
+Beside `flight.json` the folder has `import.json`, a record of what was read and decided. The flight does not use it.
+
+`tools/ssc_to_adventure.py`, in the repository, does the same from outside X-Plane and adds what the plugin does not make: the map and the profile drawn from the terrain, the package's cover, the height to leave the last point with, and a sky chosen for the whole way round. It needs Python with numpy and Pillow:
 
 ```
-python tools/ssc_to_adventure.py "package.zip" --xplane "D:/X-Plane 12" --utc-offset 2
+python tools/ssc_to_adventure.py "package.zip" --xplane "D:/X-Plane 12"
 ```
 
-It takes the task, the airfield, the date and the hour as they are. The weather it reads for what it means: those presets are tuned for MSFS, with 25 kt at the ground and 1 kt at 1900 m where the name says *N15*, so the wind is the one in the name, the same at every height, and *T8-12* is taken as thermals of 8 to 12 kt. It chooses the tow, the seed of the sky, a glider (`--glider`), the words of the card and the map. Read the card before you fly, and change in `flight.json` what you like. An airfield that X-Plane does not have is told, and nothing is made. `--again` makes an adventure anew over the one already there, which stays as it was if anything goes wrong.
+`--again` makes an adventure anew over the one already there, which stays as it was if anything goes wrong.
 
 These tasks belong to their authors. Ask them before you give one out as an adventure.
 
