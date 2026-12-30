@@ -144,6 +144,40 @@ def test_one_that_cannot_be_made_leaves_the_one_there_whole(made, monkeypatch):
     assert adv.read_adventure(folder).minutes == 75 and (folder / "mine.jpg").read_bytes() == b"mine"
 
 
+def on_a_day(args, folder, weather, sheet=()):
+    """The card of the package made again with another weather."""
+    with zipfile.ZipFile(args.package) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    parts["day.wpr"] = weather
+    for old, new in sheet:
+        assert old in parts["task.dph"]
+        parts["task.dph"] = parts["task.dph"].replace(old, new)
+    with zipfile.ZipFile(args.package, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    args.again = True
+    ssc.convert(args)
+    a = adv.read_adventure(folder)
+    profile = ac.card(a)["map"]["profile"]
+    return a, [label["text"] for label in profile["labels"]], [line["kind"] for line in profile["lines"]]
+
+
+def test_a_day_with_no_cumulus_promises_none(made, monkeypatch):
+    """Astra's R6. The day has thermals all the same, and the card says how high."""
+    monkeypatch.setattr(ssc, "choose_seed", None)  # there are no clouds to look for
+    a, labels, lines = on_a_day(*made, wpr(base=250.0, cover=1.0))
+    assert a.sky["blue_day"] and a.sky["thermals_enabled"] and "no cumulus" in a.about and "their base" not in a.about
+    assert not any("loud" in text for text in (a.hint, *labels)) and any(text.startswith("Thermals up to about") for text in labels) and "base" in lines
+
+
+def test_a_day_with_no_thermals_says_nothing_of_their_height(made, monkeypatch):
+    monkeypatch.setattr(ssc, "choose_seed", None)
+    a, labels, lines = on_a_day(*made, wpr(cover=0.0).replace(NAME, "Ridge day"),
+                                [(b"<SoaringThermals>true<", b"<SoaringThermals>false<"), (b"131 Low Cu T8-12 N15", b"")])
+    assert not a.sky["thermals_enabled"] and "no thermals" in a.about and "cumulus" not in a.about
+    assert not any(word in text for word in ("loud", "hermal") for text in (a.hint, *labels)) and lines == ["way"]
+
+
 def test_a_task_across_180_degrees_is_refused_before_anything_is_made(made):
     args, folder = made
     before, args.again = written(folder), True

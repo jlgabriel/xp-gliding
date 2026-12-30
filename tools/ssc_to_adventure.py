@@ -148,7 +148,10 @@ def convert(args):
     depth = daycycle.DayCycle(day_of_year).depth_share(lat, lon, t0 + 1800.0)
     zi = min(ZI_M[1], max(ZI_M[0], round((base - elev) / BASE_ZZI / max(depth, MIN_DEPTH), -1)))
     base = elev + BASE_ZZI * depth * zi
-    print(f"day: w* {wstar}, zi {zi:.0f} m, base {base:.0f} m MSL at the start (mean ground {mean:.0f}, field {elev:.0f}), "
+    lift = meant.wstar > 0.0  # thermals at all; cumulus: with clouds over them
+    cumulus = lift and not meant.blue
+    tops = "clouds" if cumulus else "the thermals' tops"
+    print(f"day: {f'w* {wstar}, zi {zi:.0f} m, {tops} at {base:.0f} m MSL' if lift else 'no thermals'} at the start (mean ground {mean:.0f}, field {elev:.0f}), "
           f"wind {wind}, UTC{zone:+g}")
 
     kind = args.glider or ("asg29ng" if wants_flaps(sheet) else "ask21")
@@ -157,9 +160,9 @@ def convert(args):
     if path is None:
         raise SystemExit(f"{acf} is not installed")
     route, release = run(tow(lambda a, b: float(ground.at(a, b).ravel()[0]), lat, lon, heading, elev))
-    seed = args.seed
-    if not seed:
-        seed, clouds = run(choose_seed(the_way(task, lat, lon), day_of_year, t0, zi, over(wind, elev), base - elev, range(1, args.seeds + 1)))
+    seed = args.seed or 1
+    if cumulus and not args.seed:
+        seed, clouds = run(choose_seed(the_way(task, lat, lon), day_of_year, t0, zi, over(wind, elev), base - elev, range(1, args.seeds + 1), release))
         print(f"seed {seed} of {args.seeds}: clouds within 3 km at the release {clouds[:3]}, then every 5 km {clouds[3:]}")
 
     # The wind of the flight in a word: half way up to the clouds.
@@ -175,7 +178,7 @@ def convert(args):
     need = glide.arrival(polar, 1.0, None, [(leg, course(last, finish))], wind_from, knots * KT, mass, 1.1).spent_m[-1]
     leave = arrive + need
     print(f"home from the edge of {last.name}: {leave:.0f} m, to arrive at {arrive:.0f}")
-    # The clouds there when the glider comes: the day's level by then. Only one right over a summit is raised
+    # The clouds there, or the tops of blue thermals, when the glider comes: the day's level by then. Only one right over a summit is raised
     # to clear it, and none may be there (Astra's remark on Schaenis, 2026-12-28: 3250 m asked, clouds at 3100).
     then = TOW_S + 600.0 + (distance_m(lat, lon, points[0].lat, points[0].lon) + sum(task.legs_m[:-1])) / TASK_KMH * 3.6
     level = elev + BASE_ZZI * daycycle.DayCycle(day_of_year).depth_share(lat, lon, t0 + then) * zi
@@ -183,9 +186,9 @@ def convert(args):
     clear = (leave + (arrive - leave) * np.linspace(0.0, 1.0, 200)
              - ground.at(last.lat + k * (finish.lat - last.lat), last.lon + k * (finish.lon - last.lon))).min()
     leave += max(0.0, 150.0 - clear)  # over the ground on the way too
-    direct = leave <= level - 50.0
-    nearly = not direct and leave <= level + NEARLY_M
-    print(f"clouds over {last.name} near {level:.0f} m; the straight way home clears the ground by {clear:.0f} m")
+    direct = lift and leave <= level - 50.0
+    nearly = not direct and (leave <= level + NEARLY_M or not lift)  # with no thermals there is no level to hold it against
+    print((f"{tops} over {last.name} near {level:.0f} m; " if lift else "") + f"the straight way home clears the ground by {clear:.0f} m")
 
     turns = [short(p.name) for p in points[1:-1]]
     field_name = sheet.get("DepartureName") or icao
@@ -204,6 +207,8 @@ def convert(args):
     if ridge and knots >= 8.0:
         tips.append(f"With {knots:.0f} kt from the {compass(wind_from)}, slopes that face it lift, and the air sinks behind the ridges.")
     tips.append("The computer opens with the task: it names the next point and shows the heights it asks for.")
+    reach = f"near {round(base, -2):.0f} m"
+    sky = (f"cumulus with their base {reach}" if cumulus else f"thermals up to {reach} with no cumulus over them" if lift else "no thermals")
     way_round = f"round {and_so(turns)}, " if turns else ""
     finish_line = f"reach the finish{' at ' + field_name if back else ''}" + (f" at {height(low)} or higher" if low else "")
 
@@ -212,14 +217,14 @@ def convert(args):
         "place": f"{field_name}, {sheet.get('Countries') or sheet.get('MainAreaPOI') or icao} ({icao})"[:120],
         "briefing": {
             "about": f"{task.total_m / 1000.0:.0f} km {'from ' + field_name + ' and back' if back else 'from ' + field_name}, a task by {author} "
-                     f"for the Sim Soaring Club. {knots:.0f} kt of wind from the {compass(wind_from)}, and cumulus with their base near "
-                     f"{round(base, -2):.0f} m.",
+                     f"for the Sim Soaring Club. {knots:.0f} kt of wind from the {compass(wind_from)}, and {sky}.",
             "goal": f"Cross the start line, {way_round}and {finish_line}.",
             "question": f"How high will you be when you leave {turns[-1]}?" if turns and (direct or nearly) else "Where will you take your last climb?",
-            "hint": (f"From {height(round(leave, -1))} the finish needs no other thermal." if direct else
-                     f"The clouds there stand near {height(round(level, -1))}, and gliding straight in takes {height(round(leave, -1))}: "
+            "hint": (f"Gliding straight in takes {height(round(leave, -1))}." if not lift else
+                     f"From {height(round(leave, -1))} the finish needs no other thermal." if direct else
+                     f"{'The clouds there stand' if cumulus else 'The thermals there end'} near {height(round(level, -1))}, and gliding straight in takes {height(round(leave, -1))}: "
                      "look for the rest on the way." if nearly and turns else
-                     f"The clouds are too low to glide in from {turns[-1] if turns else 'far'}: plan one more climb on the way."),
+                     f"{'The clouds are' if cumulus else 'The thermals end'} too low to glide in from {turns[-1] if turns else 'far'}: plan one more climb on the way."),
             "tips": tips,
             "lift": "Thermals and ridge" if ridge and thermal else "Ridge" if ridge else "Thermals",
             "level": LEVELS.get(sheet.get("DifficultyRating", "")[:1], "Club task"),
@@ -251,7 +256,7 @@ def convert(args):
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.write("\n")
         read_adventure(made)  # by the plugin's own rules
-        draw(package, ground, task, made, edges, base, (leave, arrive) if direct or nearly else None, direct)
+        draw(package, ground, task, made, edges, base if lift else None, cumulus, (leave, arrive) if direct or nearly else None, direct)
         put(made, folder)
     print("done:", folder)
 
@@ -271,7 +276,8 @@ def crop(image, ratio, width, path):
     image.crop(box).resize((width, round(width / ratio)), Image.LANCZOS).save(path, quality=88)
 
 
-def draw(package, ground, task, folder, edges, base, home, direct):
+def draw(package, ground, task, folder, edges, base, cumulus, home, direct):
+    """base: the clouds', or with no cumulus the height the thermals reach; None with no thermals."""
     cover = package.cover()
     if cover is not None:
         crop(cover, 16 / 9, 1600, os.path.join(folder, "cover.jpg"))
@@ -279,11 +285,16 @@ def draw(package, ground, task, folder, edges, base, home, direct):
     pictures.draw_map(ground, *edges, os.path.join(folder, "map.jpg"))
     points = task.points
     km, h, marks = pictures.along(ground, task)
-    # Over high ground our clouds are raised: 300 m over the highest under their drift.
-    level = np.array([max(base, h[np.abs(km - x) < 2.0].max() + fields.BASE_MARGIN_M) for x in km])
-    top = max(level.max(), h.max()) + 350.0
-    labels = [{"km": 0, "m": round(level[0]), "text": f"Cloud base about {round(base, -2):.0f} m", "side": "right", "up": True}]
-    lines = [{"kind": "base", "points": pictures.pairs(km, level)[::4]}]
+    top, labels, lines = h.max(), [], []
+    if base is not None:
+        # Over high ground our clouds, and the lift with them, are raised: 300 m over the highest under their drift.
+        level = np.array([max(base, h[np.abs(km - x) < 2.0].max() + fields.BASE_MARGIN_M) for x in km])
+        top = max(top, level.max())
+        labels.append({"km": 0, "m": round(level[0]), "text": f"{'Cloud base' if cumulus else 'Thermals up to'} about {round(base, -2):.0f} m", "side": "right", "up": True})
+        lines.append({"kind": "base", "points": pictures.pairs(km, level)[::4]})
+    elif home:
+        top = max(top, home[0])
+    top += 350.0
     if home:
         lines.append({"kind": "way", "points": pictures.pairs((marks[-2], marks[-1]), home)})
         labels.append({"km": round(float(marks[-2]), 2), "m": round(home[0]), "text": f"{'Leave at' if direct else 'Straight in from'} {round(home[0], -1):.0f} m",

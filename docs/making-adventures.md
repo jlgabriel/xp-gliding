@@ -62,7 +62,7 @@ What is not taken as it is:
 - **The clouds.** The base of the lowest layer, half an hour after the start. A package that counts it above the ground is taken above the mean ground along the task. A weather with no clouds makes a day with thermals and no cumulus. So does one with clouds only under 300 m or over 5000 m, which the plugin does not make, and the card says where they were.
 - **The airfield.** By its place, when X-Plane knows it by another code. If X-Plane has none there, the card says which is the nearest, and the task cannot be flown.
 - **The runway.** The one the package asks for, and the card says how much tailwind it has, from 2 kt on. If it asks for none, the one most into the wind at the airfield's height.
-- **The ground.** From X-Plane's Global Scenery. Where part of it is not installed the card says so, and it asks before a launch from an airfield without it, as there may be only water round the runway.
+- **The ground.** From X-Plane's Global Scenery. Where part of it is not installed the card says so, and it asks before a launch from an airfield without it, as there may be only water round the runway. With none of it along the task, as with scenery of another kind alone, it asks too, and takes all the ground to be at the airfield's height for the clouds and the wind.
 - **The rules of a task with assigned areas or a minimum time** are not flown. The card says so, and it can be flown as practice.
 
 Beside `flight.json` the folder has `import.json`, a record of what was read and decided. The flight does not use it.

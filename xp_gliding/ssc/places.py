@@ -9,7 +9,7 @@ millisecond each, all of it takes some 0.4 s. The packs switched on in Custom Sc
 stream, unpacked in pieces of a millisecond, 0.2 to 0.4 s a tile. It is good to some 10 m against the
 simulator's own ground. A tile that is not there is open sea or scenery the pilot has not installed, and the two
 are not the same: X-Plane's own map (`WATER`), installed with it whatever scenery is, has a file for each tile with
-land. Counted on 2026-12-30 with all the scenery installed: south of 73 degrees north, where that map ends, only 17
+land. Without that map, or with an airfield on a tile it has not, a tile that is not there is not known. Counted on 2026-12-30 with all the scenery installed: south of 73 degrees north, where that map ends, only 17
 tiles with scenery are not in it, all of atolls and reefs, and 79 in it have none.
 
 **Clock.** X-Plane keeps each place's own time, summer time too, but only says it once the flight is
@@ -20,6 +20,8 @@ Pure Python: no `xp`, no numpy.
 """
 
 import array
+import functools
+import glob
 import lzma
 import math
 import os
@@ -210,9 +212,19 @@ class Ground:
                 except (OSError, ValueError, KeyError, StopIteration, IndexError, struct.error, lzma.LZMAError, EOFError):
                     pass  # as one that is not installed
                 return
-        water = os.path.join(self.xplane, WATER)
-        if lat < WATER_NORTH and os.path.isdir(water) and not os.path.isfile(os.path.join(water, block, name + ".shp")):
+        if lat < WATER_NORTH and self._mapped and not os.path.isfile(os.path.join(self.xplane, WATER, block, name + ".shp")):
             self.tiles[lat, lon] = SEA
+
+    @functools.cached_property
+    def _mapped(self):
+        """Is there anything in X-Plane's own map? An empty folder would make everything sea."""
+        return any(glob.iglob(os.path.join(glob.escape(self.xplane), WATER, "*", "*.shp")))
+
+    def land_at(self, lat, lon):
+        """There is an airfield there: if its tile was taken for the open sea, it is one that is not known."""
+        tile = math.floor(lat), math.floor(lon)
+        if self.tiles.get(tile) is SEA:
+            self.tiles[tile] = None
 
     def has(self, lat, lon):
         """Is the scenery there? The open sea is not."""

@@ -4,6 +4,7 @@ packages, an X-Plane and a ground made up here: real ones stay out of the reposi
 import array
 import json
 import math
+import pathlib
 import struct
 import types
 import zipfile
@@ -15,11 +16,15 @@ from test_adventure_window import answer, call, click, command, only_two_adventu
 from test_plugin_smoke import run_adventure
 from xp_gliding.adapter import adventure as adv
 from xp_gliding.adapter import adventure_card
-from xp_gliding.adapter.core import wind_layers
+from xp_gliding.adapter.aircraft import DEFAULT_GEOMETRY
+from xp_gliding.adapter.config import Settings
+from xp_gliding.adapter.core import AircraftState, Injector, wind_layers
 from xp_gliding.adapter.importer import Importer, has_task
-from xp_gliding.engine import streets
+from xp_gliding.engine import clouds as cloud_engine
+from xp_gliding.engine import daycycle, geo, streets, sun, tug
+from xp_gliding.engine import field as fields
 from xp_gliding.ssc import package, places, run, weather
-from xp_gliding.ssc.flight import IMPORT_FILE, Import, carried, choose_seed, corridor, over, tow
+from xp_gliding.ssc.flight import BASE_ZZI, IMPORT_FILE, SKY, Import, carried, choose_seed, climbed, corridor, over, tow
 
 RUNWAY = "100 14.94 23 0 0.00 0 0 0  16 47.0045 8.9985 0 0 2 0 0 0 34 47.0 9.0 52 0 2 0 0 0\n"
 PLANES = ("Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf", "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf")
@@ -257,6 +262,21 @@ def test_the_open_sea_is_told_from_scenery_that_is_not_installed(tmp_path):
     assert [ground.has(*place) for place in (here, sea, lacking, arctic)] == [True, False, False, False]
 
 
+def in_the_map(xplane, *names):
+    """X-Plane's own map with these tiles, those with land."""
+    for name in names:
+        path = xplane / "Resources" / "map data" / "water" / "+40+000" / f"{name}.shp"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+
+def test_an_empty_map_does_not_make_everything_sea(tmp_path):
+    (tmp_path / "Resources" / "map data" / "water" / "+40+000").mkdir(parents=True)
+    ground = places.Ground(str(tmp_path))
+    run(ground.load([(47.5, 9.5)]))
+    assert ground.at(47.5, 9.5) is None
+
+
 def tiles_left(xplane, *names):
     for path in xplane.rglob("*.dsf"):
         if path.name[:7] not in names:
@@ -273,6 +293,41 @@ def test_the_launch_over_ground_that_is_not_installed_is_asked_about(tmp_path, x
     assert read(path, xplane, ground="yes").ready
 
 
+def test_a_tile_with_the_airfield_on_it_is_not_the_sea(tmp_path, xplane):
+    """Astra's R1: with the tile in X-Plane's map or not, the same ground, runway and tow."""
+    tiles_left(xplane, "+47+008", "+46+008", "+46+009")
+    day = real(((0, 15, 0), (100, 15, 0), (200, 15, 180))).replace(">False<", ">True<")  # over the ground
+    path = pack(tmp_path / "a.zip", {**SHEET, "WeatherSummary": "", "DepartureExtra": ""}, {"day.wpr": day})
+    in_the_map(xplane, "+47+008", "+47+009", "+46+008", "+46+009")
+    known = read(path, xplane, ground="yes")
+    (xplane / "Resources" / "map data" / "water" / "+40+000" / "+47+009.shp").unlink()
+    item = read(path, xplane, ground="yes")
+    assert item.ready and item.data == known.data and item.notes == known.notes and any("not installed for" in note for note in item.notes)
+    assert item.ground.at(47.0, 9.0) is None and (item.adventure.runway, item.adventure.launch["tow_release_m"]) == ("34", 900.0)
+
+
+def test_with_none_of_the_ground_installed_the_pilot_decides(tmp_path, xplane):
+    tiles_left(xplane)
+    path = pack(tmp_path / "a.zip")
+    item = read(path, xplane)
+    question, = item.questions
+    assert not item.ready and not item.problems and question["key"] == "ground" and "airfield's height, 400 m" in question["text"]
+    item.answer("ground", "yes")
+    run(item.steps())
+    assert item.ready and item.adventure.launch["tow_release_m"] == 900.0
+    beside = json.loads((pathlib.Path(item.save(str(tmp_path / "mine"))) / IMPORT_FILE).read_text(encoding="utf-8"))
+    row = next(row for row in beside["weather"] if row["what"] == "Ground along the task")
+    assert "not installed" in row["read"] and row["used"].startswith("400 m") and row["how"] == weather.ESTIMATED and beside["answers"] == {"ground": "yes"}
+
+
+def test_with_no_airfield_no_ground_is_asked_about(tmp_path, xplane):
+    tiles_left(xplane)
+    apt = next(xplane.rglob("apt.dat"))
+    apt.write_text(apt.read_text().replace("47.0", "49.0"))
+    item = read(pack(tmp_path / "a.zip"), xplane, ground="yes")
+    assert not item.ready and len(item.problems) == 1 and "no airfield" in item.problems[0] and not item.questions
+
+
 def test_ground_lacking_near_the_field_is_told(tmp_path, xplane):
     tiles_left(xplane, "+47+008", "+47+009")
     item = read(pack(tmp_path / "a.zip"), xplane)
@@ -281,7 +336,7 @@ def test_ground_lacking_near_the_field_is_told(tmp_path, xplane):
 
 def test_the_sea_is_no_warning(tmp_path, xplane):
     tiles_left(xplane, "+47+008", "+47+009")
-    (xplane / "Resources" / "map data" / "water").mkdir(parents=True)
+    in_the_map(xplane, "+47+008", "+47+009")
     item = read(pack(tmp_path / "a.zip"), xplane)
     assert item.ready and not item.notes and item.adventure.launch["tow_release_m"] == 600.0
 
@@ -410,6 +465,43 @@ def test_the_sky_has_clouds_at_the_release():
     assert 100 <= seed < 106 and min(clouds) >= 1
 
 
+@pytest.mark.parametrize("hour", [9.0, 9.33, 9.5])  # all blue, some, and none
+def test_a_thermal_too_early_for_a_cloud_is_not_counted_as_one(hour):
+    """Astra's R3: in a calm morning, what is counted for the seed is what the clouds' own catalogue has."""
+    times, t0, zi = (420.0, 600.0, 840.0), hour * 3600.0, 3000.0
+    seed, counted = run(choose_seed([(s, 47.0, 9.0) for s in times], 197, t0, zi, ([0.0], [0.0], [0.0]), 1500.0, range(1, 9)))
+    config = fields.FieldConfig(seed=seed, day=197, zi_m=zi, sky=fields.sky_named(SKY), sun_min_deg=sun.SUN_MIN_DEG, depth_cycle=True, range_m=4000.0)
+    catalog = cloud_engine.CloudCatalog(config, geo.LocalFrame(47.0, 9.0), params=cloud_engine.CloudParams(keep_range_m=4000.0, range_m=4000.0))
+    there = []
+    for s in times:
+        while catalog.update(t0 + s, 47.0, 9.0):
+            pass
+        there.append(sum(1 for th in catalog.thermals()
+                         if math.hypot(th.e, th.n) <= 3000.0 and 0.15 <= (t0 + s - th.birth) / (th.death - th.birth) <= 0.75))
+    assert counted == there and (any(there) or hour == 9.0)
+
+
+def test_the_streets_are_those_the_flight_begins_with(tmp_path, xplane, monkeypatch):
+    """Astra's R4: under the clouds' base as the flight begins, 1659 m here, and not that of half an hour later, 1801 m,
+    where the wind is another."""
+    plans, consider = [], streets.Streets.consider
+
+    def noted(self, t, heights, east, north, base, *more):
+        plan = consider(self, t, heights, east, north, base, *more)
+        plans.append((t, round(base, 3), plan and plan.strength))
+        return plan
+    monkeypatch.setattr(streets.Streets, "consider", noted)
+    day = real(((0, 20, 270), (1600, 20, 270), (1700, 20, 180), (4000, 20, 180))).replace(">False<", ">True<")  # over the ground
+    path = pack(tmp_path / "a.zip", {**SHEET, "WeatherSummary": "", "SimTime": "2026-07-17T12:00:00"}, {"day.wpr": day})
+    a, looked = read(path, xplane).adventure, plans[:]
+    injector, s = Injector(Settings(a.settings()), DEFAULT_GEOMETRY), AircraftState()
+    ft, kt, deg = zip(*a.wind)
+    injector.read_streets_wind([h * 0.3048 for h in ft], kt, deg)
+    s.lat, s.lon, s.day, s.sky_t_s, s.msl_m, s.agl_m = a.lat, a.lon, a.day_of_year, 10 * 3600.0, a.msl_m, 0.0
+    injector._new_streets(s, daycycle.DayCycle(s.day))
+    assert looked[0] == plans[-1] and looked[0][1:] == (pytest.approx(1659.0, abs=1.0), 1.0)
+
+
 def test_the_sky_is_looked_for_in_the_wind_that_is_flown(tmp_path, xplane, monkeypatch):
     """A gale far above the clouds makes no streets under them, neither in flight nor in choosing the seed."""
     asked, consider = [], streets.Streets.consider
@@ -431,8 +523,26 @@ def test_the_sky_drifts_with_the_wind_the_glider_climbs_through():
         (0.0, 0.0), (pytest.approx(2160.7, abs=0.1), pytest.approx(0.0, abs=1e-6)), (pytest.approx(18520.0, abs=1.0), pytest.approx(0.0, abs=1e-6))]
     # Calm at the field and 10 kt from the west at 1000 m over it: half of that on the way up, and none of what blows over the clouds.
     aloft = over([(1312.3, 0.0, 270.0), (4593.2, 10.0, 270.0), (7000.0, 90.0, 270.0)], 400.0)
-    (up, _), (later, _) = carried(aloft, 1000.0, [1000.0 / 1.4, 1000.0 / 1.4 + 100.0])
-    assert up == pytest.approx(1000.0 / 1.4 * 5.0 * 0.514444, rel=0.01) and later - up == pytest.approx(514.0, abs=2.0)
+    towed = 36.0 + 1000.0 / 2.5  # behind the tug all the way
+    (up, _), (later, _) = carried(aloft, 1000.0, [towed, towed + 100.0], 1000.0)
+    assert up == pytest.approx(400.0 * 5.0 * 0.514444, rel=0.01) and later - up == pytest.approx(514.0, abs=2.0)
+    # Released at 300 m, the rest of the way takes longer.
+    assert carried(aloft, 1000.0, [towed], 300.0)[0][0] < 0.85 * up
+
+
+@pytest.mark.parametrize("release", [600.0, 900.0])
+def test_the_glider_is_as_high_as_our_tug_takes_it(release):
+    pilot, inputs, t = tug.TugPilot("left_circuit", (0.0, 0.0, 1.5), (0.0, 11.0, 0.0), 0.0, tow_kmh=110.0, release_m=release), tug.TugInputs(), 0.0
+    inputs.ground_u, told = 0.0, []
+    while tug.RELEASE_HEIGHT not in told and t < 600.0:
+        t += 0.05
+        inputs.started, inputs.taut = t > 2.0, pilot.phase == tug.SLACK and pilot.t_phase > 3.0
+        if pilot.speed > 20.0 or pilot.flying:
+            inputs.glider_agl_m = max(1.5, pilot.height_m - 3.0)
+        told = pilot.step(0.05, inputs)
+        if pilot.height_m > 50.0:
+            assert climbed(t, release) == pytest.approx(pilot.height_m, abs=20.0)
+    assert t < 600.0 and climbed(t + 100.0, release) == pytest.approx(release + 140.0, abs=10.0)
 
 
 def test_no_step_takes_long(tmp_path, xplane):
@@ -539,6 +649,24 @@ def test_practice_is_accepted_for_one_task(tmp_path, xplane, time):
     it.answer("pln", "b.pln")
     finish(it)
     assert not it.ready and it.item.questions[-1]["key"] == "practice" and it.item.questions[-1]["chosen"] is None
+
+
+def test_what_is_written_down_is_what_the_flight_was_made_with(tmp_path, xplane):
+    """Astra's R5: an answer about a task or a weather left behind is not in the record."""
+    it, downloads, _ = importer(tmp_path, xplane)
+    plan, wpr = made_up.plan(), made_up.wpr(cover=0)
+    pack(downloads / "a.zip", plan=plan.replace("x5000", "x5000;AAT02:30;"), others={"b.pln": plan},
+         weathers={"a.wpr": wpr.replace("N15", "W10"), "b.wpr": wpr})
+    it.look()
+    finish(it)
+    it.pick(0)
+    finish(it)
+    for answer in (("pln", "../../out.pln"), ("practice", "yes"), ("wpr", "a.wpr"), ("names", "file"), ("utc", 1.5), ("pln", "b.pln"), ("wpr", "b.wpr")):
+        it.answer(*answer)
+        finish(it)
+    assert it.ready
+    beside = json.loads((pathlib.Path(it.save()) / IMPORT_FILE).read_text(encoding="utf-8"))
+    assert beside["answers"] == {"pln": "b.pln", "wpr": "b.wpr", "utc": 1.5}
 
 
 @pytest.fixture
