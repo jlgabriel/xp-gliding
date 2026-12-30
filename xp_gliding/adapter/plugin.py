@@ -1569,7 +1569,8 @@ class PythonInterface:
     def on_write_thermals(self, commandRef, phase, refcon):
         """The thermals alive within 15 km of the aircraft to Output/xp-gliding/thermals.json, each
         where it is over the ground now, its `thermal_key` and whether a cloud spot fired it, with
-        its width and strength over Allen's (`stretch`, `gain`: a thermal with no cloud is weaker);
+        its width and strength over Allen's (`stretch`, `gain`: a thermal with no cloud is weaker), and
+        whether its cloud is drawn;
         and the cloud map's spots to xpsky-clouds.csv. For checks; logged if it fails."""
         if phase != xp.CommandBegin:
             return 1
@@ -1582,10 +1583,10 @@ class PythonInterface:
             s = self.state
             e0, n0 = injector.frame.to_enu(*injector.drift.to_air(s.lat, s.lon))
             is_spot = self.spot_test(field) or (lambda th: False)
-            found = []
+            found, drawn = [], {thermal_key(th) for th in self.clouds.planner.shown}
             for th, r in field.alive_within(e0, n0, s.sky_t_s, 15000.0):
                 lat, lon = injector.drift.to_ground(*injector.frame.to_latlon(th.e, th.n))
-                found.append({"lat": lat, "lon": lon, "key": thermal_key(th), "spot": is_spot(th),
+                found.append({"lat": lat, "lon": lon, "key": thermal_key(th), "spot": is_spot(th), "cloud": thermal_key(th) in drawn,
                               "distance_m": r, "stretch": th.stretch, "gain": th.gain,
                               "birth_s": th.birth - s.sky_t_s, "death_s": th.death - s.sky_t_s,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
@@ -1764,7 +1765,7 @@ class PythonInterface:
         else:
             self.attempt = self.briefing.attempt = Attempt(adventure)
             self.computer.lend_task(adventure.task)
-            self.computer.start_closed = True
+            self.computer.start_closed, self.computer.start_after_tow = True, adventure.on_tow
 
     def take_adventure_back(self):
         """The pilot's own settings and task again, those an adventure had lent."""

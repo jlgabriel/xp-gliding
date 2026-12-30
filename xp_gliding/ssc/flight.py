@@ -29,6 +29,7 @@ from ..engine.clouds import CloudParams, carries_cloud
 from ..engine.streets import ASPECT, Streets
 from ..engine.wind import layer_wind
 from ..nav import pln
+from ..nav.geodesy import bearing_deg, destination
 from ..nav.task import Task
 from . import places, weather
 from .package import Package, PackageError, date_and_hour, digest, plain, read_sheet
@@ -47,6 +48,10 @@ CORRIDOR_KM = (-5.0, -2.5, 0.0, 2.5, 5.0)  # the ground along the task, to each 
 TOW_S = 420.0
 CLIMB_MS = 1.4  # the glider's after the release, up to the clouds, for the wind that carries the sky
 TAKEOFF_S = 36.0  # from the start until our tug climbs as it does all the way up: the rope, the run and the first metres
+AIR_KM = 5.0  # a start in the air: so far before the start line. The glider flies some 1 km of it while it is held
+AIR_WAYS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0)  # from straight behind the line, the first with room under it
+AIR_CLEAR_M = 300.0  # over the highest ground on the way to the line
+AIR_TOW_S = 60.0  # from such a start, when the clouds are first counted
 TAIL_KT = 2  # a tailwind for the takeoff from here on is told
 LEVELS = {"1": "Beginner", "2": "Student", "3": "Experienced", "4": "Professional"}
 # Name, .acf file, payload (the ASG 29's pilot is in its empty weight).
@@ -54,13 +59,18 @@ GLIDERS = {
     "ask21": ("Schleicher ASK 21", "ASK21.acf", [90.2, 90.2]),
     "asg29ng": ("Schleicher ASG 29 (B21 NG)", "ASG29_B21_NG.acf", [0.0]),
 }
+# In the air, as measured in X-Plane for the adventures of ours: Bishop's and Omarama's.
+STEADY = {
+    "ask21": {"indicated_airspeed_kmh": 85, "pitch_deg": 5.4, "sink_ms": 1.0, "trim": 0.7},
+    "asg29ng": {"indicated_airspeed_kmh": 110, "pitch_deg": -1.9, "sink_ms": 0.9, "trim": 0.0},
+}
 TUG = {"name": "Piper PA-18 Super Cub", "path": "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf"}
 
 
 class Import:
     def __init__(self, path, xplane):
         self.path, self.xplane = path, xplane
-        self.answers = {}  # by question: "pln", "dph", "wpr", "names", "practice", "ground"; and "glider", "utc"
+        self.answers = {}  # by question: "pln", "dph", "wpr", "names", "practice", "ground", "air"; and "glider", "utc"
         self._about = {}  # what each answer was about
         self.package = None
         self.doing = "Reading the package"
@@ -131,24 +141,34 @@ class Import:
         if "field" not in self._kept or self._kept["field"][0] != (code, home.lat, home.lon):
             self._kept["field"] = (code, home.lat, home.lon), (yield from places.find_airfield(self.xplane, code, home.lat, home.lon))
         field, near = self._kept["field"][1]
+        none = ""
         if field is None:
             wanted = " ".join(filter(None, (sheet.get("DepartureName"), f"({code})" if code else "")))
-            self.problems.append(f"X-Plane has no airfield where this task begins, {wanted or 'by its place'}"
-                                 + (f". The nearest is {near.name} ({near.code}), {near.km:.0f} km away" if near else ""))
+            none = (f"X-Plane has no airfield where this task begins, {wanted or 'by its place'}"
+                    + (f". The nearest is {near.name} ({near.code}), {near.km:.0f} km away" if near else ""))
 
         self.doing = "Reading the ground"
         line = list(corridor(home, task.points))
-        at = None if field is None else (field.ends[0].lat, field.ends[0].lon)
-        around = [] if field is None else [(at[0] + n / 111.1, geo.wrap_lon_deg(at[1] + e / 111.1 / math.cos(math.radians(at[0]))))
-                                           for n in (-6.0, 6.0) for e in (-6.0, 6.0)]
+        at = (task.points[0].lat, task.points[0].lon) if field is None else (field.ends[0].lat, field.ends[0].lon)
+        reach = 6.0 if field is not None else AIR_KM + 6.0
+        around = [(at[0] + n / 111.1, geo.wrap_lon_deg(at[1] + e / 111.1 / math.cos(math.radians(at[0]))))
+                  for n in (-reach, reach) for e in (-reach, reach)]
         for n, count in self.ground.load(line + around):
             self.doing = f"Reading the ground, part {n + 1} of {count}"
             yield
-        if field is None:
-            return
-        for end in field.ends:
-            self.ground.land_at(end.lat, end.lon)
         self.doing = "Making the day"
+        air = None
+        if field is None:
+            air = yield from air_start(self.ground.at, task.zones[0])
+            if air is None:
+                self.problems.append(f"{none}. Nor can it begin in the air: X-Plane's Global Scenery is not installed round its start line")
+                return
+            self._ask("air", f"{none}. The flight can begin in the air instead, {AIR_KM:.0f} km before the start line.", [("yes", "Begin in the air")], plan.path)
+            if near is not None and len(near.code) == 4 and near.code.isalpha():
+                code = near.code  # for the clock: the one the package gives may be of its author's making
+        else:
+            for end in field.ends:
+                self.ground.land_at(end.lat, end.lon)
         mean, unknown = yield from mean_height(self.ground, line)
         if mean is None:  # there may be scenery of another kind, which is not read here
             self._ask("ground", f"X-Plane's Global Scenery is not installed for any of the ground along this task: there may be only water round the runway of "
@@ -159,6 +179,9 @@ class Import:
         if unknown:
             self.notes.append(f"X-Plane's scenery is not installed for {max(0.01, unknown):.0%} of the ground along the task: its mean height, and with it "
                               "the clouds' base and the wind, are taken from the rest.")
+        if air is not None:
+            yield from self._compose(sheet, day, sources, None, code, mean, date, hour, air)
+            return
         if not all(self.ground.has(end.lat, end.lon) for end in field.ends):  # not the sea: there is an airfield
             self._ask("ground", f"X-Plane's Global Scenery is not installed at {field.name} ({field.code}): there may be only water round its runway. "
                       "Its ground is not known here, nor what is under the tug's circuit.", [("yes", "Fly it all the same")], field.code)
@@ -218,8 +241,9 @@ class Import:
 
     # --- the flight ------------------------------------------------------------------------
 
-    def _compose(self, sheet, day, sources, field, code, mean, date, hour):
-        """mean: the height of the ground along the task, or None if nothing of it is known."""
+    def _compose(self, sheet, day, sources, field, code, mean, date, hour, air=None):
+        """mean: the height of the ground along the task, or None if nothing of it is known. air: the `AirStart` of
+        a task with no field."""
         task, points = self.task, self.task.points
         self.notes += day.notes
         ground = ["Ground along the task", "X-Plane's scenery", f"{height(field.elev_m if mean is None else mean)} on average", ESTIMATED]
@@ -227,19 +251,21 @@ class Import:
             mean = field.elev_m
             ground[1:3] = "X-Plane's scenery is not installed", f"{height(mean)}, the airfield's own height"
         wind = weather.for_x_plane(day, mean)
-        at_field = wind_in(wind, field.elev_m)
-        self.end, asked_for, why = places.choose_runway(field, sheet.get("DepartureExtra", ""), at_field)
-        end = self.end
-        tail = round(-places.headwind_kt(end, at_field))
-        if tail >= TAIL_KT:
-            why = "; ".join(filter(None, (why, f"{tail} kt of tailwind")))
-        lat, lon, elev = end.lat, end.lon, field.elev_m
-        same_code = field.code == code.upper()
+        if air is not None:
+            lat, lon, elev, launch = air.lat, air.lon, air.ground_m, self._from_the_air(air)
+            here = sheet.get("DepartureName") or task.points[0].name
+        else:
+            at_field = wind_in(wind, field.elev_m)
+            end, asked_for, why = places.choose_runway(field, sheet.get("DepartureExtra", ""), at_field)
+            tail = round(-places.headwind_kt(end, at_field))
+            if tail >= TAIL_KT:
+                why = "; ".join(filter(None, (why, f"{tail} kt of tailwind")))
+            lat, lon, elev, here = end.lat, end.lon, field.elev_m, f"{field.name} ({field.code})"
 
         month, monthday = date[0], min(date[1], MONTH_DAYS[date[0] - 1])
         day_of_year = sum(MONTH_DAYS[:month - 1]) + monthday - 1
         guess = places.utc_offset(code, lat, lon, month, monthday)
-        zone = self._answer("utc", (field.code, month, monthday))
+        zone = self._answer("utc", (code if field is None else field.code, month, monthday))
         zone = guess if zone is None else zone
         t0 = (hour - zone) * 3600.0
         cycle = daycycle.DayCycle(day_of_year)
@@ -254,15 +280,22 @@ class Import:
         if abs(base - wanted) > 150.0:
             self.notes.append(f"The package asks for {'clouds' if not day.blue else 'thermals'} up to {height(wanted)}; here, at that hour, it is {height(base)}.")
 
-        route, release = yield from tow(self.ground.at, lat, lon, end.heading, elev)
+        if air is not None:
+            release, first_count = air.msl_m - elev, AIR_TOW_S
+        else:
+            (route, release), first_count = (yield from tow(self.ground.at, lat, lon, end.heading, elev)), TOW_S
         first = int(self.digest[:6], 16) % 10000 + 1
         seed = first
         if day.wstar > 0.0 and not day.blue:
-            key = (self.digest, seed, zi, zone, end.name, wind, release)
+            key = (self.digest, seed, zi, zone, lat, lon, wind, release)
             if self._kept.get("seed", (None,))[0] != key:
-                self.doing = "Looking for a sky with clouds near the field"
-                way = [(TOW_S + extra, lat, lon) for extra in (0.0, 180.0, 420.0)]
-                self._kept["seed"] = key, (yield from choose_seed(way, day_of_year, t0, zi, over(wind, elev), base - elev, range(first, first + SEEDS), release))[0]
+                self.doing = f"Looking for a sky with clouds near the {'field' if air is None else 'start'}"
+                way = [(first_count + extra, lat, lon) for extra in (0.0, 180.0, 420.0)]
+                # The plugin's heights are over the ground under the glider, not the airfield's own: they were 15 m
+                # apart at Tobalaba, and that made streets where none had been reckoned (X-Plane, 2026-12-30).
+                under = self.ground.at(lat, lon)
+                air_over = over(wind, elev if under is None else under)
+                self._kept["seed"] = key, (yield from choose_seed(way, day_of_year, t0, zi, air_over, base - elev, range(first, first + SEEDS), release, air is None))[0]
             seed = self._kept["seed"][1]
 
         if "aircraft" not in self._kept:
@@ -275,14 +308,14 @@ class Import:
         glider, acf, payload = GLIDERS[kind]
         if kind not in gliders:
             self.problems.append(f"no glider it knows is installed: {', '.join(name for name, _, _ in GLIDERS.values())}")
-        elif not os.path.isfile(os.path.join(self.xplane, *TUG["path"].split("/"))):
+        elif air is None and not os.path.isfile(os.path.join(self.xplane, *TUG["path"].split("/"))):
             self.problems.append(f"the tug, {TUG['name']}, is not installed ({TUG['path']})")
 
         ridge, thermal = (sheet.get(k, "").lower() == "true" for k in ("SoaringRidge", "SoaringThermals"))
         low = task.zones[-1].min_m
         turns = [short(p.name) for p in points[1:-1]]
-        back = places.km_apart(lat, lon, points[-1].lat, points[-1].lon) < 5.0
-        where = ", ".join(filter(None, (f"{field.name} ({field.code})", sheet.get("Countries"))))
+        back = air is None and places.km_apart(lat, lon, points[-1].lat, points[-1].lon) < 5.0
+        where = ", ".join(filter(None, (here, sheet.get("Countries"))))
         standard = sources["weather"] is None
         about = (f"A task by {self.author}, imported from a Sim Soaring Club package. "
                  + ("The weather is a standard day of XP-Gliding's, not the package's. " if standard else
@@ -291,20 +324,27 @@ class Import:
         if words:
             about += f"The author's notes: {words}"
         limits = limits_of(task)
+        tips = [f"Cross the start line {limits[0][1]}: otherwise the start does not count."] if limits and limits[0][0] == 0 else []
+        if air is None:
+            start = {"kind": "aerotow", "airport_id": field.code, "runway": end.name, "latitude": round(lat, 5), "longitude": round(lon, 5),
+                     "elevation_msl_m": round(elev), "tug": TUG, "tow_route": route, "release_above_field_m": release}
+        else:
+            start = {"kind": "air", "latitude": round(lat, 5), "longitude": round(lon, 5), "altitude_msl_m": round(air.msl_m),
+                     "heading_true_deg": round(air.heading) % 360, **STEADY[kind]}
+            if air.too_high:
+                tips[0] = tips[0][:-1] + f", and you begin at {height(air.msl_m)}."
         self.data = {
             "format": 1, "id": slug(self.title), "revision": 1, "author": self.author, "name": self.title, "place": where[:120],
             "briefing": {
                 "about": about if len(about) <= 600 else about[:597].rstrip() + "...",
                 "goal": (f"Cross the start line{', round ' + (and_so(turns) if len(turns) <= 5 else f'the {len(turns)} turn points') if turns else ''}, and reach the finish"
                          f"{' at ' + field.name if back else ''}{' at ' + height(low) + ' or higher' if low else ''}.")[:400],
-                "tips": ([f"Cross the start line {limits[0][1]}: otherwise the start does not count."] if limits and limits[0][0] == 0 else [])
-                + [plain(remark)[:300] for remark in task.remarks][:4],
+                "tips": tips + [plain(remark)[:300] for remark in task.remarks][:4],
                 "lift": "Thermals and ridge" if ridge and thermal else "Ridge" if ridge else "Thermals",
                 "level": LEVELS.get(sheet.get("DifficultyRating", "")[:1], "Club task"),
                 "minutes": minutes(sheet)},
             "glider": {"name": glider, "path": gliders.get(kind, f"Aircraft/{acf}"), "payload_kg": payload},
-            "start": {"kind": "aerotow", "airport_id": field.code, "runway": end.name, "latitude": round(lat, 5), "longitude": round(lon, 5),
-                      "elevation_msl_m": round(elev), "tug": TUG, "tow_route": route, "release_above_field_m": release},
+            "start": start,
             "time": {"month": month, "day": monthday, "local_hour": min(23.99, round(hour, 4))},
             "weather": {"ground_msl_m": round(elev), "visibility_km": 60,
                         "wind": [{"altitude_msl_ft": round(ft), "speed_kt": kt, "from_true_deg": deg} for ft, kt, deg in wind]},
@@ -317,11 +357,24 @@ class Import:
             raise PackageError(f"it does not make a flight: {exc}") from None
         self.adventure.task = task
 
-        self._tell(day, sources, wind, mean, ground, base, zone, guess, hour, field, near_code=None if same_code else code,
-                   runway_how=READ if asked_for else INTERPRETED, runway_note=why, kind=kind, gliders=gliders, limits=limits)
+        if air is None:
+            same_code = field.code == code.upper()
+            launch = [("Field", f"{field.name} ({field.code})", READ if same_code else INTERPRETED,
+                       "" if same_code else f"the package calls it {code or 'by no code'}; found by its place, {field.km:.1f} km off"),
+                      ("Launch", f"Aerotow from runway {end.name}, {end.length_m:.0f} m long, to {height(release)} above the field",
+                       READ if asked_for else INTERPRETED, why)]
+        self._tell(day, sources, wind, mean, ground, base, zone, guess, hour, launch, kind, gliders, limits)
 
-    def _tell(self, day, sources, wind, mean, ground, base, zone, guess, hour, field, near_code, runway_how, runway_note, kind, gliders, limits):
-        a, end = self.adventure, self.end
+    def _from_the_air(self, air):
+        """What the card says of the start, and the note if it is over the line's limit."""
+        if air.too_high:
+            self.notes.append(f"The flight begins at {height(air.msl_m)}, to clear the ground on the way to the start line, which is to be crossed at "
+                              f"{height(self.task.zones[0].max_m)} or lower: come down before it.")
+        return [("Launch", f"In the air, {AIR_KM:.0f} km before the start line, at {height(air.msl_m)}, {air.msl_m - air.ground_m:.0f} m above the ground",
+                 INTERPRETED, "X-Plane has no airfield there")]
+
+    def _tell(self, day, sources, wind, mean, ground, base, zone, guess, hour, launch, kind, gliders, limits):
+        a = self.adventure
         clock = f"{int(hour):02d}:{round(hour % 1 * 60):02d}"
         at = hour * 60 + BASE_AFTER_S / 60
         by = f"{int(at // 60) % 24:02d}:{int(at % 60):02d}"
@@ -332,9 +385,8 @@ class Import:
 
         fact("Glider", a.glider, CHOICE if "glider" in self.answers else "", "" if len(gliders) > 1 else "the only one it knows that is installed",
              [[k, GLIDERS[k][0]] for k in gliders] if len(gliders) > 1 else None, "glider", kind)
-        fact("Field", f"{field.name} ({field.code})", READ if near_code is None else INTERPRETED,
-             "" if near_code is None else f"the package calls it {near_code or 'by no code'}; found by its place, {field.km:.1f} km off")
-        fact("Launch", f"Aerotow from runway {end.name}, {end.length_m:.0f} m long, to {height(a.launch['tow_release_m'])} above the field", runway_how, runway_note)
+        for row in launch:
+            fact(*row)
         fact("Task", f"{self.task.total_m / 1000.0:.1f} km: " + ", ".join(p.name for p in self.task.points), READ)
         if limits:
             names = ["Start" if k == 0 else "Finish" if k == len(self.task.points) - 1 else self.task.points[k].name for k, _ in limits]
@@ -351,7 +403,7 @@ class Import:
         if day.blue:
             fact("Clouds", "No cumulus" + (f"; the thermals reach about {height(base)} at {by}" if day.wstar > 0.0 else ""), day.blue_how)
         elif day.wstar > 0.0:
-            fact("Cloud base", f"About {height(base)} near the field at {by}", DEFAULT if day.base_how == DEFAULT else ESTIMATED)
+            fact("Cloud base", f"About {height(base)} near the {'field' if a.on_tow else 'start'} at {by}", DEFAULT if day.base_how == DEFAULT else ESTIMATED)
         else:
             fact("Clouds", "None: XP-Gliding's come with its thermals", INTERPRETED)
 
@@ -503,34 +555,78 @@ def tow(at, lat, lon, heading, elev):
     return min(top, key=top.get), 900.0 if blind or high > 600.0 else 600.0
 
 
-def climbed(s, release):
-    """The glider's height over the field s after the start: behind our tug up to the release, and from there by itself."""
+class AirStart:
+    """A start in the air. lat, lon; ground_m, msl_m: the height there of the ground and of the glider; heading: degrees true, to the
+    start line; clear_m: over the highest ground on the way; too_high: over what the line allows, for the ground's sake."""
+
+    def __init__(self, lat, lon, ground_m, msl_m, heading, clear_m):
+        self.lat, self.lon, self.ground_m, self.msl_m, self.heading, self.clear_m = lat, lon, ground_m, msl_m, heading, clear_m
+        self.too_high = False
+
+
+def air_start(at, line):
+    """Steps to the AirStart for a start line (a `Zone`), or None where its ground is not known. As high over the ground
+    as the tug would have gone, but not over the line's own limit, and pointing at it. From straight behind it, or
+    from a side if the ground is too high that way. at(lat, lon): the ground's height there, or None."""
+    best = None
+    for off in AIR_WAYS_DEG:
+        lat, lon = destination(line.lat, line.lon, line.axis + off, 1000.0 * AIR_KM)
+        heading, under = bearing_deg(lat, lon, line.lat, line.lon), []
+        for k in range(-4, 4 * round(AIR_KM) + 5):  # every 250 m, from 1 km behind the glider to 1 km past the line
+            on_way = destination(lat, lon, heading, 250.0 * k)
+            under += [at(*on_way), at(*destination(*on_way, heading + 90.0, 500.0)), at(*destination(*on_way, heading - 90.0, 500.0))]
+        yield
+        if None in under:
+            continue
+        ground = at(lat, lon)
+        msl = ground + (yield from tow(at, lat, lon, 0.0, ground))[1]
+        if line.min_m is not None:
+            msl = max(msl, line.min_m + 200.0)
+        if line.max_m is not None:
+            msl = min(msl, line.max_m - 50.0)
+        clear = msl - max(under)
+        if best is None or clear > best.clear_m:
+            best = AirStart(lat, lon, ground, msl, heading, clear)
+        if clear >= AIR_CLEAR_M:
+            break
+    if best is not None and best.clear_m < AIR_CLEAR_M:
+        best.msl_m += AIR_CLEAR_M - best.clear_m
+        best.clear_m = AIR_CLEAR_M
+        best.too_high = line.max_m is not None and best.msl_m > line.max_m
+    return best
+
+
+def climbed(s, release, towed=True):
+    """The glider's height over the field s after the start: behind our tug up to the release, and from there by itself.
+    Not towed: from that height on, a start in the air."""
+    if not towed:
+        return release + CLIMB_MS * s
     towed = tugs.CLIMB_MS * max(0.0, s - TAKEOFF_S)
     return towed if towed < release else release + CLIMB_MS * (s - TAKEOFF_S - release / tugs.CLIMB_MS)
 
 
-def carried(air, base_agl, times, release=600.0):
+def carried(air, base_agl, times, release=600.0, towed=True):
     """How far the sky has gone (m to the east, to the north) by each of these times (s after the start, upward). It goes
     with the wind at the glider, which climbs up to the clouds and stays there. air: as `over` gives it."""
     out, s, east, north = [], 0.0, 0.0, 0.0
     for time in times:
         while s < time:
             dt = min(30.0, time - s)
-            e, n = layer_wind(min(base_agl, climbed(s + dt / 2.0, release)), *air)
+            e, n = layer_wind(min(base_agl, climbed(s + dt / 2.0, release, towed)), *air)
             east, north, s = east + e * dt, north + n * dt, s + dt
         out.append((east, north))
     return out
 
 
-def choose_seed(way, day, t0, zi, air, base_agl, seeds, release=600.0):
+def choose_seed(way, day, t0, zi, air, base_agl, seeds, release=600.0, towed=True):
     """Steps to (the best of these seeds, the clouds within 3 km of each place of the way with it). way: [(s after
     the start, lat, lon)], the glider's place over the ground, the first three round the release. air: the wind, as `over`
     gives it. A thermal is born over its place in the air, which has drifted since the flight began (`carried`).
-    base_agl: the clouds' over the field, for that drift; release: the tow's. The streets are the plugin's, under the
-    base there is as the flight begins, and those born too early in the day for a cloud are none. Water is not looked
-    at, nor how long the pilot waits."""
+    base_agl: the clouds' over the field, for that drift; release: the tow's, or not towed the height the flight begins
+    at. The streets are the plugin's, under the base there is as the flight begins, and those born too early in the day
+    for a cloud are none. Water is not looked at, nor how long the pilot waits."""
     in_air = []  # the way over the air's own ground
-    for (s, lat, lon), (east, north) in zip(way, carried(air, base_agl, [s for s, _, _ in way], release)):
+    for (s, lat, lon), (east, north) in zip(way, carried(air, base_agl, [s for s, _, _ in way], release, towed)):
         in_air.append((s, lat - north / 111132.0, geo.wrap_lon_deg(lon - east / (111132.0 * math.cos(math.radians(lat))))))
     frame, best = geo.LocalFrame(way[0][1], way[0][2]), None
     params = CloudParams()

@@ -127,7 +127,8 @@ def convert(args):
     code = sheet.get("DepartureICAO", "")
     airfield, near = run(places.find_airfield(args.xplane, code, home.lat, home.lon))
     if airfield is None:
-        raise SystemExit(f"X-Plane has no airfield where the task begins ({code})" + (f"; the nearest is {near.code}, {near.km:.0f} km away" if near else ""))
+        raise SystemExit(f"X-Plane has no airfield where the task begins ({code})" + (f"; the nearest is {near.code}, {near.km:.0f} km away" if near else "")
+                         + ". The plugin's Import page can begin it in the air")
 
     ground = pictures.Ground(args.xplane)
     line = np.array(list(corridor(home, points)))

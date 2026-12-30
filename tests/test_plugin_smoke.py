@@ -5874,7 +5874,7 @@ def test_written_thermals_carry_their_key(cloud_map):
     with open(os.path.join(pi.output_folder, "thermals.json"), encoding="utf-8") as f:
         sky = json.load(f)
     keys = [tuple(th["key"]) for th in sky["thermals"]]
-    assert keys and len(set(keys)) == len(keys)
+    assert keys and len(set(keys)) == len(keys) and all(th["cloud"] in (True, False) for th in sky["thermals"])
     assert {tuple(thermal_key(th)) for th in pi.injector.field.spot_thermals()} & set(keys)
     pi.stop_radar()
 

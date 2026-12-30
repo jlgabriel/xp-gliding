@@ -23,8 +23,10 @@ from xp_gliding.adapter.importer import Importer, has_task
 from xp_gliding.engine import clouds as cloud_engine
 from xp_gliding.engine import daycycle, geo, streets, sun, tug
 from xp_gliding.engine import field as fields
+from xp_gliding.nav.geodesy import distance_m
+from xp_gliding.nav.task import Zone
 from xp_gliding.ssc import package, places, run, weather
-from xp_gliding.ssc.flight import BASE_ZZI, IMPORT_FILE, SKY, Import, carried, choose_seed, climbed, corridor, over, tow
+from xp_gliding.ssc.flight import BASE_ZZI, IMPORT_FILE, SKY, Import, air_start, carried, choose_seed, climbed, corridor, over, tow
 
 RUNWAY = "100 14.94 23 0 0.00 0 0 0  16 47.0045 8.9985 0 0 2 0 0 0 34 47.0 9.0 52 0 2 0 0 0\n"
 PLANES = ("Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf", "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf")
@@ -231,11 +233,51 @@ def test_a_code_that_is_somewhere_else_is_not_the_airfield(tmp_path, xplane):
     assert item.adventure.airport == "LSZX"
 
 
-def test_a_task_from_where_x_plane_has_nothing_says_so(tmp_path, xplane):
+def no_field(xplane):
+    """Another airfield 22 km away, and none where the task begins."""
     apt = xplane / "Global Scenery" / "Global Airports" / "Earth nav data" / "apt.dat"
     apt.write_text("1 900 0 0 YYYY Another\n" + RUNWAY.replace("47.0", "47.2"))
-    item = read(pack(tmp_path / "a.zip"), xplane)
-    assert not item.ready and "no airfield" in item.problems[0] and "YYYY" in item.problems[0]
+
+
+def test_a_task_from_where_x_plane_has_nothing_can_begin_in_the_air(tmp_path, xplane):
+    no_field(xplane)
+    xplane.joinpath(*PLANES[1].split("/")).unlink()  # no tug is needed
+    path = pack(tmp_path / "a.zip")
+    item = read(path, xplane)
+    question, = item.questions
+    assert not item.ready and not item.problems and question["key"] == "air" and "no airfield" in question["text"] and "YYYY" in question["text"]
+    item.answer("air", "yes")
+    run(item.steps())
+    a, start = item.adventure, item.task.points[0]
+    assert item.ready and not a.on_tow and distance_m(a.lat, a.lon, start.lat, start.lon) == pytest.approx(5000.0, abs=5.0)
+    assert a.lat < start.lat and a.heading in (0.0, 360.0)  # the first leg goes north
+    assert a.msl_m == 1000.0 and "600 m above the ground" in fact(item, "Launch")["text"] and a.ground_m == 400.0
+    folder = item.save(str(tmp_path / "mine"))
+    assert adv.read_adventure(folder).kind == "air"
+    assert json.loads((pathlib.Path(folder) / IMPORT_FILE).read_text(encoding="utf-8"))["answers"] == {"air": "yes"}
+
+
+def test_a_start_in_the_air_has_room_under_it_and_keeps_to_the_lines_limit():
+    def line(**limits):
+        return Zone(47.0, 9.0, 180.0, 2500.0, line=True, **limits)  # crossed northward
+    begins = run(air_start(lambda lat, lon: 400.0, line()))
+    assert (begins.msl_m, begins.clear_m, begins.too_high) == (1000.0, 600.0, False) and begins.lon == pytest.approx(9.0) and begins.heading % 360.0 == pytest.approx(0.0, abs=0.01)
+    assert run(air_start(lambda lat, lon: 400.0, line(max_m=850.0))).msl_m == 800.0
+    assert run(air_start(lambda lat, lon: 400.0, line(min_m=1500.0))).msl_m == 1700.0
+    # A hill on the straight way to the line: from a side.
+    aside = run(air_start(lambda lat, lon: 1500.0 if 46.965 < lat < 46.98 and abs(lon - 9.0) < 0.012 else 400.0, line()))
+    assert abs(aside.lon - 9.0) > 0.02 and aside.clear_m >= 300.0 and not aside.too_high
+    # A limit too near the ground: over the ground all the same, and said.
+    low = run(air_start(lambda lat, lon: 400.0, line(max_m=520.0)))
+    assert low.msl_m == 700.0 and low.too_high
+    assert run(air_start(lambda lat, lon: None, line())) is None
+
+
+def test_a_start_over_the_lines_limit_is_told(tmp_path, xplane):
+    no_field(xplane)
+    item = read(pack(tmp_path / "a.zip", plan=made_up.plan().replace("|6000x", "|1700x")), xplane, air="yes")
+    assert item.ready and item.adventure.msl_m == 700.0 and any("come down before it" in note for note in item.notes)
+    assert "you begin at 700 m" in item.adventure.tips[0]
 
 
 def test_the_ground_is_read_from_the_scenery(tmp_path):
@@ -517,6 +559,21 @@ def test_the_sky_is_looked_for_in_the_wind_that_is_flown(tmp_path, xplane, monke
     assert asked and set(asked) == {flown} == {0.0}
 
 
+def test_the_wind_is_over_the_ground_the_glider_stands_on(tmp_path, xplane, monkeypatch):
+    """Tobalaba's airfield is 648 m high and its runway 19 begins at 663: the plugin had streets that were not reckoned."""
+    for lon in (8, 9):
+        dsf(xplane / "Global Scenery" / "X-Plane 12 Global Scenery" / "Earth nav data" / "+40+000" / f"+47+{lon:03d}.dsf", lambda row, col: 430)
+        dsf(xplane / "Global Scenery" / "X-Plane 12 Global Scenery" / "Earth nav data" / "+40+000" / f"+46+{lon:03d}.dsf", lambda row, col: 430)
+    asked, consider = [], streets.Streets.consider
+
+    def noted(self, t, heights, *more):
+        asked.append(heights[-1])
+        return consider(self, t, heights, *more)
+    monkeypatch.setattr(streets.Streets, "consider", noted)
+    a = read(pack(tmp_path / "a.zip"), xplane).adventure
+    assert round(a.msl_m) == 400 and asked[0] == pytest.approx(a.wind[-1][0] * 0.3048 - 430.0, abs=0.5)
+
+
 def test_the_sky_drifts_with_the_wind_the_glider_climbs_through():
     steady = over([(0.0, 10.0, 270.0), (40000.0, 10.0, 270.0)], 400.0)
     assert carried(steady, 1800.0, [0.0, 420.0, 3600.0]) == [
@@ -543,6 +600,13 @@ def test_the_glider_is_as_high_as_our_tug_takes_it(release):
         if pilot.height_m > 50.0:
             assert climbed(t, release) == pytest.approx(pilot.height_m, abs=20.0)
     assert t < 600.0 and climbed(t + 100.0, release) == pytest.approx(release + 140.0, abs=10.0)
+
+
+def test_the_sky_drifts_from_the_first_moment_of_a_start_in_the_air():
+    assert climbed(0.0, 900.0, towed=False) == 900.0 and climbed(100.0, 900.0, towed=False) == pytest.approx(1040.0)
+    aloft = over([(1312.3, 0.0, 270.0), (4265.0, 10.0, 270.0)], 400.0)  # 10 kt from 900 m over the ground
+    assert carried(aloft, 1500.0, [100.0], 900.0, towed=False)[0][0] == pytest.approx(514.0, abs=2.0)
+    assert carried(aloft, 1500.0, [100.0], 900.0)[0][0] < 100.0
 
 
 def test_no_step_takes_long(tmp_path, xplane):
@@ -715,6 +779,25 @@ def test_from_the_list_to_the_runway_behind_the_tug(page, monkeypatch, tmp_path)
     (tmp_path / "Downloads" / "a.zip").unlink()  # it is not needed again
     own = [f for f in pi.adventures if "Output" in str(f)]
     assert len(own) == 1 and adv.read_adventure(own[0]).task is not None
+
+
+def test_from_the_list_to_a_start_in_the_air(page, monkeypatch, tmp_path):
+    pi, xp, data = page
+    no_field(tmp_path)
+    click(pi, xp, "import")
+    until_done(pi, xp)
+    click(pi, xp, "pick", n=0)
+    state = until_done(pi, xp)
+    assert [b[1] for b in state["buttons"]] == ["cancel"] and call(xp, "card")["questions"][0]["key"] == "air"
+    click(pi, xp, "answer", key="air", value="yes")
+    state = until_done(pi, xp)
+    assert [b[1] for b in state["buttons"]] == ["cancel", "save", "import_fly"]
+    click(pi, xp, "import_fly")
+    run_adventure(pi, xp, data, monkeypatch, until=2)
+    start = xp.flights[0]["lle_air_start"]
+    assert start["elevation_in_meters"] == 1000.0 and "runway_start" not in xp.flights[0]
+    c = pi.computer  # held, its start does not count yet; there is no tow to say so of, as there was in X-Plane (2026-12-30)
+    assert c.start_closed and c.values()["nav"]["role"] == "start" and "waits" not in c.values()["nav"]
 
 
 def test_saved_for_later_it_is_among_the_pilots_own(page):

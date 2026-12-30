@@ -201,7 +201,8 @@ class Computer:
         self.task = None  # nav.task.Task, or None
         self.progress = None  # nav.task.Progress of the task
         self.lent_task = None  # an adventure's task, in use for its flight and never saved (`lend_task`)
-        self.start_closed = False  # the lent task's start does not count yet: the glider is on tow
+        self.start_closed = False  # the lent task's start does not count yet: the glider is on tow, or held in the air
+        self.start_after_tow = False  # and it is a tow, for the page to say so
         self.task_rev = 0  # changes with each task loaded or cleared: the page asks for it again
         self._task_json = NO_TASK % 0
         self.tasks_rev = 0  # changes with each list of the tasks folder made
@@ -993,7 +994,7 @@ class Computer:
             nav = dict(nav, target=dict(nav["target"], **NO_PREDICTION))
         elif self.progress is None:
             self.target_index, self.target_dist_m = -2, 0.0
-        if nav is not None and self._start_waits():
+        if nav is not None and self.start_after_tow and self._start_waits():
             nav = dict(nav, waits=True)  # the page says it, or a line crossed on the tow looks missed
         ld = self.glide.ld
         self.ld = ld or 0.0
