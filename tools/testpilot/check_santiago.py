@@ -172,6 +172,8 @@ def main(shots, short):
     cessna(api)
     his = {name: api.get(G + name) for name in SETTINGS}
     chosen = choose(api, FOLDER)
+    if not chosen:
+        sys.exit("the card was never chosen: another one would be flown")
     if shots:
         screenshot(api, "card")
     check("the card chosen, nothing changed", chosen

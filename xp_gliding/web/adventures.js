@@ -127,10 +127,17 @@
       (p.rings || []).forEach(function (ring) { shape(svg, "path", Object.assign({d: path(ring.map(at), true)}, paint)); });
       if (taken) shape(svg, "path", {d: "M" + (c[0] - 8) + " " + c[1] + " l6 6 l11 -13", fill: "none", stroke: "#fff", "stroke-width": 4.5, "stroke-linecap": "round", "stroke-linejoin": "round"});
     });
+    // A name that would go over or under its point, just where the start is: to the right of the point instead.
+    function clearOfStart(c) {
+      if (!map.start) return middle;
+      var s = at(map.start.at), dx = s[0] - c[0], dy = s[1] - c[1], up = c[1] - middle[1];
+      var there = Math.hypot(dx, dy) < 60 && Math.abs(dx) < Math.abs(dy) && dy * up > 0 && Math.abs(c[0] - middle[0]) <= 0.6 * Math.abs(up);
+      return there ? [c[0] - 100, c[1]] : middle;
+    }
     map.points.forEach(function (p, i) {
       if (named[p.name]) return;
       named[p.name] = true;
-      beside(svg, p.name, points[i], middle, Math.max(20, (p.r || 0) * W + 8));
+      beside(svg, p.name, points[i], clearOfStart(points[i]), Math.max(20, (p.r || 0) * W + 8));
     });
     map.legs.forEach(function (words, i) {
       var a = points[i], b = points[i + 1];
@@ -140,7 +147,7 @@
     if (map.start) {
       var s = at(map.start.at), ahead = at(map.start.ahead), angle = Math.atan2(ahead[1] - s[1], ahead[0] - s[0]) * 180 / Math.PI + 90;
       shape(svg, "path", {d: "M0 -17 L10 11 L0 5 L-10 11 Z", transform: "translate(" + s[0] + " " + s[1] + ") rotate(" + angle + ")", fill: LINE, stroke: "#fff", "stroke-width": 3, "stroke-linejoin": "round"});
-      beside(svg, "You start here", s, [s[0] + 100, s[1]], 20);
+      beside(svg, "You start here", s, points.length ? ahead : [s[0] + 100, s[1]], 20);  // behind it: ahead is the line, with its own name
     }
     map.names.forEach(function (n) {
       var c = at(n.at);

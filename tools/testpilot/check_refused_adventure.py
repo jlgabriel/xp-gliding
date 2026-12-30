@@ -70,7 +70,9 @@ def main():
         write(nowhere=True)
         cessna(api)
         his = {name: api.get(G + name) for name in SETTINGS}
-        check("the card chosen", choose(api, OURS), api.get(G + "adventures/chosen"))
+        if not choose(api, OURS):
+            sys.exit("the card was never chosen: another one would be flown")
+        check("the card chosen", True, api.get(G + "adventures/chosen"))
         api.command("sim/operation/pause_on")
         time.sleep(1.0)
         refused(api, "the Cessna, paused", 5)

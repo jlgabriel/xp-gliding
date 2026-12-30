@@ -286,6 +286,31 @@ def test_the_wave_is_waited_for_and_its_absence_told():
     assert f.start.stage == adv.READY
 
 
+@pytest.mark.parametrize("east, north, late, stage", [
+    (0.0, 46.0, 20.0, adv.READY), (0.0, 46.0, 40.0, adv.READY), (30.0, 35.0, 40.0, adv.READY), (0.0, 15.0, 30.0, adv.READY)])
+def test_a_wind_behind_does_not_carry_it_out_of_its_place_while_the_cumulus_are_waited_for(east, north, late, stage):
+    """Astra's R2: with 30 kt behind the ASG 29 is 1500 m away at 33 s, and the cumulus were waited for up to 35."""
+    f = Flight(BISHOP.parent / "bitterwasser-the-long-way-home")
+    still, off = f.io.read, [0.0]
+
+    def moving():
+        s, t = still(), f.io.frames / 60.0
+        s.lat += (off[0] + north * t) / 111195.0
+        s.lon += east * t / (111195.0 * math.cos(math.radians(f.a.lat)))
+        return s
+    f.io.read, f.cumulus = moving, False
+    f.start.ask(f.a, f.now)
+    f.run(late)
+    f.cumulus = True
+    f.run(1.0)
+    assert f.start.stage == stage and f.io.is_paused
+    # One that X-Plane puts elsewhere is not as asked, clouds or none.
+    off[0], f.io.is_paused = 3000.0, False
+    f.start.ask(f.a, f.now)
+    f.run(50.0)
+    assert f.start.stage == adv.FAILED and "place" in f.start.problem
+
+
 def test_the_cumulus_are_waited_for_in_the_air_but_not_for_ever():
     bitterwasser = BISHOP.parent / "bitterwasser-the-long-way-home"
     f = Flight(bitterwasser)

@@ -263,7 +263,7 @@ def test_a_start_in_the_air_has_room_under_it_and_keeps_to_the_lines_limit():
     begins = run(air_start(lambda lat, lon: 400.0, line()))
     assert (begins.msl_m, begins.clear_m, begins.too_high) == (1000.0, 600.0, False) and begins.lon == pytest.approx(9.0) and begins.heading % 360.0 == pytest.approx(0.0, abs=0.01)
     assert run(air_start(lambda lat, lon: 400.0, line(max_m=850.0))).msl_m == 800.0
-    assert run(air_start(lambda lat, lon: 400.0, line(min_m=1500.0))).msl_m == 1700.0
+    assert run(air_start(lambda lat, lon: 400.0, line(min_m=1500.0))).msl_m == 1750.0
     # A hill on the straight way to the line: from a side.
     aside = run(air_start(lambda lat, lon: 1500.0 if 46.965 < lat < 46.98 and abs(lon - 9.0) < 0.012 else 400.0, line()))
     assert abs(aside.lon - 9.0) > 0.02 and aside.clear_m >= 300.0 and not aside.too_high
@@ -278,6 +278,98 @@ def test_a_start_over_the_lines_limit_is_told(tmp_path, xplane):
     item = read(pack(tmp_path / "a.zip", plan=made_up.plan().replace("|6000x", "|1700x")), xplane, air="yes")
     assert item.ready and item.adventure.msl_m == 700.0 and any("come down before it" in note for note in item.notes)
     assert "you begin at 700 m" in item.adventure.tips[0]
+
+
+def test_a_narrow_band_is_begun_inside_and_the_climb_to_it_told(tmp_path, xplane):
+    def line(low, high):
+        return Zone(47.0, 9.0, 180.0, 2500.0, line=True, min_m=low, max_m=high)
+    wide, narrow = (run(air_start(lambda lat, lon: 400.0, line(900.0, high))) for high in (2000.0, 930.0))
+    assert wide.msl_m == 1150.0 and (narrow.msl_m, narrow.too_high) == (915.0, False)
+    no_field(xplane)
+    item = read(pack(tmp_path / "a.zip", plan=made_up.plan().replace("|6000x", "|3000/2900x")), xplane, air="yes")
+    a = item.adventure
+    assert item.ready and item.task.zones[0].height(a.msl_m) is None
+    assert any("climb on the way" in note for note in item.notes) and "climb on the way" in a.tips[0]
+
+
+@pytest.mark.parametrize("named, low", [("N15", True), ("S15", False), ("N0", False)])
+def test_a_wind_from_ahead_takes_more_than_the_margin_over_a_least_height(tmp_path, xplane, named, low):
+    """Astra, 2026-12-30: 250 m are enough for the ASK 21 in calm air, not against 15 kt, where the 5 km take 315."""
+    no_field(xplane)
+    sheet = {**SHEET, "WeatherSummary": ""}
+    path = pack(tmp_path / "a.zip", sheet, {"day.wpr": made_up.wpr().replace("N15", named)}, plan=made_up.plan().replace("|6000x", "|9000/5000x"))
+    item = read(path, xplane, air="yes")
+    a = item.adventure
+    assert item.ready and a.msl_m == pytest.approx(5000 * 0.3048 + 250.0, abs=1.0) and a.heading in (0.0, 360.0)
+    assert any("climb on the way" in note and "310 m" in note for note in item.notes) == low and ("climb on the way" in a.tips[0]) == low
+
+
+def ground_is(xplane, height):
+    for path in xplane.rglob("*.dsf"):
+        dsf(path, height)
+
+
+@pytest.mark.parametrize("field", [False, True])
+def test_a_start_line_under_the_ground_from_end_to_end_is_asked_about(tmp_path, xplane, field):
+    if not field:
+        no_field(xplane)
+    path = pack(tmp_path / "a.zip", plan=made_up.plan().replace("|6000x", "|700x"))  # 213 m, and the ground is at 400
+    item = read(path, xplane, air="yes")
+    question = item.questions[-1]
+    assert not item.ready and question["key"] == "line" and "213 m" in question["text"] and "400 m" in question["text"]
+    item.answer("line", "yes")
+    run(item.steps())
+    assert item.ready and any("may never count" in tip for tip in adv.read_adventure(item.save(str(tmp_path / "mine"))).tips)
+    # Low, but with air over the ground: Rio Tejo's case, 120 m of it. Nothing more to say than to come down.
+    ground_is(xplane, lambda row, col: 93)
+    item = read(path, xplane, air="yes")
+    assert item.ready and not item.line_note and len(item.adventure.tips) == 1
+
+
+def test_where_a_start_line_can_be_crossed_is_told(tmp_path, xplane):
+    item = read(pack(tmp_path / "a.zip"), xplane)
+    line, notes = item.task.zones[0], []
+    line.max_m = 500.0
+    gate = [(off, 0.0, off) for off in (-1000.0, -500.0, 0.0, 500.0, 1000.0)]  # its longitude says where along it
+
+    def said(*grounds):
+        item.ground.at = lambda lat, lon: dict(zip((off for off, _, _ in gate), grounds))[lon]
+        item.line_note, item.notes, item.questions = "", [], []
+        item._look_at_the_line(gate)
+        notes.append(item.line_note)
+        return item.line_note, [q["key"] for q in item.questions]
+    left = "west" if 90.0 < line.axis < 270.0 else "east"  # of who crosses it: the axis points back
+    assert said(400.0, 400.0, 400.0, 470.0, 470.0) == ("", [])
+    words, asked = said(600.0, 400.0, 400.0, 400.0, 470.0)  # a gorge
+    assert "1000 m only, about its middle" in words and not asked
+    assert "500 m only" in said(600.0, 600.0, 400.0, 600.0, 600.0)[0]
+    words, asked = said(600.0, 600.0, 520.0, 600.0, 400.0)
+    assert f"1.0 km to the {left}" in words and "over the 500 m" in words and not asked
+    assert "only 20 m under" in said(400.0, 600.0, 480.0, 600.0, 600.0)[0]
+    words, asked = said(600.0, 600.0, 520.0, 470.0, 600.0)
+    assert "30 m at most" in words and f"0.5 km to the {left}" in words and not asked
+    words, asked = said(600.0, None, 520.0, 600.0, 600.0)
+    assert "not known" in words and not asked
+    assert said(600.0, 510.0, 520.0, 600.0, 600.0)[1] == ["line"]
+    line.min_m = 900.0
+    assert said(0.0, 0.0, 0.0, 0.0, 0.0)[1] == ["line"]
+
+
+def test_a_task_shorter_than_half_a_kilometre_begins_in_the_air_too(tmp_path, xplane):
+    no_field(xplane)
+    plan = made_up.plan()
+    for far, near in ((47.061, 47.001), (47.251, 47.003)):
+        plan = plan.replace(made_up.position(far, 9.0, 1312), made_up.position(near, 9.0, 1312))
+    item = read(pack(tmp_path / "a.zip", plan=plan), xplane, air="yes")
+    assert item.ready and "400 m" in dict((row[0], row[2]) for row in item.details)["Ground along the task"]
+
+
+def test_a_start_in_the_air_is_on_the_map_with_the_task(tmp_path, xplane):
+    no_field(xplane)
+    item = read(pack(tmp_path / "a.zip"), xplane, air="yes")
+    the_map = adventure_card.card(adv.read_adventure(item.save(str(tmp_path / "mine"))))["map"]
+    assert the_map["points"][0]["line"] and the_map["start"]["at"][1] > the_map["points"][0]["at"][1]  # south of the line
+    assert all(0.0 < v < 1.0 for place in (the_map["start"]["at"], the_map["start"]["ahead"]) for v in place)
 
 
 def test_the_ground_is_read_from_the_scenery(tmp_path):
@@ -401,7 +493,7 @@ def test_the_corridor_takes_the_short_way_across_180_degrees():
 
 def test_the_card_has_no_map_across_180_degrees(tmp_path):
     points = [types.SimpleNamespace(name="", lat=-18.0, lon=lon) for lon in (179.95, -179.95)]
-    a = types.SimpleNamespace(task=types.SimpleNamespace(points=points, zones=[], legs_m=[]), wind_at=lambda msl: (0.0, 0.0), msl_m=0.0)
+    a = types.SimpleNamespace(on_tow=True, task=types.SimpleNamespace(points=points, zones=[], legs_m=[]), wind_at=lambda msl: (0.0, 0.0), msl_m=0.0)
     assert adventure_card.the_map(a, str(tmp_path)) is None
 
 
@@ -410,6 +502,31 @@ def test_the_card_has_no_map_across_180_degrees(tmp_path):
     ("NZWC", -44.6, 169.3, (11, 18), 13), ("VNLK", 27.7, 86.7, (11, 21), 5.75), ("8U2", 47.9, -113.2, (7, 4), -6), ("KMEV", 39.0, -119.8, (1, 4), -8)])
 def test_the_clock_of_the_place(code, lat, lon, date, hours):
     assert places.utc_offset(code, lat, lon, *date) == hours
+
+
+@pytest.mark.parametrize("code, lon, knows", [
+    ("LSZX", 9.0, True), ("ZZZZ", 9.0, False), ("ZWSH", 76.0, True), ("NZCI", -176.5, True), ("XX01", 9.0, False), ("LS1", 9.0, False)])
+def test_a_code_tells_the_clock_only_where_it_can_be(code, lon, knows):
+    assert (places.zone_of(code, lon) is not None) == knows
+
+
+def test_the_clock_is_that_of_the_nearest_code_that_tells_it(tmp_path, xplane):
+    """Astra's R3: a field with numbers in its code, nearer, hid it, and with a made-up code of the package's the sun was China's."""
+    apt = xplane / "Global Scenery" / "Global Airports" / "Earth nav data" / "apt.dat"
+
+    def field(code, lat):
+        return f"1 1312 0 0 {code} Example\n" + RUNWAY.replace("47.0", lat)
+    path, seen = pack(tmp_path / "a.zip", {**SHEET, "DepartureICAO": "ZZZZ"}), []
+    for fields_there in (field("LSXX", "47.2"), field("XX01", "47.1") + field("LSXX", "47.2"), field("XX00", "47.0") + field("LSXX", "47.2")):
+        apt.write_text(fields_there)
+        item = read(path, xplane, air="yes")
+        clock = fact(item, "Clock")
+        seen.append((clock["text"], item.adventure.sky["zi_m"]))
+        assert item.ready and "LSXX" in clock["note"]
+    assert item.adventure.on_tow and item.adventure.airport == "XX00" and {text for text, _ in seen} == {"UTC+2"} and seen[0] == seen[1]
+    apt.write_text(field("XX01", "47.1"))
+    clock = fact(read(path, xplane, air="yes"), "Clock")
+    assert clock["text"] == "UTC+1" and "longitude" in clock["note"]
 
 
 def hill(lat, lon):

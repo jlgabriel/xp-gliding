@@ -59,7 +59,8 @@ def main(args):
     since = os.path.getsize(cs.LOG)
     cessna(api)
     his = {name: api.get(G + name) for name in cs.SETTINGS}
-    choose(api, args.folder)
+    if not choose(api, args.folder):
+        sys.exit("the card was never chosen: another one would be flown")
     if args.shots:
         screenshot(api, "card")
     paused = the_start(api, adventure.id, args.shots)

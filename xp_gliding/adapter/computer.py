@@ -796,7 +796,8 @@ class Computer:
                     self.log("Flight Computer: task cleared")
                     self._list_tasks()  # none of its rows is loaded any more
             elif self.progress is not None and self._start_waits():
-                self.log("Flight Computer: a step by hand not done, the start counts once off the tow")
+                self.log("Flight Computer: a step by hand not done, the start counts once "
+                         + ("off the tow" if self.start_after_tow else "the flight is taken over"))
             elif self.progress is not None:
                 # Asked for where the task stood on the instrument: a point taken by flying meanwhile, in
                 # this same tick even, is not followed by another.

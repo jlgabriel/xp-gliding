@@ -6,7 +6,9 @@ Usage (X-Plane running, at its main menu or in a flight; XP-Gliding installed):
 The adventure is chosen in the window and flown. On the runway the wind is held against the file's. The test pilot follows the tug
 to the release on the card, and flies on until 7 minutes after the start, when `choose_seed` first counts clouds. Told: the
 tow's height against `climbed`, how far the sky has gone against `carried`, and the clouds within 3 km of the
-runway, those the plugin draws against the seed's count. X-Plane is left paused. Prints PASS or FAIL for each.
+runway, those the plugin draws against the seed's count: the one kept when it was imported, and one made again with the
+ground, the clock and the wind of this flight. Then those the pilot has: within 3 km of the glider, and the nearest, at the
+release and at the end. X-Plane is left paused. Prints PASS or FAIL for each.
 
 Measurement tool, not part of the plugin. License: GPL-3.0-or-later.
 """
@@ -43,6 +45,28 @@ DLAT, DLON = G + "wind/dlat_deg", G + "wind/dlon_deg"
 SEEN = (CLOCK, cs.LAT, cs.LON, cs.MSL, cs.HEIGHT, cs.TOWING, cs.WX, cs.WZ, DLAT, DLON)
 COUNTED_S = 420.0  # the first count of `choose_seed`
 NEAR_M = 3000.0
+CALM_KT = 0.5  # asked for less than this, the wind has no direction
+TOW_OFF_M = 75.0  # from `climbed` on the tow: seen up to 50 m under it, 12 s of climb
+
+
+def the_sky(api, begun):
+    """The plugin's thermals now, read before another writing of the same file: (s after the start, the glider's place, them)."""
+    s, here = api.get(CLOCK) - begun, (api.get(cs.LAT), api.get(cs.LON))
+    api.command(G + "debug/write_thermals")
+    time.sleep(0.5)
+    with open(os.path.join(DEFAULT_DIR, "Output", "xp-gliding", "thermals.json"), encoding="utf-8") as f:
+        return s, here, json.load(f)["thermals"]
+
+
+def clouds_round(thermals, lat, lon):
+    """(thermals within 3 km, those with a cloud drawn, those of them grown as `choose_seed` counts, m to the nearest grown
+    at any distance or None)."""
+    frame, rows = geo.LocalFrame(lat, lon), []
+    for th in thermals:
+        grown = th["cloud"] and 0.15 <= th["birth_s"] / (th["birth_s"] - th["death_s"]) <= 0.75
+        rows.append((math.hypot(*frame.to_enu(th["lat"], th["lon"])), bool(th["cloud"]), grown))
+    near = [row for row in rows if row[0] < NEAR_M]
+    return len(near), sum(row[1] for row in near), sum(row[2] for row in near), min((row[0] for row in rows if row[2]), default=None)
 
 
 class Trace:
@@ -74,7 +98,12 @@ class Trace:
 
 def main(folder, shots):
     api, a = XPlaneWebAPI(timeout=60.0), read_adventure(folder)
-    check("the card chosen", choose(api, folder), a.name)
+    if not a.on_tow:
+        sys.exit(f"{a.name} begins in the air: this is for a tow")
+    chosen = choose(api, folder)
+    check("the card chosen", chosen, a.name)
+    if not chosen:  # another one would be flown
+        return 1
     if shots:
         screenshot(api, "card")
     if the_start(api, a.id, shots) is None:
@@ -82,20 +111,21 @@ def main(folder, shots):
     x, z = api.get(cs.WX), api.get(cs.WZ)
     blows, asked = (math.hypot(x, z) / KT_TO_MS, math.degrees(math.atan2(-x, z)) % 360.0), a.wind_at(a.msl_m)
     wanted = math.hypot(*asked) / KT_TO_MS, math.degrees(math.atan2(-asked[0], -asked[1])) % 360.0
-    check("the wind at the field", abs((blows[1] - wanted[1] + 180.0) % 360.0 - 180.0) < 15.0 and 0.4 * wanted[0] < blows[0] < 1.2 * wanted[0],
+    as_asked = blows[0] < 2.0 * CALM_KT if wanted[0] < CALM_KT else (
+        abs((blows[1] - wanted[1] + 180.0) % 360.0 - 180.0) < 15.0 and 0.4 * wanted[0] < blows[0] < 1.2 * wanted[0])
+    check("the wind at the field", as_asked,
           f"{blows[0]:.1f} kt from {blows[1]:.0f}, asked for {wanted[0]:.1f} from {wanted[1]:.0f}; runway {a.runway}, "
           f"heading {api.get(P + 'psi'):.0f}")
     ground = api.get(P + "elevation") - api.get(P + "y_agl")
     trace, line, release = Trace(3600.0 * a.hour), a.task.points[0], a.launch["tow_release_m"]
     time.sleep(1.0)
     cs.tow(api, release, (line.lat, line.lon), crosses=False)
+    at_release = the_sky(api, trace.begun)
     left = COUNTED_S - (api.get(CLOCK) - trace.begun)
     if left > 5.0:
         Pilot(api).run(95.0, left, Course(api.get(P + "psi")), settle_s=1.0, min_agl=150.0, quiet=True)
         stick_centred(api)
-    api.command(G + "debug/write_thermals")
-    clock = api.get(CLOCK) - trace.begun
-    time.sleep(0.5)
+    at_end = the_sky(api, trace.begun)
     api.command("sim/operation/pause_on")
     trace.stop()
     if shots:
@@ -112,27 +142,40 @@ def main(folder, shots):
     print("      s after the start: glider over the field / climbed; the sky gone (east, north) / carried")
     base = a.sky["zi_m"] * ssc.BASE_ZZI * daycycle.DayCycle(a.day_of_year).depth_share(a.lat, a.lon, 3600.0 * a.hour - api_zone(api) + ssc.BASE_AFTER_S)
     times = [t for t in (60.0, 120.0, 180.0, 240.0, 300.0, 360.0, 420.0) if t <= trace.rows[-1]["s"] + 1.0]
-    zero, worst = trace.rows[0], (0.0, 0.0)
+    zero, on_tow, worst = trace.rows[0], 0.0, 0.0
     for t, (east, north) in zip(times, ssc.carried(wind, base, times, release)):
         row = trace.at(t)
         gone = ((row[DLON]) * 111132.0 * math.cos(math.radians(a.lat)), row[DLAT] * 111132.0)
         apart = row[cs.MSL] - a.msl_m - ssc.climbed(t, release), math.hypot(gone[0] - east, gone[1] - north)
-        worst = max(worst[0], abs(apart[0])), max(worst[1], apart[1])
+        worst = max(worst, apart[1])
+        if t <= off["s"]:
+            on_tow = max(on_tow, abs(apart[0]))
         print(f"      {t:4.0f}: {row[cs.MSL] - a.msl_m:4.0f} / {ssc.climbed(t, release):4.0f} m; "
               f"({gone[0]:+.0f}, {gone[1]:+.0f}) / ({east:+.0f}, {north:+.0f}) m, {apart[1]:.0f} apart")
     print(f"      the sky's offset as the trace begins, {zero['s']:.0f} s: ({zero[DLON] * 111132.0 * math.cos(math.radians(a.lat)):+.0f}, {zero[DLAT] * 111132.0:+.0f}) m")
-    check("the sky where it was reckoned, to 500 m", worst[1] < 500.0, f"{worst[1]:.0f} m at most")
+    check(f"the tow as high as reckoned, to {TOW_OFF_M:.0f} m", on_tow <= TOW_OFF_M, f"{on_tow:.0f} m at most up to the release")
+    check("the sky where it was reckoned, to 500 m", worst < 500.0, f"{worst:.0f} m at most")
 
-    with open(os.path.join(DEFAULT_DIR, "Output", "xp-gliding", "thermals.json"), encoding="utf-8") as f:
-        sky = json.load(f)
-    frame = geo.LocalFrame(a.lat, a.lon)
-    near = [th for th in sky["thermals"] if math.hypot(*frame.to_enu(th["lat"], th["lon"])) < NEAR_M]
-    drawn = [th for th in near if th["cloud"]]
-    grown = [th for th in drawn if 0.15 <= th["birth_s"] / (th["birth_s"] - th["death_s"]) <= 0.75]
+    if a.sky["blue_day"] or not a.sky["thermals_enabled"]:
+        print("      no cumulus in this day: none counted")
+        return told()
+    for when, (s, here, thermals) in (("the release", at_release), ("the end", at_end)):
+        _, _, grown, nearest = clouds_round(thermals, *here)
+        print(f"      from the glider at {when}, {s:.0f} s, {here[0]:.5f} {here[1]:.5f}: {grown} clouds grown within 3 km, "
+              + ("none in the sky" if nearest is None else f"the nearest at {nearest / 1000.0:.1f} km"))
+    clock, _, thermals = at_end
+    near, drawn, grown, _ = clouds_round(thermals, a.lat, a.lon)
+    with open(os.path.join(folder, ssc.IMPORT_FILE), encoding="utf-8") as f:
+        kept = json.load(f).get("reckoned", {})  # not in one imported before 2026-12-30
+    print(f"      reckoned when imported: {kept or 'not kept'}; in this flight UTC{api_zone(api) / 3600.0:+g}, ground {ground:.1f} m")
     way = [(ssc.TOW_S + extra, a.lat, a.lon) for extra in (0.0, 180.0, 420.0)]
     _, counted = run(ssc.choose_seed(way, a.day_of_year, 3600.0 * a.hour - api_zone(api), a.sky["zi_m"], wind, base, [a.sky["seed"]], release))
-    check("clouds near the field as the seed's count", abs(len(grown) - counted[0]) <= 1, f"at {clock:.0f} s {len(near)} thermals within 3 km of the runway, "
-          f"{len(drawn)} with a cloud drawn, {len(grown)} of those grown; `choose_seed` counted {counted} for 7, 10 and 14 minutes")
+    check("clouds near the field as the seed's count", abs(grown - counted[0]) <= 1, f"at {clock:.0f} s {near} thermals within 3 km of the runway, "
+          f"{drawn} with a cloud drawn, {grown} of those grown; `choose_seed` counts {counted} for 7, 10 and 14 minutes")
+    return told()
+
+
+def told():
     print(f"{sum(results)} of {len(results)} pass; left there, paused")
     return 0 if all(results) else 1
 

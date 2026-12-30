@@ -125,7 +125,7 @@ def convert(args):
     if max(p.lon for p in (home, *points)) - min(p.lon for p in (home, *points)) > 180.0:
         raise SystemExit("the task crosses 180 degrees of longitude, which the map here cannot: import it in the plugin's window")
     code = sheet.get("DepartureICAO", "")
-    airfield, near = run(places.find_airfield(args.xplane, code, home.lat, home.lon))
+    airfield, near, timed = run(places.find_airfield(args.xplane, code, home.lat, home.lon))
     if airfield is None:
         raise SystemExit(f"X-Plane has no airfield where the task begins ({code})" + (f"; the nearest is {near.code}, {near.km:.0f} km away" if near else "")
                          + ". The plugin's Import page can begin it in the air")
@@ -144,7 +144,8 @@ def convert(args):
         if note:
             print("note:", note)
     base = meant.base_m + (mean if meant.base_over_mean else 0.0)
-    zone = args.utc_offset if args.utc_offset is not None else places.utc_offset(code, lat, lon, month, day)
+    clock_by = next((by.code for by in (airfield, timed) if by is not None and places.zone_of(by.code, lon) is not None), code)
+    zone = args.utc_offset if args.utc_offset is not None else places.utc_offset(clock_by, lat, lon, month, day)
     t0 = (hour - zone) * 3600.0
     depth = daycycle.DayCycle(day_of_year).depth_share(lat, lon, t0 + 1800.0)
     zi = min(ZI_M[1], max(ZI_M[0], round((base - elev) / BASE_ZZI / max(depth, MIN_DEPTH), -1)))

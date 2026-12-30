@@ -365,8 +365,9 @@ SHOWN_S = 0.3  # from asked to the call: time for the window to say that it is l
 HELD_FRAMES = 10  # in a row with all as asked
 PATIENCE_S = 45.0  # of running sim, for all to be as asked
 CUMULUS_S = 35.0  # and of that, for the cumulus in reach
-NEAR_M = 1500.0  # the hold flies on, some 45 m/s over the ground with a wind behind; on a runway, its
+NEAR_M = 1500.0  # the hold flies on, 46 m/s over the ground with 30 kt behind; on a runway, its
 # end is this near the place in the file, which is the airfield's
+CUMULUS_M = 1200.0  # nor are the cumulus waited for further than this: what is left is 6 s of such a flight
 HEIGHT_M = 100.0
 CLOCK_S = 120.0
 LOAD_KG = 2.0
@@ -524,9 +525,10 @@ class Start:
                            f"{a.ias_ms * 3.6:.0f} km/h"))
             if a.sky["thermals_enabled"]:
                 # Seen at Bitterwasser, 2026-12-29: the first cumulus came into view some 20 s after the pilot
-                # had the stick. Not asked for longer than CUMULUS_S: a flight can begin without them.
+                # had the stick. Not asked for longer than CUMULUS_S, nor until the glider is out of its place, which
+                # with 30 kt behind it is at 33 s: a flight can begin without them.
                 stand = bool(self.cumulus_stand())
-                checks.append(("cumulus", stand or self._ran >= CUMULUS_S, "standing" if stand else "not all standing", "standing"))
+                checks.append(("cumulus", stand or self._ran >= CUMULUS_S or away >= CUMULUS_M, "standing" if stand else "not all standing", "standing"))
         if a.sky["wave_ms"] > 0.0:
             stands = bool(self.wave_stands())
             checks.append(("wave", stands, "standing" if stands else "not standing", "standing"))

@@ -155,7 +155,8 @@ def main(shots):
     cessna(api)
     his = {name: api.get(G + name) for name in SETTINGS}
     here, clock = place(api), api.get("sim/time/local_time_sec")
-    choose(api, "bishop-first-wave")
+    if not choose(api, "bishop-first-wave"):
+        sys.exit("the card was never chosen: another one would be flown")
     if shots:
         screenshot(api, "card")
     check("the card open, the flight as it was",

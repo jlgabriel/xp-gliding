@@ -126,7 +126,9 @@ def main(args):
     if args.cessna:
         cessna(api)
         his = {name: api.get(G + name) for name in cs.SETTINGS}
-    check("the card chosen", choose(api, args.folder), a.name)
+    if not choose(api, args.folder):
+        sys.exit("the card was never chosen: another one would be flown")
+    check("the card chosen", True, a.name)
     if args.shots:
         screenshot(api, "card")
     if ready(api, a, args) and args.fly > 0.0:

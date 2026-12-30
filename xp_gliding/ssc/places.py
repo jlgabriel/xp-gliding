@@ -13,8 +13,8 @@ land. Without that map, or with an airfield on a tile it has not, a tile that is
 tiles with scenery are not in it, all of atolls and reefs, and 79 in it have none.
 
 **Clock.** X-Plane keeps each place's own time, summer time too, but only says it once the flight is
-there. Before that it is worked out here from the field's code, or its longitude: an estimate the
-pilot can change.
+there. Before that it is worked out here from the field's code, that of the nearest one whose code says it, or the
+longitude: an estimate the pilot can change.
 
 Pure Python: no `xp`, no numpy.
 """
@@ -85,8 +85,9 @@ def apt_files(xplane):
 
 
 def find_airfield(xplane, code, lat, lon):
-    """Steps to (the field or None, the nearest there is within NEAR_KM or None). By its code if it is where the
-    task has it, or else the one that is there. Only land airfields with a runway."""
+    """Steps to (the field or None, the nearest there is within NEAR_KM or None, the nearest there whose code tells the
+    time or None). By its code if it is where the task has it, or else the one that is there. Only land airfields
+    with a runway."""
     fields = {}
     for path in apt_files(xplane):
         here = {}
@@ -98,7 +99,8 @@ def find_airfield(xplane, code, lat, lon):
     same = next((f for f in near if f.code == code.upper() and f.km <= OTHER_KM), None)
     if same is None and near and near[0].km <= SAME_KM:
         same = near[0]
-    return same, near[0] if near and near[0].km <= NEAR_KM else None
+    near = [f for f in near if f.km <= NEAR_KM]
+    return same, near[0] if near else None, next((f for f in near if zone_of(f.code, lon) is not None), None)
 
 
 def _read_apt(path, code, lat, lon):
@@ -287,6 +289,7 @@ def read_elevation(path):
 
 # By the beginning of an airfield's code: (hours from UTC in winter, whose summer time). The longest wins.
 EU, US, CHILE, NZ, AU, NONE = "eu", "us", "chile", "nz", "au", None
+ZONE_OFF_H = 3.5  # a clock is not further than this from its longitude's: the west of China, 3.1 h, is the furthest here
 ZONES = {
     "EG": (0, EU), "EI": (0, EU), "LP": (0, EU), "GC": (0, EU), "BI": (0, NONE), "GM": (1, NONE),
     "EF": (2, EU), "EE": (2, EU), "EV": (2, EU), "EY": (2, EU), "LG": (2, EU), "LR": (2, EU), "LB": (2, EU), "UK": (2, EU), "LU": (2, EU),
@@ -298,14 +301,26 @@ ZONES = {
 }
 
 
-def utc_offset(code, lat, lon, month, day):
-    """Hours of the place's clock from UTC that day, as well as can be told."""
+def zone_of(code, lon):
+    """What ZONES has for a code, or None if that says nothing of a place at this longitude: numbers in it, a beginning
+    not known, or a clock too far from the sun there. A package's author may make a code up: ZZZZ is none of China's."""
     code = code.upper()
     zone = next((ZONES[code[:n]] for n in (2, 1) if len(code) == 4 and code.isalpha() and code[:n] in ZONES), None)
+    if zone is not None and abs((zone[0] - lon / 15.0 + 12.0) % 24.0 - 12.0) > ZONE_OFF_H:
+        return None
+    return zone
+
+
+def in_america(lat, lon):
+    """The 48 states and Canada, whose fields have codes of all kinds and whose clock goes by the longitude."""
+    return 24.0 < lat < 60.0 and -128.0 < lon < -60.0
+
+
+def utc_offset(code, lat, lon, month, day):
+    """Hours of the place's clock from UTC that day, as well as can be told."""
+    zone = zone_of(code, lon)
     if zone is None:
-        # 48 states and Canada, whose fields have codes of all kinds; elsewhere the longitude alone
-        america = 24.0 < lat < 60.0 and -128.0 < lon < -60.0
-        zone = (-8 + sum(lon > edge for edge in (-115.0, -101.0, -86.0, -67.5)), US) if america else (round(lon / 15.0), NONE)
+        zone = (-8 + sum(lon > edge for edge in (-115.0, -101.0, -86.0, -67.5)), US) if in_america(lat, lon) else (round(lon / 15.0), NONE)
     hours, summer = zone
     # Between the middle days of the change: a week at each end may be out.
     begin, end = {EU: ((3, 28), (10, 28)), US: ((3, 11), (11, 4)), CHILE: ((9, 5), (4, 5)), NZ: ((9, 27), (4, 4)), AU: ((10, 4), (4, 4)),

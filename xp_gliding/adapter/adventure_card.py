@@ -88,14 +88,15 @@ def the_map(a, folder):
     except (OSError, ValueError, RecursionError):  # AdventureError is a ValueError
         pass
     try:
-        return None if a.task is None else _lay_out(a, _Part(_round_the_task(a.task), ""), None)
+        return None if a.task is None else _lay_out(a, _Part(_round_the_task(a), ""), None)
     except AdventureError:  # a task across the date line, or of one place
         return None
 
 
-def _round_the_task(task):
-    """The edges of a map that holds the task, as a `map.json` gives them."""
-    lats, lons = [p.lat for p in task.points], [p.lon for p in task.points]
+def _round_the_task(a):
+    """The edges of a map that holds the task and a start in the air, as a `map.json` gives them."""
+    places = [(p.lat, p.lon) for p in a.task.points] + ([] if a.on_tow else [(a.lat, a.lon)])
+    lats, lons = zip(*places)
     cos = math.cos(math.radians((min(lats) + max(lats)) / 2.0))
     free = MARGIN * max(max(lats) - min(lats), (max(lons) - min(lons)) * cos) + 0.01
     return {"west": min(lons) - free / cos, "east": max(lons) + free / cos, "south": min(lats) - free, "north": max(lats) + free}
@@ -129,7 +130,7 @@ def _lay_out(a, said, picture):
                 drawn = {"rings": [[at(*p) for p in ring] for ring in shape["rings"]]}
             out["points"].append({"at": at(point.lat, point.lon), "name": point.name, **drawn})
         out["legs"] = [f"{m / 1000.0:.1f} km" for m in a.task.legs_m]
-    elif not a.on_tow:
+    if not a.on_tow and (a.task is None or all(0.0 < v < 1.0 for v in at(a.lat, a.lon))):  # a picture may be of the task alone
         ahead = destination(a.lat, a.lon, a.heading, 0.07 * wide_m)
         out["start"] = {"at": at(a.lat, a.lon), "ahead": at(*ahead)}
     for band in _list(said, "bands", 10):
