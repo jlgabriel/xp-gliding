@@ -7,7 +7,10 @@ millisecond each, all of it takes some 0.4 s. The packs switched on in Custom Sc
 
 **Ground.** The elevation raster of X-Plane's Global Scenery (DSF), tile by tile: a 7z archive with one LZMA
 stream, unpacked in pieces of a millisecond, 0.2 to 0.4 s a tile. It is good to some 10 m against the
-simulator's own ground.
+simulator's own ground. A tile that is not there is open sea or scenery the pilot has not installed, and the two
+are not the same: X-Plane's own map (`WATER`), installed with it whatever scenery is, has a file for each tile with
+land. Counted on 2026-12-30 with all the scenery installed: south of 73 degrees north, where that map ends, only 17
+tiles with scenery are not in it, all of atolls and reefs, and 79 in it have none.
 
 **Clock.** X-Plane keeps each place's own time, summer time too, but only says it once the flight is
 there. Before that it is worked out here from the field's code, or its longitude: an estimate the
@@ -29,6 +32,9 @@ KM_PER_DEG = 111.132
 APT = os.path.join("Earth nav data", "apt.dat")
 GLOBAL_AIRPORTS = os.path.join("Global Scenery", "Global Airports")
 SCENERY = tuple(os.path.join("Global Scenery", name) for name in ("X-Plane 12 Global Scenery", "X-Plane 12 Demo Areas"))
+WATER = os.path.join("Resources", "map data", "water")
+WATER_NORTH = 73  # from this latitude on that map has nothing
+KT_MS = 0.514444
 PIECE = 1 << 18
 PACKED_PIECE = 1 << 14
 SAME_KM = 3.0  # an airfield this near the task's is the same one under another code
@@ -146,9 +152,15 @@ def _add_runway(field, row, lat, lon):
     return True
 
 
-def choose_runway(field, asked, wind_from):
+def headwind_kt(end, wind):
+    """What a wind (m/s toward the east, toward the north) blows against a takeoff; less than 0 from behind."""
+    return -(wind[0] * math.sin(end.heading) + wind[1] * math.cos(end.heading)) / KT_MS
+
+
+def choose_runway(field, asked, wind):
     """(the end, True if it is the one asked for, what to say if not). asked: "Rwy 13", or with no number. One of the same
-    number, or within 30 degrees: a field may have been numbered anew. Else the one most into the wind."""
+    number, or within 30 degrees: a field may have been numbered anew. Else the one most into the wind at the field
+    (m/s toward the east, toward the north), and of those as good to the knot, the longest."""
     number = re.search(r"(?<!\d)(\d{1,2})([LRC]?)(?![\dA-Za-z])", asked or "")
     if number:
         wanted = number[1].zfill(2) + number[2]
@@ -162,18 +174,23 @@ def choose_runway(field, asked, wind_from):
         end = min(field.ends, key=off)
         if off(end) <= 3:
             return end, False, f"the package asks for {wanted}, which X-Plane does not have"
-    end = min(field.ends, key=lambda end: abs((math.degrees(end.heading) - wind_from + 180.0) % 360.0 - 180.0))
-    return end, False, (f"the package asks for {wanted}, which X-Plane does not have" if number else "the package names no runway") + "; the one into the wind"
+    end = max(field.ends, key=lambda end: (round(headwind_kt(end, wind)), end.length_m))
+    return end, False, ((f"the package asks for {wanted}, which X-Plane does not have" if number else "the package names no runway")
+                        + ("; the one into the wind" if round(headwind_kt(end, wind)) > 0 else "; the longest, as the wind does not decide"))
 
 
 # --- the ground -----------------------------------------------------------------------------
+
+
+SEA = "sea"  # a tile of nothing else
 
 
 class Ground:
     """Heights above sea level, by tiles of a degree that are read once (`load`)."""
 
     def __init__(self, xplane):
-        self.xplane, self.tiles = xplane, {}  # (lat, lon) of a tile: (heights from the south-west, wide, high, scale, offset) or None
+        # (lat, lon) of a tile: (heights from the south-west, wide, high, scale, offset), SEA, or None if not known
+        self.xplane, self.tiles = xplane, {}
 
     def load(self, places):
         """Steps that read the tiles of these (lat, lon); each says (tiles done, tiles in all)."""
@@ -183,22 +200,29 @@ class Ground:
                 yield n, len(wanted)
 
     def _read(self, lat, lon):
-        name = os.path.join("Earth nav data", f"{lat // 10 * 10:+03d}{lon // 10 * 10:+04d}", f"{lat:+03d}{lon:+04d}.dsf")
+        block, name = f"{lat // 10 * 10:+03d}{lon // 10 * 10:+04d}", f"{lat:+03d}{lon:+04d}"
         self.tiles[lat, lon] = None
         for scenery in SCENERY:
-            path = os.path.join(self.xplane, scenery, name)
+            path = os.path.join(self.xplane, scenery, "Earth nav data", block, name + ".dsf")
             if os.path.isfile(path):
                 try:
                     self.tiles[lat, lon] = yield from read_elevation(path)
                 except (OSError, ValueError, KeyError, StopIteration, IndexError, struct.error, lzma.LZMAError, EOFError):
                     pass  # as one that is not installed
                 return
+        water = os.path.join(self.xplane, WATER)
+        if lat < WATER_NORTH and os.path.isdir(water) and not os.path.isfile(os.path.join(water, block, name + ".shp")):
+            self.tiles[lat, lon] = SEA
+
+    def has(self, lat, lon):
+        """Is the scenery there? The open sea is not."""
+        return self.tiles.get((math.floor(lat), math.floor(lon))) not in (None, SEA)
 
     def at(self, lat, lon):
-        """The height there; None where there is no tile: the sea, or scenery not installed."""
+        """The height there, 0 on the open sea; None where it is not known: the scenery is not installed."""
         tile = self.tiles.get((math.floor(lat), math.floor(lon)))
-        if tile is None:
-            return None
+        if tile is None or tile is SEA:
+            return None if tile is None else 0.0
         z, wide, high, scale, offset = tile
         y, x = (lat - math.floor(lat)) * (high - 1), (lon - math.floor(lon)) * (wide - 1)
         a, c = min(int(y), high - 2), min(int(x), wide - 2)

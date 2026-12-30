@@ -5,6 +5,7 @@ import array
 import json
 import math
 import struct
+import types
 import zipfile
 
 import pytest
@@ -13,9 +14,12 @@ import test_ssc_to_adventure as made_up
 from test_adventure_window import answer, call, click, command, only_two_adventures, prepare, windows
 from test_plugin_smoke import run_adventure
 from xp_gliding.adapter import adventure as adv
+from xp_gliding.adapter import adventure_card
+from xp_gliding.adapter.core import wind_layers
 from xp_gliding.adapter.importer import Importer, has_task
+from xp_gliding.engine import streets
 from xp_gliding.ssc import package, places, run, weather
-from xp_gliding.ssc.flight import IMPORT_FILE, Import, choose_seed, tow
+from xp_gliding.ssc.flight import IMPORT_FILE, Import, carried, choose_seed, corridor, over, tow
 
 RUNWAY = "100 14.94 23 0 0.00 0 0 0  16 47.0045 8.9985 0 0 2 0 0 0 34 47.0 9.0 52 0 2 0 0 0\n"
 PLANES = ("Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf", "Aircraft/Laminar Research/Piper PA-18 Super Cub/PA-18-150.acf")
@@ -142,7 +146,74 @@ def test_the_layers_for_x_plane_stand_on_the_mean_ground_and_end_in_a_high_one()
     assert rows[0][0] == pytest.approx(3281, abs=1) and rows[-1] == (40000.0, 19.0, 230.0) and len(rows) == 4
 
 
+def test_a_file_with_no_weather_in_it_is_no_day(tmp_path, xplane):
+    sheet = {**SHEET, "WeatherSummary": ""}
+    item = read(pack(tmp_path / "a.zip", sheet, {"day.wpr": "<Other/>"}), xplane)
+    question, = item.questions
+    assert not item.ready and "day.wpr" in question["text"] and [v for v, _ in question["options"]] == [":standard"]
+    item = read(pack(tmp_path / "b.zip", sheet, {"day.wpr": "<Other/>", "two.wpr": made_up.wpr()}), xplane)
+    assert not item.ready and [v for v, _ in item.questions[0]["options"]] == ["two.wpr", ":standard"]
+    # One that says it all in its name is a weather, and one with no weather does not get in the way of the one named.
+    only_a_name = f"<SimBase.Document><WeatherPreset.Preset><Name>{made_up.NAME}</Name></WeatherPreset.Preset></SimBase.Document>"
+    item = read(pack(tmp_path / "c.zip", sheet, {"day.wpr": only_a_name, "two.wpr": "<Other/>"}), xplane)
+    assert item.ready and item.adventure.wind[0][1:] == (15.0, 0.0) and item.sources["weather"] == "day.wpr"
+
+
+@pytest.mark.parametrize("base", [250.0, 8000.0])
+def test_clouds_that_are_not_made_here_are_no_clear_sky(tmp_path, xplane, base):
+    day = weather.interpret(preset(base=base, cover=1.0), {})
+    assert day.blue and day.blue_how == weather.INTERPRETED and f"{base:.0f} m (cover 100%)" in day.base_read
+    assert any(f"{base:.0f} m" in note for note in day.notes)
+    item = read(pack(tmp_path / "a.zip", weathers={"day.wpr": made_up.wpr(base=base, cover=1.0)}), xplane)
+    assert item.ready and fact(item, "Clouds")["how"] == weather.INTERPRETED and any(f"{base:.0f} m" in note for note in item.notes)
+    clear = weather.interpret(preset(cover=0.0), {})
+    assert clear.blue and clear.blue_how == weather.READ and not clear.notes
+
+
 # --- the place -----------------------------------------------------------------------------------------
+
+
+def runways(*ends):
+    """A field with a runway from (0, 0) toward each of these (name, degrees, metres), and back."""
+    field = places.Airfield("X", "X", 0.0)
+    for name, deg, m in ends:
+        to = m * math.cos(math.radians(deg)) / 111132.0, m * math.sin(math.radians(deg)) / 111132.0
+        field.ends += [places.End(name, 0.0, 0.0, *to), places.End(f"back of {name}", *to, 0.0, 0.0)]
+    return field
+
+
+@pytest.mark.parametrize("layers, name, why", [
+    ([(0, 15, 0), (1312, 15, 180)], "18", "into the wind"),  # what it is up at the field, not at sea level
+    ([(0, 10, 350), (2624, 10, 10)], "36", "into the wind"),  # half way it is from the north, not from the south
+    ([(0, 0, 0)], "09", "longest"),
+    ([(0, 15, 270)], "back of 09", "into the wind"),
+])
+def test_the_runway_is_the_one_into_the_wind_at_the_field(layers, name, why):
+    field = runways(("36", 0.0, 600.0), ("18", 180.0, 600.0), ("09", 90.0, 900.0))
+    end, asked_for, said = places.choose_runway(field, "", adv.wind_in(layers, 400.0))
+    assert end.name in (name, {"18": "back of 36", "36": "back of 18"}.get(name)) and not asked_for and why in said
+
+
+def test_with_the_wind_across_the_only_runway_either_end_does():
+    end, _, why = places.choose_runway(runways(("36", 0.0, 600.0)), "", adv.wind_in([(0, 15, 90)], 0.0))
+    assert end.name in ("36", "back of 36") and "does not decide" in why
+
+
+SOUTHERLY_ALOFT = ((0, 15, 0), (300, 15, 180))
+
+
+def real(winds, **kw):
+    """A weather with layers of its own, to be kept."""
+    return made_up.wpr(winds=winds, **kw).replace(made_up.NAME, "A local day").replace(">True<", ">False<").replace("<Name>", '<MSLTemperature Value="288.15"/><Name>')
+
+
+def test_the_takeoff_is_into_the_wind_there_is_at_the_field(tmp_path, xplane):
+    day = {"day.wpr": real(SOUTHERLY_ALOFT)}
+    item = read(pack(tmp_path / "a.zip", {**SHEET, "DepartureExtra": "", "WeatherSummary": ""}, day), xplane)
+    assert item.adventure.runway == "16" and "tailwind" not in fact(item, "Launch")["note"]
+    # The one the package asks for is kept, and the wind behind it told.
+    item = read(pack(tmp_path / "b.zip", {**SHEET, "WeatherSummary": ""}, day), xplane)
+    assert item.adventure.runway == "34" and "15 kt of tailwind" in fact(item, "Launch")["note"]
 
 
 def test_an_airfield_with_another_code_is_found_by_its_place(tmp_path, xplane):
@@ -168,6 +239,73 @@ def test_the_ground_is_read_from_the_scenery(tmp_path):
     run(ground.load([(-33.5, -70.5), (-33.2, -70.9), (-20.5, -70.5)]))
     assert ground.at(-33.5, -70.5) == pytest.approx(505.0) and ground.at(-33.95, -70.95) == pytest.approx(50.5)
     assert ground.at(-20.5, -70.5) is None
+
+
+def test_the_open_sea_is_told_from_scenery_that_is_not_installed(tmp_path):
+    here, sea, lacking, arctic = (47.5, 9.5), (47.5, 8.5), (46.5, 9.5), (75.5, 9.5)
+    dsf(tmp_path / "Global Scenery" / "X-Plane 12 Global Scenery" / "Earth nav data" / "+40+000" / "+47+009.dsf", lambda row, col: 400)
+    ground = places.Ground(str(tmp_path))
+    run(ground.load([here, sea]))
+    assert ground.at(*sea) is None  # with nothing to tell by
+    for tile in ("+47+009", "+46+009"):
+        path = tmp_path / "Resources" / "map data" / "water" / "+40+000" / f"{tile}.shp"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    ground = places.Ground(str(tmp_path))
+    run(ground.load([here, sea, lacking, arctic]))
+    assert [ground.at(*place) for place in (here, sea, lacking, arctic)] == [400.0, 0.0, None, None]
+    assert [ground.has(*place) for place in (here, sea, lacking, arctic)] == [True, False, False, False]
+
+
+def tiles_left(xplane, *names):
+    for path in xplane.rglob("*.dsf"):
+        if path.name[:7] not in names:
+            path.unlink()
+
+
+def test_the_launch_over_ground_that_is_not_installed_is_asked_about(tmp_path, xplane):
+    tiles_left(xplane, "+47+008")  # one end of the runway is on it, the other on +47+009
+    path = pack(tmp_path / "a.zip")
+    item = read(path, xplane)
+    assert not item.ready and [q["key"] for q in item.questions] == ["ground"] and "LSZX" in item.questions[0]["text"]
+    assert "400 m" in dict((row[0], row[2]) for row in item.details)["Ground along the task"]  # not less for what is not known
+    assert any("not installed for" in note for note in item.notes)
+    assert read(path, xplane, ground="yes").ready
+
+
+def test_ground_lacking_near_the_field_is_told(tmp_path, xplane):
+    tiles_left(xplane, "+47+008", "+47+009")
+    item = read(pack(tmp_path / "a.zip"), xplane)
+    assert item.ready and any("tug's circuit" in note for note in item.notes) and item.adventure.launch["tow_release_m"] == 900.0
+
+
+def test_the_sea_is_no_warning(tmp_path, xplane):
+    tiles_left(xplane, "+47+008", "+47+009")
+    (xplane / "Resources" / "map data" / "water").mkdir(parents=True)
+    item = read(pack(tmp_path / "a.zip"), xplane)
+    assert item.ready and not item.notes and item.adventure.launch["tow_release_m"] == 600.0
+
+
+def test_the_tug_does_not_choose_the_side_that_is_not_known():
+    assert run(tow(lambda lat, lon: 700.0 if lon > 8.99 else None, 47.0, 9.0, 0.0, 400.0)) == ("right_circuit", 900.0)
+    assert run(tow(lambda lat, lon: 700.0 if lon < 9.01 else None, 47.0, 9.0, 0.0, 400.0)) == ("left_circuit", 900.0)
+
+
+def place(lat, lon):
+    return types.SimpleNamespace(lat=lat, lon=lon)
+
+
+def test_the_corridor_takes_the_short_way_across_180_degrees():
+    line = list(corridor(place(-18.0, 179.95), [place(-18.0, -179.95)]))
+    assert len(line) == 60 and all(179.9 < abs(lon) <= 180.0 for _, lon in line)
+    there = list(corridor(place(47.0, 9.0), [place(47.0, 9.2)]))
+    assert min(lon for _, lon in there) == pytest.approx(9.0) and max(lon for _, lon in there) == pytest.approx(9.2)
+
+
+def test_the_card_has_no_map_across_180_degrees(tmp_path):
+    points = [types.SimpleNamespace(name="", lat=-18.0, lon=lon) for lon in (179.95, -179.95)]
+    a = types.SimpleNamespace(task=types.SimpleNamespace(points=points, zones=[], legs_m=[]), wind_at=lambda msl: (0.0, 0.0), msl_m=0.0)
+    assert adventure_card.the_map(a, str(tmp_path)) is None
 
 
 @pytest.mark.parametrize("code, lat, lon, date, hours", [
@@ -268,8 +406,33 @@ def test_the_glider_can_be_chosen_when_there_are_two(tmp_path, xplane):
 
 def test_the_sky_has_clouds_at_the_release():
     way = [(420.0 + extra, 47.0, 9.0) for extra in (0.0, 180.0, 420.0)]
-    seed, clouds = run(choose_seed(way, 197, 12.5 * 3600.0, 2800.0, (0.0, 15.0, 0.0), 1800.0, range(100, 106)))
+    seed, clouds = run(choose_seed(way, 197, 12.5 * 3600.0, 2800.0, over([(0.0, 15.0, 0.0), (40000.0, 15.0, 0.0)], 400.0), 1800.0, range(100, 106)))
     assert 100 <= seed < 106 and min(clouds) >= 1
+
+
+def test_the_sky_is_looked_for_in_the_wind_that_is_flown(tmp_path, xplane, monkeypatch):
+    """A gale far above the clouds makes no streets under them, neither in flight nor in choosing the seed."""
+    asked, consider = [], streets.Streets.consider
+
+    def noted(self, t, heights, east, north, base, *more):
+        asked.append(streets.wanted(heights, east, north, base)[0])
+        return consider(self, t, heights, east, north, base, *more)
+    monkeypatch.setattr(streets.Streets, "consider", noted)
+    path = pack(tmp_path / "a.zip", {**SHEET, "WeatherSummary": ""}, {"day.wpr": real(((0, 0, 0), (4000, 0, 0), (9000, 50, 270)))})
+    a = read(path, xplane).adventure
+    ft, kt, deg = zip(*a.wind)
+    flown = streets.wanted(*wind_layers([h * 0.3048 for h in ft], kt, deg, a.msl_m), 1800.0)[0]
+    assert asked and set(asked) == {flown} == {0.0}
+
+
+def test_the_sky_drifts_with_the_wind_the_glider_climbs_through():
+    steady = over([(0.0, 10.0, 270.0), (40000.0, 10.0, 270.0)], 400.0)
+    assert carried(steady, 1800.0, [0.0, 420.0, 3600.0]) == [
+        (0.0, 0.0), (pytest.approx(2160.7, abs=0.1), pytest.approx(0.0, abs=1e-6)), (pytest.approx(18520.0, abs=1.0), pytest.approx(0.0, abs=1e-6))]
+    # Calm at the field and 10 kt from the west at 1000 m over it: half of that on the way up, and none of what blows over the clouds.
+    aloft = over([(1312.3, 0.0, 270.0), (4593.2, 10.0, 270.0), (7000.0, 90.0, 270.0)], 400.0)
+    (up, _), (later, _) = carried(aloft, 1000.0, [1000.0 / 1.4, 1000.0 / 1.4 + 100.0])
+    assert up == pytest.approx(1000.0 / 1.4 * 5.0 * 0.514444, rel=0.01) and later - up == pytest.approx(514.0, abs=2.0)
 
 
 def test_no_step_takes_long(tmp_path, xplane):
@@ -337,6 +500,45 @@ def test_an_answer_that_was_not_offered_is_not_taken(tmp_path, xplane):
     it.answer("utc", zone)
     finish(it)
     assert it.ready and "UTC+2:30" in fact(it.item, "Clock")["text"]
+
+
+def test_what_was_answered_about_a_weather_is_asked_again_about_another(tmp_path, xplane):
+    it, downloads, _ = importer(tmp_path, xplane)
+    pack(downloads / "a.zip", weathers={"a.wpr": made_up.wpr().replace("N15", "W10"), "b.wpr": made_up.wpr().replace("N15", "S25")})
+
+    def then(*answer):
+        it.answer(*answer)
+        finish(it)
+        return {q["key"]: q["chosen"] for q in it.item.questions}
+    it.look()
+    finish(it)
+    it.pick(0)
+    finish(it)
+    assert then("wpr", "a.wpr") == {"wpr": "a.wpr", "names": None}
+    assert then("names", "file") == {"wpr": "a.wpr", "names": "file"} and it.ready
+    assert then("utc", fact(it.item, "Clock")["set"]["options"][0][0])["names"] == "file" and it.ready  # nothing to do with it
+    assert then("wpr", "b.wpr") == {"wpr": "b.wpr", "names": None} and not it.ready
+    assert then("names", "file")["names"] == "file" and it.item.adventure.wind[0][1:] == (25.0, 180.0)
+
+
+@pytest.mark.parametrize("time", ["04:00", "02:30"])  # with the same rules it is another task all the same
+def test_practice_is_accepted_for_one_task(tmp_path, xplane, time):
+    ng = xplane / "Aircraft" / "ASG29_B21_NG.acf"
+    ng.touch()
+    it, downloads, _ = importer(tmp_path, xplane)
+    plan = made_up.plan().replace("x5000", "x5000;AAT02:30;")
+    pack(downloads / "a.zip", plan=plan, others={"b.pln": plan.replace("02:30", time)})
+    it.look()
+    finish(it)
+    it.pick(0)
+    finish(it)
+    for answer in (("pln", "../../out.pln"), ("practice", "yes"), ("glider", "asg29ng")):
+        it.answer(*answer)
+        finish(it)
+    assert it.ready  # the glider does not change the task
+    it.answer("pln", "b.pln")
+    finish(it)
+    assert not it.ready and it.item.questions[-1]["key"] == "practice" and it.item.questions[-1]["chosen"] is None
 
 
 @pytest.fixture

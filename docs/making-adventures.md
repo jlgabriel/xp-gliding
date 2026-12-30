@@ -53,14 +53,16 @@ The Sim Soaring Club's tasks come as a package, a `.zip` or `.dphx` file with th
 
 It stays in *My Adventures*, and the package is not needed again. The package itself is never changed or moved.
 
-You can choose the glider, the ASK 21 or the ASG29 B21 NG if you have both, and correct the field's clock from UTC if the one estimated is wrong. Where the package leaves something open, the card asks: which weather, if the one it names is not there; which to follow, if its sheet and its weather say different things. With no weather it can be flown on a standard day of the plugin's, and the card says so.
+You can choose the glider, the ASK 21 or the ASG29 B21 NG if you have both, and correct the field's clock from UTC if the one estimated is wrong. Where the package leaves something open, the card asks: which weather, if the one it names is not there or has nothing to read; which to follow, if its sheet and its weather say different things. With no weather it can be flown on a standard day of the plugin's, and the card says so. If you then choose another task or weather, what you answered about the one before is asked again.
 
 What is not taken as it is:
 
 - **The wind.** Most of these presets are tuned for MSFS and are no real atmosphere: 25 kt at the ground and 1 kt at 1900 m where the name says *N15*. They are told by their 60 °C at sea level. The wind flown is then the one in the name, the same at every height, or 0.6 of the lowest layer if the name has none. A weather that is a real one keeps its layers.
 - **The thermals.** *T8-12* is taken as cores of 8 to 12 kt. The variometer shows less, as the glider circles beside the core and sinks through the air.
-- **The clouds.** The base of the lowest layer, half an hour after the start. A package that counts it above the ground is taken above the mean ground along the task. A weather with no clouds makes a day with thermals and no cumulus.
+- **The clouds.** The base of the lowest layer, half an hour after the start. A package that counts it above the ground is taken above the mean ground along the task. A weather with no clouds makes a day with thermals and no cumulus. So does one with clouds only under 300 m or over 5000 m, which the plugin does not make, and the card says where they were.
 - **The airfield.** By its place, when X-Plane knows it by another code. If X-Plane has none there, the card says which is the nearest, and the task cannot be flown.
+- **The runway.** The one the package asks for, and the card says how much tailwind it has, from 2 kt on. If it asks for none, the one most into the wind at the airfield's height.
+- **The ground.** From X-Plane's Global Scenery. Where part of it is not installed the card says so, and it asks before a launch from an airfield without it, as there may be only water round the runway.
 - **The rules of a task with assigned areas or a minimum time** are not flown. The card says so, and it can be flown as practice.
 
 Beside `flight.json` the folder has `import.json`, a record of what was read and decided. The flight does not use it.

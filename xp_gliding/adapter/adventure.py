@@ -189,15 +189,7 @@ class Adventure:
 
     def wind_at(self, msl_m):
         """(m/s toward the east, toward the north) asked for at a height."""
-        ft = msl_m * FT_PER_M
-        layers = [(alt, *_toward(kt, deg)) for alt, kt, deg in self.wind]
-        if ft <= layers[0][0]:
-            return layers[0][1:]
-        for low, high in zip(layers, layers[1:]):
-            if ft <= high[0]:
-                k = (ft - low[0]) / (high[0] - low[0])
-                return low[1] + k * (high[1] - low[1]), low[2] + k * (high[2] - low[2])
-        return layers[-1][1:]
+        return wind_in(self.wind, msl_m)
 
     def init(self):
         """The flight as X-Plane's Flight Initialization API takes it."""
@@ -239,6 +231,19 @@ def _aircraft(part):
     if parts[0] != "Aircraft" or ".." in parts or not path.endswith(".acf") or "\\" in path or ":" in path:
         raise AdventureError(f"{part.name}.path has to be an .acf file under Aircraft/, written with /")
     return path
+
+
+def wind_in(layers, msl_m):
+    """(m/s toward the east, toward the north) at a height, in layers of (altitude ft, kt, degrees it comes from), upward."""
+    ft = msl_m * FT_PER_M
+    layers = [(alt, *_toward(kt, deg)) for alt, kt, deg in layers]
+    if ft <= layers[0][0]:
+        return layers[0][1:]
+    for low, high in zip(layers, layers[1:]):
+        if ft <= high[0]:
+            k = (ft - low[0]) / (high[0] - low[0])
+            return low[1] + k * (high[1] - low[1]), low[2] + k * (high[2] - low[2])
+    return layers[-1][1:]
 
 
 def _toward(speed_kt, from_deg):

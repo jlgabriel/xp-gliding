@@ -9,8 +9,8 @@ and the one with a real wind has not (December 2026).
   the share the named ones have. Any other weather keeps its layers.
 - **Thermals.** "T8-12" is taken as cores of 8 to 12 kt. Measured offline on 2026-12-28, the median core of our
   thermals at 0.4 of their depth is 2.5 kt for each m/s of w*. It is not what a variometer shows.
-- **Cloud base.** The lowest layer with clouds and its base over 300 m; above the mean ground or above sea
-  level, as the file says of itself.
+- **Cloud base.** The lowest layer with clouds and its base from 300 to 5000 m; above the mean ground or above sea
+  level, as the file says of itself. With clouds only out of there the day has no cumulus, and the pilot is told.
 
 Each value has where it comes from: READ, INTERPRETED, ESTIMATED, DEFAULT or CHOICE (the pilot's).
 
@@ -19,7 +19,7 @@ Pure Python: no `xp`.
 
 import re
 
-from .package import xml
+from .package import PackageError, xml
 
 READ, INTERPRETED, ESTIMATED, DEFAULT, CHOICE = "Read", "Interpreted", "Estimated", "Default", "Pilot choice"
 TUNED_C = 50.0  # no place on Earth is so hot at sea level: the club's presets say 60
@@ -54,6 +54,8 @@ class Preset:
             if m is not None and cover is not None]
         self.not_taken = [f"{what} ({_value(root, tag):.2g})" for tag, what in
                           (("Precipitations", "rain"), ("ThunderstormIntensity", "thunderstorms")) if (_value(root, tag) or 0.0) > 0.0]
+        # Some weather is in it: a layer of wind or of clouds, or else a name that says the wind or the thermals.
+        self.says = bool(self.layers or self.clouds) or said(self.name) != (None, None)
 
     @property
     def tuned(self):
@@ -68,6 +70,14 @@ def _value(element, tag):
     except (TypeError, ValueError):
         return None
     return value if value is not None and abs(value) < 1e9 else None
+
+
+def says_nothing(part):
+    """This file of a package can be read, and has no weather in it. One that is damaged is told of when it is used."""
+    try:
+        return not Preset(part.data, part.name).says
+    except PackageError:
+        return False
 
 
 def said(text):
@@ -89,14 +99,15 @@ def sheet_says(sheet):
 class Day:
     """What the weather is taken for. layers: [(m, kt, from)], one alone being the same at every height;
     core: (least, most) kt or None; wstar: m/s, 0 with no thermals; blue: no cumulus; base_m: the clouds'
-    base; base_over_mean, over_mean: it, and the layers, are above the mean ground, not above the sea.
+    base; base_over_mean, over_mean: it, and the layers, are above the mean ground, not above the sea; blue_how:
+    READ if it says the sky is clear, INTERPRETED if it has clouds that are not made here.
     *_how: where each comes from, *_read: what was read; notes: for the pilot."""
 
     def __init__(self):
         self.layers, self.wind_how, self.wind_read = [(0.0, 0.0, 0.0)], DEFAULT, "nothing"
         self.core, self.wstar, self.wstar_how, self.core_read = None, DEFAULT_WSTAR, DEFAULT, "nothing"
         self.base_m, self.base_how, self.base_read = DEFAULT_BASE_M, DEFAULT, "nothing"
-        self.base_over_mean, self.over_mean, self.blue, self.notes = True, True, False, []
+        self.base_over_mean, self.over_mean, self.blue, self.blue_how, self.notes = True, True, False, READ, []
 
 
 def standard_day():
@@ -173,13 +184,18 @@ def _the_base(day, preset):
         if others:
             day.base_read += "; the lowest layer over 300 m"
             day.notes.append(f"The package's weather has {others} more cloud layer{'s' if others > 1 else ''}, not made here.")
-    elif preset.clouds:  # it says that the sky is clear
+    elif preset.clouds:  # it says that the sky is clear, or has only clouds that are not made here
         day.blue = True
+        beyond = sorted(layer for layer in preset.clouds if layer[1] > 0.0)
+        there = "no clouds"
+        if beyond:
+            day.blue_how = INTERPRETED
+            there = "clouds only at " + " and ".join(f"{m:.0f} m (cover {cover:.0%})" for m, cover in beyond) + f" {over}"
+            day.notes.append(f"The package's weather has {there}. XP-Gliding makes them from {BASES_M[0]:.0f} to {BASES_M[1]:.0f} m: this day has no cumulus.")
+        day.base_read = there
         if usable:
             day.base_m, day.base_how, day.base_over_mean = usable[0][0], ESTIMATED, preset.over_mean
-            day.base_read = f"no clouds; an empty layer at {usable[0][0]:.0f} m {over}"
-        else:
-            day.base_read = "no clouds"
+            day.base_read += f"; an empty layer at {usable[0][0]:.0f} m {over}"
     else:
         day.base_read = "no cloud layers"
 
@@ -189,7 +205,7 @@ def cores(core):
 
 
 def for_x_plane(day, mean_m):
-    """The wind as a `flight.json` has it: [(ft MSL, kt, from)] upward, 13 at most with one on top."""
+    """The wind as a `flight.json` has it, rounded too: [(ft MSL, kt, from)] upward, 13 at most with one on top."""
     if len(day.layers) == 1:
         rows = [(0.0, *day.layers[0][1:])]
     else:
@@ -200,4 +216,5 @@ def for_x_plane(day, mean_m):
     if len(rows) >= MOST_LAYERS:  # the lowest, the highest, and as many as may be between
         last = MOST_LAYERS - 2
         rows = [rows[round(i * (len(rows) - 1) / last)] for i in range(last + 1)]
+    rows = [(ft, min(200.0, round(kt, 1)), round(deg, 1)) for ft, kt, deg in rows]
     return rows + [(TOP_FT, *rows[-1][1:])]

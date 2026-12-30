@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image
 
 import make_adventure_pictures as pictures  # beside this file; it puts the repository on the path
-from xp_gliding.adapter.adventure import FILE, MONTH_DAYS, read_adventure
+from xp_gliding.adapter.adventure import FILE, MONTH_DAYS, read_adventure, wind_in
 from xp_gliding.engine import daycycle
 from xp_gliding.engine import field as fields
 from xp_gliding.nav import glide, pln
@@ -33,8 +33,8 @@ from xp_gliding.nav.polar import ASG29_B21_NG, ASK21_LAMINAR
 from xp_gliding.nav.task import Task
 from xp_gliding.ssc import package as packages
 from xp_gliding.ssc import places, run, weather
-from xp_gliding.ssc.flight import (BASE_ZZI, GLIDERS, LEVELS, MIN_DEPTH, SKY, TOW_S, TUG, ZI_M, and_so, choose_seed, corridor, height,
-                                   installed, minutes, short, slug, tow, wants_flaps)
+from xp_gliding.ssc.flight import (BASE_ZZI, GLIDERS, LEVELS, MIN_DEPTH, SKY, TAIL_KT, TOW_S, TUG, ZI_M, and_so, choose_seed, corridor, height,
+                                   installed, minutes, over, short, slug, tow, wants_flaps)
 
 FT = 0.3048
 MAX_COVER = 30_000_000  # bytes
@@ -58,7 +58,8 @@ class Package(packages.Package):
             raise packages.PackageError("no sheet (.dph) in it")
         self.plan = self.plans[0].data
         self.sheet = packages.read_sheet(self.sheets[0].data)
-        parts = self.named_weather(self.sheet) or self.weathers
+        good = [part for part in self.weathers if not weather.says_nothing(part)]
+        parts = [part for part in self.named_weather(self.sheet) if part in good] or good
         self.day = weather.interpret(weather.Preset(parts[0].data, parts[0].name), self.sheet) if parts else weather.standard_day()
         self.path = path
 
@@ -121,6 +122,8 @@ def convert(args):
     month, day = date
     day_of_year = sum(MONTH_DAYS[:month - 1]) + min(day, MONTH_DAYS[month - 1]) - 1
     home = found.tasks[0].takeoff or points[0]
+    if max(p.lon for p in (home, *points)) - min(p.lon for p in (home, *points)) > 180.0:
+        raise SystemExit("the task crosses 180 degrees of longitude, which the map here cannot: import it in the plugin's window")
     code = sheet.get("DepartureICAO", "")
     airfield, near = run(places.find_airfield(args.xplane, code, home.lat, home.lon))
     if airfield is None:
@@ -130,11 +133,13 @@ def convert(args):
     line = np.array(list(corridor(home, points)))
     mean = float(ground.at(line[:, 0], line[:, 1]).mean())
     wind = weather.for_x_plane(meant, mean)
-    end, _, why = places.choose_runway(airfield, sheet.get("DepartureExtra", ""), wind[0][2])
+    at_field = wind_in(wind, airfield.elev_m)
+    end, _, why = places.choose_runway(airfield, sheet.get("DepartureExtra", ""), at_field)
     icao, name, lat, lon, heading, elev = airfield.code, end.name, end.lat, end.lon, end.heading, airfield.elev_m
     edges = pictures.round_the_task([(p.lat, p.lon) for p in points] + [(lat, lon)])
     wstar = meant.wstar or weather.DEFAULT_WSTAR
-    for note in (why, *meant.notes):
+    tail = -places.headwind_kt(end, at_field)
+    for note in (why, f"{tail:.0f} kt of tailwind on runway {end.name}" if tail >= TAIL_KT else "", *meant.notes):
         if note:
             print("note:", note)
     base = meant.base_m + (mean if meant.base_over_mean else 0.0)
@@ -154,8 +159,12 @@ def convert(args):
     route, release = run(tow(lambda a, b: float(ground.at(a, b).ravel()[0]), lat, lon, heading, elev))
     seed = args.seed
     if not seed:
-        seed, clouds = run(choose_seed(the_way(task, lat, lon), day_of_year, t0, zi, wind[-1], base - elev, range(1, args.seeds + 1)))
+        seed, clouds = run(choose_seed(the_way(task, lat, lon), day_of_year, t0, zi, over(wind, elev), base - elev, range(1, args.seeds + 1)))
         print(f"seed {seed} of {args.seeds}: clouds within 3 km at the release {clouds[:3]}, then every 5 km {clouds[3:]}")
+
+    # The wind of the flight in a word: half way up to the clouds.
+    toward_e, toward_n = wind_in(wind, (elev + base) / 2.0)
+    knots, wind_from = math.hypot(toward_e, toward_n) / KT, math.degrees(math.atan2(-toward_e, -toward_n)) % 360.0
 
     # The last leg: what height at the last point brings the glider to the finish, MacCready 1.
     last, finish = points[-2], points[-1]
@@ -163,7 +172,7 @@ def convert(args):
     arrive = max((low or 0.0) + 100.0, elev + 300.0)
     near = task.zones[-2].r1 or 500.0  # the zone counts from its edge
     leg = max(1000.0, task.legs_m[-1] - near)
-    need = glide.arrival(polar, 1.0, None, [(leg, course(last, finish))], wind[-1][2], wind[-1][1] * KT, mass, 1.1).spent_m[-1]
+    need = glide.arrival(polar, 1.0, None, [(leg, course(last, finish))], wind_from, knots * KT, mass, 1.1).spent_m[-1]
     leave = arrive + need
     print(f"home from the edge of {last.name}: {leave:.0f} m, to arrive at {arrive:.0f}")
     # The clouds there when the glider comes: the day's level by then. Only one right over a summit is raised
@@ -178,7 +187,6 @@ def convert(args):
     nearly = not direct and leave <= level + NEARLY_M
     print(f"clouds over {last.name} near {level:.0f} m; the straight way home clears the ground by {clear:.0f} m")
 
-    knots, wind_from = wind[-1][1:]
     turns = [short(p.name) for p in points[1:-1]]
     field_name = sheet.get("DepartureName") or icao
     back = distance_m(lat, lon, finish.lat, finish.lon) < 5000.0
@@ -221,7 +229,7 @@ def convert(args):
                   "elevation_msl_m": round(elev), "tug": TUG, "tow_route": route, "release_above_field_m": release},
         "time": {"month": month, "day": day, "local_hour": round(hour, 2)},
         "weather": {"ground_msl_m": round(elev), "visibility_km": 60,
-                    "wind": [{"altitude_msl_ft": round(ft), "speed_kt": round(kt, 1), "from_true_deg": round(deg, 1)} for ft, kt, deg in wind]},
+                    "wind": [{"altitude_msl_ft": round(ft), "speed_kt": kt, "from_true_deg": deg} for ft, kt, deg in wind]},
         "sky": {"seed": seed, "wstar_ms": wstar, "zi_m": zi, "sky": SKY, "streets_enabled": True,
                 "thermals_enabled": meant.wstar > 0.0, "blue_day": meant.blue},
         "task": {"file": "task.pln"}}

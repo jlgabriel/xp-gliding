@@ -144,6 +144,23 @@ def test_one_that_cannot_be_made_leaves_the_one_there_whole(made, monkeypatch):
     assert adv.read_adventure(folder).minutes == 75 and (folder / "mine.jpg").read_bytes() == b"mine"
 
 
+def test_a_task_across_180_degrees_is_refused_before_anything_is_made(made):
+    args, folder = made
+    before, args.again = written(folder), True
+    with zipfile.ZipFile(args.package) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    east, west = position(47.251, 9.0, 1312), position(47.251, -179.5, 1312)
+    text = parts["../../out.pln"].decode()
+    assert east in text
+    parts["../../out.pln"] = text.replace(east, west).replace(position(47.0, 9.0, 1312), position(47.0, 179.5, 1312)).encode()
+    with zipfile.ZipFile(args.package, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    with pytest.raises(SystemExit, match="180 degrees"):
+        ssc.convert(args)
+    assert written(folder) == before
+
+
 def test_an_adventure_there_is_not_written_over_unasked(made):
     args, folder = made
     (folder / "flight.json").write_text(json.dumps({"mine": 1}))

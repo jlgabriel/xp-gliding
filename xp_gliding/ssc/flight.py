@@ -4,7 +4,8 @@
 far as it can go: `questions` are what only the pilot can say, `problems` what keeps it from being flown, and
 with neither there is `adventure`, checked by the plugin's own rules. The preview is drawn from that same
 adventure, so that what is seen is what is flown. After an `answer` the steps are done again; what was read
-(the airfield, the ground) is kept.
+(the airfield, the ground) is kept. An answer is to a question about something: with another task, sheet or
+weather chosen, what was answered about the one before is asked again.
 
 `save` writes the folder whole beside the others, and only then gives it its name: a folder half made is never
 in the catalogue. No adventure there is ever written over. The author's plan goes in byte for byte, and beside it
@@ -20,12 +21,13 @@ import re
 import tempfile
 import unicodedata
 
-from ..adapter.adventure import FILE, FT_PER_M, MONTH_DAYS, Adventure, AdventureError, read_adventure
+from ..adapter.adventure import FILE, FT_PER_M, MONTH_DAYS, Adventure, AdventureError, read_adventure, wind_in
 from ..engine import daycycle, geo, sun
 from ..engine import field as fields
 from ..engine import tug as tugs
 from ..engine.clouds import CloudParams, carries_cloud
 from ..engine.streets import ASPECT, Streets
+from ..engine.wind import layer_wind
 from ..nav import pln
 from ..nav.task import Task
 from . import places, weather
@@ -41,9 +43,10 @@ MIN_DEPTH = 0.3  # under it the sun is too low to work the depth out from
 BASE_AFTER_S = 1800.0  # the clouds' base is the package's half an hour after the start
 STANDARD = ":standard"  # for the weather: none of the package's
 SEEDS = 20
-KT_MS = 0.514444
 CORRIDOR_KM = (-5.0, -2.5, 0.0, 2.5, 5.0)  # the ground along the task, to each side of it
 TOW_S = 420.0
+CLIMB_MS = 1.4  # the glider's, on the tow and after it up to the clouds, for the wind that carries the sky
+TAIL_KT = 2  # a tailwind for the takeoff from here on is told
 LEVELS = {"1": "Beginner", "2": "Student", "3": "Experienced", "4": "Professional"}
 # Name, .acf file, payload (the ASG 29's pilot is in its empty weight).
 GLIDERS = {
@@ -56,7 +59,8 @@ TUG = {"name": "Piper PA-18 Super Cub", "path": "Aircraft/Laminar Research/Piper
 class Import:
     def __init__(self, path, xplane):
         self.path, self.xplane = path, xplane
-        self.answers = {}  # by question: "pln", "dph", "wpr", "names", "practice"; and "glider", "utc"
+        self.answers = {}  # by question: "pln", "dph", "wpr", "names", "practice", "ground"; and "glider", "utc"
+        self._about = {}  # what each answer was about
         self.package = None
         self.doing = "Reading the package"
         self.ground = places.Ground(xplane)
@@ -75,6 +79,13 @@ class Import:
 
     def answer(self, key, value):
         self.answers[key] = value
+        self._about.pop(key, None)
+
+    def _answer(self, key, about):
+        """The answer to this question if it was given about the same thing; if not, it is forgotten."""
+        if key in self.answers and self._about.setdefault(key, about) != about:
+            del self.answers[key], self._about[key]
+        return self.answers.get(key)
 
     # --- the work --------------------------------------------------------------------------
 
@@ -103,7 +114,7 @@ class Import:
         self.notes += found.notes
         aat = [plain(remark)[:300] for remark in plan_task.remarks]
         if aat:
-            self._ask("practice", "This task has rules that are not flown here: " + " ".join(aat), [("yes", "Fly it as practice")])
+            self._ask("practice", "This task has rules that are not flown here: " + " ".join(aat), [("yes", "Fly it as practice")], plan.path)
 
         date, hour = date_and_hour(sheet)
         if date is None or hour is None:
@@ -126,27 +137,38 @@ class Import:
 
         self.doing = "Reading the ground"
         line = list(corridor(home, task.points))
-        around = [] if field is None else [(field.ends[0].lat + n / 111.1, field.ends[0].lon + e / 111.1 / math.cos(math.radians(field.ends[0].lat)))
+        at = None if field is None else (field.ends[0].lat, field.ends[0].lon)
+        around = [] if field is None else [(at[0] + n / 111.1, geo.wrap_lon_deg(at[1] + e / 111.1 / math.cos(math.radians(at[0]))))
                                            for n in (-6.0, 6.0) for e in (-6.0, 6.0)]
         for n, count in self.ground.load(line + around):
             self.doing = f"Reading the ground, part {n + 1} of {count}"
             yield
         self.doing = "Making the day"
-        mean = yield from mean_height(self.ground, line)
+        mean, unknown = yield from mean_height(self.ground, line)
         if mean is None:
             self.problems.append("X-Plane's scenery for this part of the world is not installed")
-        if field is not None and mean is not None:
-            yield from self._compose(sheet, day, sources, field, code, mean, date, hour)
+        if field is None or mean is None:
+            return
+        if unknown:
+            self.notes.append(f"X-Plane's scenery is not installed for {max(0.01, unknown):.0%} of the ground along the task: its mean height, and with it "
+                              "the clouds' base and the wind, are taken from the rest.")
+        if not all(self.ground.has(end.lat, end.lon) for end in field.ends):  # not the sea: there is an airfield
+            self._ask("ground", f"X-Plane's Global Scenery is not installed at {field.name} ({field.code}): there may be only water round its runway. "
+                      "Its ground is not known here, nor what is under the tug's circuit.", [("yes", "Fly it all the same")], field.code)
+        elif any(self.ground.at(*place) is None for place in around):
+            self.notes.append("X-Plane's scenery is not installed for all the ground near the field: what is under the tug's circuit is not known.")
+        yield from self._compose(sheet, day, sources, field, code, mean, date, hour)
 
     def _one_of(self, key, words, parts):
         """The part to use, asked for if there is more than one. None until it is chosen."""
         if len(parts) == 1:
             return parts[0]
-        self._ask(key, words, [(part.path, part.path) for part in parts])
-        return next((part for part in parts if part.path == self.answers.get(key)), None)
+        chosen = self._ask(key, words, [(part.path, part.path) for part in parts])
+        return next((part for part in parts if part.path == chosen), None)
 
-    def _ask(self, key, words, options):
-        given = self.answers.get(key)
+    def _ask(self, key, words, options, *about):
+        """The answer, None without one. about: what the question is about, besides its words and options."""
+        given = self._answer(key, (words, options, about))
         chosen = given if given in [value for value, _ in options] else None
         self.questions.append({"key": key, "text": words, "options": options, "chosen": chosen})
         return chosen
@@ -154,16 +176,20 @@ class Import:
     def _weather(self, sheet, plan, paper):
         """(the Day or None if there is something to ask first, the names of the files used)."""
         package, wanted = self.package, sheet.get("WeatherFilename", "")
+        empty = [part for part in package.weathers if weather.says_nothing(part)]
+        usable = [part for part in package.weathers if part not in empty]
         named = package.named_weather(sheet)
-        parts = named or package.weathers
+        parts = [part for part in named if part in usable]
         sources = {"task": plan.path, "sheet": paper.path, "weather": None}
-        if len(parts) == 1 and (named or not wanted):
-            part = parts[0]
+        if len(parts) == 1 or not wanted and len(usable) == 1:
+            part = (parts or usable)[0]
         else:
-            words = ("There is no weather in the package." if not parts else
+            words = (f"There is no weather to be read in {', '.join(part.name for part in empty)}." if empty and (named or not usable) and not parts else
+                     "There is no weather in the package." if not usable else
                      "The weather the sheet names is not in the package. Which one?" if wanted and not named else
                      "The package has more than one weather. Which one?")
-            chosen = self._ask("wpr", words, [(part.path, part.path) for part in parts] + [(STANDARD, "Use a standard day")])
+            parts = parts or usable
+            chosen = self._ask("wpr", words, [(part.path, part.path) for part in parts] + [(STANDARD, "Use a standard day")], paper.path, wanted)
             part = next((part for part in parts if part.path == chosen), None)
             if chosen is None:
                 return None, sources
@@ -178,7 +204,7 @@ class Import:
             (wind, core), words = differ
             follow = self._ask("names", "The package's sheet and its weather file do not say the same. Which one?",
                                [("sheet", f"The sheet: {words}{_meant(wind, core)}"),
-                                ("file", f"The weather file: {preset.name}{_meant(*weather.said(preset.name))}")])
+                                ("file", f"The weather file: {preset.name}{_meant(*weather.said(preset.name))}")], paper.path, part.path)
             if follow is None:
                 return None, sources
         return weather.interpret(preset, sheet, follow), sources
@@ -189,15 +215,20 @@ class Import:
         task, points = self.task, self.task.points
         self.notes += day.notes
         wind = weather.for_x_plane(day, mean)
-        self.end, asked_for, why = places.choose_runway(field, sheet.get("DepartureExtra", ""), wind[0][2])
+        at_field = wind_in(wind, field.elev_m)
+        self.end, asked_for, why = places.choose_runway(field, sheet.get("DepartureExtra", ""), at_field)
         end = self.end
+        tail = round(-places.headwind_kt(end, at_field))
+        if tail >= TAIL_KT:
+            why = "; ".join(filter(None, (why, f"{tail} kt of tailwind")))
         lat, lon, elev = end.lat, end.lon, field.elev_m
         same_code = field.code == code.upper()
 
         month, monthday = date[0], min(date[1], MONTH_DAYS[date[0] - 1])
         day_of_year = sum(MONTH_DAYS[:month - 1]) + monthday - 1
         guess = places.utc_offset(code, lat, lon, month, monthday)
-        zone = self.answers.get("utc", guess)
+        zone = self._answer("utc", (field.code, month, monthday))
+        zone = guess if zone is None else zone
         t0 = (hour - zone) * 3600.0
         cycle = daycycle.DayCycle(day_of_year)
         depth = cycle.depth_share(lat, lon, t0 + BASE_AFTER_S)
@@ -215,11 +246,11 @@ class Import:
         first = int(self.digest[:6], 16) % 10000 + 1
         seed = first
         if day.wstar > 0.0 and not day.blue:
-            key = (self.digest, seed, zi, zone, end.name, wind[0])
+            key = (self.digest, seed, zi, zone, end.name, wind)
             if self._kept.get("seed", (None,))[0] != key:
                 self.doing = "Looking for a sky with clouds near the field"
                 way = [(TOW_S + extra, lat, lon) for extra in (0.0, 180.0, 420.0)]
-                self._kept["seed"] = key, (yield from choose_seed(way, day_of_year, t0, zi, wind[-1], base - elev, range(first, first + SEEDS)))[0]
+                self._kept["seed"] = key, (yield from choose_seed(way, day_of_year, t0, zi, over(wind, elev), base - elev, range(first, first + SEEDS)))[0]
             seed = self._kept["seed"][1]
 
         if "aircraft" not in self._kept:
@@ -264,7 +295,7 @@ class Import:
                       "elevation_msl_m": round(elev), "tug": TUG, "tow_route": route, "release_above_field_m": release},
             "time": {"month": month, "day": monthday, "local_hour": min(23.99, round(hour, 4))},
             "weather": {"ground_msl_m": round(elev), "visibility_km": 60,
-                        "wind": [{"altitude_msl_ft": round(ft), "speed_kt": min(200.0, round(kt, 1)), "from_true_deg": round(deg, 1)} for ft, kt, deg in wind]},
+                        "wind": [{"altitude_msl_ft": round(ft), "speed_kt": kt, "from_true_deg": deg} for ft, kt, deg in wind]},
             "sky": {"seed": seed, "wstar_ms": day.wstar or DEFAULT_WSTAR, "zi_m": zi, "sky": SKY, "streets_enabled": True,
                     "thermals_enabled": day.wstar > 0.0, "blue_day": day.blue},
             "task": {"file": "task.pln"}}
@@ -306,7 +337,7 @@ class Import:
                     and day.wstar * weather.KT_PER_WSTAR <= day.core[1] + 0.01 else f"Cores of about {day.wstar * weather.KT_PER_WSTAR:.0f} kt")
         fact("Thermals", thermals, day.wstar_how)
         if day.blue:
-            fact("Clouds", "No cumulus" + (f"; the thermals reach about {height(base)} at {by}" if day.wstar > 0.0 else ""), READ)
+            fact("Clouds", "No cumulus" + (f"; the thermals reach about {height(base)} at {by}" if day.wstar > 0.0 else ""), day.blue_how)
         elif day.wstar > 0.0:
             fact("Cloud base", f"About {height(base)} near the field at {by}", DEFAULT if day.base_how == DEFAULT else ESTIMATED)
         else:
@@ -402,7 +433,7 @@ def corridor(home, points):
     lat, lon = home.lat, home.lon
     for p in points:
         cos = math.cos(math.radians(lat))
-        north, east = (p.lat - lat) * places.KM_PER_DEG, (p.lon - lon) * places.KM_PER_DEG * cos
+        north, east = (p.lat - lat) * places.KM_PER_DEG, geo.wrap_lon_deg(p.lon - lon) * places.KM_PER_DEG * cos
         km = math.hypot(north, east)
         if km < 0.5:
             continue
@@ -410,65 +441,86 @@ def corridor(home, points):
             along = k / round(km) if round(km) else 0.0
             for off in CORRIDOR_KM:
                 yield (lat + (north * along - east / km * off) / places.KM_PER_DEG,
-                       lon + (east * along + north / km * off) / (places.KM_PER_DEG * cos))
+                       geo.wrap_lon_deg(lon + (east * along + north / km * off) / (places.KM_PER_DEG * cos)))
         lat, lon = p.lat, p.lon
 
 
 def mean_height(ground, line):
-    """Steps to the mean height of these places, the sea at 0; None if no tile of them is there."""
-    total = count = 0
-    known = False
+    """Steps to (the mean height of those of these places that are known, the sea at 0, or None with none; the share
+    of them that is not known)."""
+    total = known = 0
     for n, (lat, lon) in enumerate(line):
         h = ground.at(lat, lon)
-        known |= h is not None
-        total, count = total + (h or 0.0), count + 1
+        if h is not None:
+            total, known = total + h, known + 1
         if n % 200 == 199:
             yield
-    return total / count if known else None
+    return total / known if known else None, 1.0 - known / len(line) if line else 0.0
+
+
+def over(wind, elev):
+    """A flight's layers of wind as the engine takes them: (heights above elev, m/s toward the east, toward the north)."""
+    heights = [ft / FT_PER_M for ft, _, _ in wind]
+    east, north = zip(*(wind_in(wind, msl) for msl in heights))
+    return [msl - elev for msl in heights], east, north
 
 
 def tow(at, lat, lon, heading, elev):
-    """Steps to (route, release above the field): the circuit over the lower ground; higher among mountains.
-    at(lat, lon): the ground's height there, or None."""
+    """Steps to (route, release above the field): the circuit over the lower ground, one that is all known before one
+    that is not; higher among mountains, or if there may be some. at(lat, lon): the ground's height there, or None."""
     def there(along, right, course):
         north = along * math.cos(course) - right * math.sin(course)
         east = along * math.sin(course) + right * math.cos(course)
-        h = at(lat + north / 111132.0, lon + east / (111132.0 * math.cos(math.radians(lat))))
-        return 0.0 if h is None else h
+        return at(lat + north / 111132.0, geo.wrap_lon_deg(lon + east / (111132.0 * math.cos(math.radians(lat)))))
     top = {}
     for route in ("left_circuit", "right_circuit"):
         ways = [(0.0, 0.0), *tugs.ROUTES[route][0]]
-        top[route] = max(there(p[0] + k / 39.0 * (q[0] - p[0]), p[1] + k / 39.0 * (q[1] - p[1]), heading)
-                         for p, q in zip(ways, ways[1:]) for k in range(40))
+        under = [there(p[0] + k / 39.0 * (q[0] - p[0]), p[1] + k / 39.0 * (q[1] - p[1]), heading)
+                 for p, q in zip(ways, ways[1:]) for k in range(40)]
+        top[route] = None in under, max((h for h in under if h is not None), default=elev)
         yield
-    high = 0.0
+    high, blind = 0.0, False
     side = [-5000.0 + 10000.0 / 39.0 * k for k in range(40)]
     for north in side:
-        high = max(high, max(there(north, east, 0.0) for east in side) - elev)
+        under = [there(north, east, 0.0) for east in side]
+        blind |= None in under
+        high = max(high, max((h for h in under if h is not None), default=elev) - elev)
         yield
-    return min(top, key=top.get), 900.0 if high > 600.0 else 600.0
+    return min(top, key=top.get), 900.0 if blind or high > 600.0 else 600.0
 
 
-def choose_seed(way, day, t0, zi, wind, base_agl, seeds):
+def carried(air, base_agl, times):
+    """How far the sky has gone (m to the east, to the north) by each of these times (s after the start, upward). It goes
+    with the wind at the glider, which climbs up to the clouds and stays there. air: as `over` gives it."""
+    out, s, east, north = [], 0.0, 0.0, 0.0
+    for time in times:
+        while s < time:
+            dt = min(30.0, time - s)
+            e, n = layer_wind(min(base_agl, CLIMB_MS * (s + dt / 2.0)), *air)
+            east, north, s = east + e * dt, north + n * dt, s + dt
+        out.append((east, north))
+    return out
+
+
+def choose_seed(way, day, t0, zi, air, base_agl, seeds):
     """Steps to (the best of these seeds, the clouds within 3 km of each place of the way with it). way: [(s after
-    the start, lat, lon)], the glider's place over the ground, the first three round the release. A thermal is born over its
-    place in the air, which has drifted since the flight began. The streets are the plugin's. Water is not looked
-    at, nor how long the pilot waits."""
-    speed, course = wind[1] * KT_MS, math.radians(wind[2])
-    toward_e, toward_n = -speed * math.sin(course), -speed * math.cos(course)
+    the start, lat, lon)], the glider's place over the ground, the first three round the release. air: the wind, as `over`
+    gives it. A thermal is born over its place in the air, which has drifted since the flight began (`carried`).
+    The streets are the plugin's. Water is not looked at, nor how long the pilot waits."""
+    in_air = []  # the way over the air's own ground
+    for (s, lat, lon), (east, north) in zip(way, carried(air, base_agl, [s for s, _, _ in way])):
+        in_air.append((s, lat - north / 111132.0, geo.wrap_lon_deg(lon - east / (111132.0 * math.cos(math.radians(lat))))))
     frame, best = geo.LocalFrame(way[0][1], way[0][2]), None
     params = CloudParams()
     for seed in seeds:
         streets = Streets(seed, day)
-        streets.consider(t0, [0.0, 10000.0], [toward_e] * 2, [toward_n] * 2, base_agl, ASPECT * zi, way[0][1])
+        streets.consider(t0, *air, base_agl, ASPECT * zi, way[0][1])
         field = fields.ThermalField(fields.FieldConfig(
             streets=streets, seed=seed, day=day, zi_m=zi, sky=fields.sky_named(SKY), sun_min_deg=sun.SUN_MIN_DEG, depth_cycle=True,
             range_m=4000.0), frame)
         near = []
-        for s, lat, lon in way:
+        for s, air_lat, air_lon in in_air:
             t = t0 + s
-            air_lat = lat - toward_n * s / 111132.0
-            air_lon = lon - toward_e * s / (111132.0 * math.cos(math.radians(lat)))
             field.queue_build(t, air_lat, air_lon)
             while field.building:
                 field.build_some(0.001)
