@@ -61,7 +61,7 @@ X-Plane's wind when it is firm enough: `Injector.streets_update` reads it from X
 few seconds. A change of wind is for the thermals yet to be born. In the first `STREETS_SETTLE_S` of
 a sky a large one makes the sky again instead: X-Plane's weather can arrive some seconds after the
 flight, and the streets would then take half an hour to form. The clouds go and come back with it.
-Sunny slopes (`engine/slopes.py`, setting `slopes_enabled`, off by default, on trial): on a blue day in
+Sunny slopes (`engine/slopes.py`, setting `slopes_enabled`, off by default): on a blue day in
 the hills some of the thermals come from the slopes in the sun. Their ground is read all at once when a
 flight begins, before there is a sky to fly, and after that a little a frame (`Injector.read_ground`). Where
 the air has been is noted every frame (`Injector.track`), whether they are on or not, so that a sky

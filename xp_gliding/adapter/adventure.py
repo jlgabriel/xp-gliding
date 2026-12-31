@@ -50,6 +50,10 @@ from ..nav.task import Task
 from .config import DEFAULTS, setting_ok
 
 FORMAT = 1
+# The plugin's own, from the first to fly to the hardest, by folder; any other after them, by name.
+ORDER = ("santiago-first-triangle", "bishop-first-wave", "bariloche-the-lens-over-the-lake", "bariloche-when-the-lens-is-gone",
+         "vitacura-the-blue-foothills", "saint-auban-three-equal-sides", "bitterwasser-the-long-way-home",
+         "minden-the-return-ticket", "omarama-the-next-band")
 FILE = "flight.json"
 MAX_BYTES = 200_000
 KT_TO_MS = 0.514444
@@ -98,10 +102,14 @@ class Adventure:
         self.lift = brief.text("lift", 60)
         self.level = brief.text("level", 60)
         self.minutes = int(brief.number("minutes", 1, 1440))
+        self.oxygen = brief.data.get("oxygen", False)  # the pilot is told to turn it on while the flight waits
+        if not isinstance(self.oxygen, bool):
+            raise AdventureError("briefing.oxygen has to be true or false")
 
         glider = top.part("glider")
         self.glider = glider.text("name", 80)
         self.acf = _aircraft(glider)
+        self.glider_from = glider.text("from", 160) if "from" in glider.data else ""  # where a pilot without it gets it
         self.payload_kg = glider.numbers("payload_kg", STATIONS, 0.0, 1000.0)
         self.water_kg = glider.number("water_kg", 0.0, 1000.0) if "water_kg" in glider.data else 0.0
 
@@ -228,7 +236,7 @@ def _aircraft(part):
     """The `path` of an aircraft in X-Plane's folder, never one outside it."""
     path = part.text("path", 300)
     parts = path.split("/")
-    if parts[0] != "Aircraft" or ".." in parts or not path.endswith(".acf") or "\\" in path or ":" in path:
+    if parts[0] != "Aircraft" or ".." in parts or not path.lower().endswith(".acf") or "\\" in path or ":" in path:
         raise AdventureError(f"{part.name}.path has to be an .acf file under Aircraft/, written with /")
     return path
 
@@ -341,20 +349,78 @@ def _read_task(adventure, path):
 
 
 def find_adventures(folder):
-    """The adventures' folders in a folder, by name."""
+    """The adventures' folders in a folder: those of ORDER first, the others by name."""
     try:
-        names = sorted(os.listdir(folder))
+        names = sorted(os.listdir(folder), key=lambda name: (ORDER.index(name) if name in ORDER else len(ORDER), name))
     except OSError:
         return []
     return [path for path in (os.path.join(folder, name) for name in names) if os.path.isfile(os.path.join(path, FILE))]
 
 
+DEEPEST = 10  # folders under one another, from Aircraft/
+PARTS = frozenset(("objects", "liveries", "plugins", "sounds", "fmod", "airfoils", "cockpit", "cockpit_3d", "weapons", "textures", "documentation", "manuals"))
+
+
+def installed(xplane, acfs):
+    """Steps to these aircraft's paths from X-Plane's folder, wherever the pilot has them, or None for each.
+    Laminar's own first, then the one in the fewest folders, by name. An aircraft's own folders of parts are not looked
+    into. A link is followed once, and never to a folder it is in, or two of them would multiply at each level."""
+    level, found = [os.path.join(xplane, "Aircraft")], {acf.lower(): [] for acf in acfs}
+    linked = set()
+    for _ in range(DEEPEST):
+        if not level:
+            break
+        deeper = []
+        for folder in level:
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.is_dir():
+                            if entry.name.lower() in PARTS:
+                                continue
+                            if entry.is_symlink() or entry.is_junction():
+                                to = os.path.normcase(os.path.realpath(entry.path))
+                                here = os.path.normcase(os.path.realpath(folder))
+                                if to in linked or here == to or here.startswith(os.path.join(to, "")):
+                                    continue
+                                linked.add(to)
+                            deeper.append(entry.path)
+                        elif entry.name.lower() in found:
+                            found[entry.name.lower()].append(os.path.relpath(entry.path, xplane).replace("\\", "/"))
+            except OSError:
+                pass
+            yield
+        level = deeper
+    return [min(found[acf.lower()], key=lambda path: ("/laminar research/" not in path.lower(), path.count("/"), path.lower()), default=None) for acf in acfs]
+
+
+def look_for_aircraft(adventure, xplane_folder, known):
+    """An aircraft that is not where the file says is looked for by its name, as an add-on works in any folder under
+    Aircraft/ and each pilot has them in another. known: {file name: path or None} of those looked for already."""
+    for key in ("acf", "tug_acf") if adventure.on_tow else ("acf",):
+        acf = getattr(adventure, key)
+        if os.path.isfile(os.path.join(xplane_folder, *acf.split("/"))):
+            continue
+        name = acf.rsplit("/", 1)[-1].lower()
+        if name not in known:
+            steps = installed(xplane_folder, [name])
+            while True:
+                try:
+                    next(steps)
+                except StopIteration as done:
+                    known[name] = done.value[0]
+                    break
+        if known[name] is not None:
+            setattr(adventure, key, known[name])
+
+
 def missing(adventure, xplane_folder):
     """What the adventure needs that is not installed, for the pilot, or None."""
-    needed = [(adventure.glider, adventure.acf)] + ([(adventure.tug, adventure.tug_acf)] if adventure.on_tow else [])
-    for name, acf in needed:
+    needed = [(adventure.glider, adventure.acf, adventure.glider_from)] + (
+        [(adventure.tug, adventure.tug_acf, "")] if adventure.on_tow else [])
+    for name, acf, where in needed:
         if not os.path.isfile(os.path.join(xplane_folder, *acf.split("/"))):
-            return f"{name} is not installed ({acf})"
+            return f"{name} is not installed ({where or acf})"
     return None
 
 

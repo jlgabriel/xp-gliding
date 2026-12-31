@@ -14,12 +14,13 @@
       "Once loaded and still paused, turn on Oxygen for the pilot in the XP-Gliding menu: you start at 3200 m (10,500 ft).",
       "Fly The Lens over the Lake first, and remember what lay under the climb.",
       "If Training markers is ticked in the XP-Gliding menu, untick it: it would show you the band.",
-      "Fly on at 80 to 85 km/h. When the vario rises, turn the nose well into the wind.",
+      "Fly on at 80 to 85 km/h. The first sign may be only that the sink stops. Follow the band from there to where it is stronger, the nose well into the wind, and make your turns into it.",
       "Strong sink is a sign too: you are upwind of the climb, or have gone through it."
     ],
     "lift": "Mountain wave",
     "level": "Advanced",
-    "minutes": 30
+    "minutes": 30,
+    "oxygen": true
   },
   "glider": {
     "name": "Schleicher ASK 21",

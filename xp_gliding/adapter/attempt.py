@@ -84,8 +84,10 @@ class Attempt:
         if self.crashed and not self.released:
             return ("The flight ended in a crash.",)
         if not self.released:
-            return ("On the tow. The start counts once you have released." if self.on_tow else
-                    "Ready on the runway. Release the wheel brake when you are ready: the tug waits for you.",)
+            if self.on_tow:
+                return ("On the tow. The start counts once you have released.",)
+            return ("Ready on the runway. Release the wheel brake when you are ready: the tug waits for you.",) + (
+                ("First turn on Oxygen for the pilot, in the XP-Gliding menu.",) if self.adventure.oxygen else ())
         lines = []
         if p is None or not p.started:
             at = "" if points[0].name.lower().startswith("start") else f" at {points[0].name}"

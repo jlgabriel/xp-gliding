@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import pathlib
+import sys
 import types
 
 import pytest
@@ -100,9 +101,14 @@ def test_the_task_beside_the_file_is_checked_too(santiago, tmp_path):
         read()
 
 
-def test_the_adventures_in_a_folder_by_name(tmp_path):
+def test_the_adventures_in_a_folder_from_the_first_to_fly(tmp_path):
     assert adv.find_adventures(tmp_path / "not there") == []
-    assert [pathlib.Path(p).name for p in adv.find_adventures(BISHOP.parent)] == [f.name for f in FOLDERS]
+    assert [pathlib.Path(p).name for p in adv.find_adventures(BISHOP.parent)] == list(adv.ORDER)  # none is missing in it
+    assert sorted(adv.ORDER) == [f.name for f in FOLDERS]
+    for name in ("b", "a", "bishop-first-wave"):  # the pilot's own, by name
+        (tmp_path / name).mkdir()
+        (tmp_path / name / adv.FILE).write_text("{}")
+    assert [pathlib.Path(p).name for p in adv.find_adventures(tmp_path)] == ["bishop-first-wave", "a", "b"]
 
 
 def test_what_the_file_does_not_say_is_the_plugins_default(data):
@@ -141,6 +147,7 @@ def test_the_wind_between_two_layers(data):
     (("sky", "sky"), "nowhere", "sky.sky"),
     (("sky", "hud_enabled"), True, "sky.hud_enabled"),  # how things are shown is the pilot's
     (("sky", "hotspots"), "mine.csv", "sky.hotspots"),
+    (("briefing", "oxygen"), "yes", "briefing.oxygen"),
 ])
 def test_a_mistake_in_the_file_is_told_by_its_name(data, where, value, told):
     part = data
@@ -153,7 +160,7 @@ def test_a_mistake_in_the_file_is_told_by_its_name(data, where, value, told):
 
 def test_each_key_is_needed(data):
     for section in ("briefing", "glider", "start", "time", "weather"):
-        for key in data[section].keys() - {"question", "hint"}:  # those a file may do without
+        for key in data[section].keys() - {"question", "hint", "oxygen"}:  # those a file may do without
             less = copy.deepcopy(data)
             del less[section][key]
             with pytest.raises(adv.AdventureError, match=f"{section}.{key} is missing"):
@@ -177,6 +184,67 @@ def test_a_glider_not_installed_is_named(tmp_path):
     path.write_text("")
     assert adv.missing(a, tmp_path) is None
     assert "Piper PA-18 Super Cub is not installed" in adv.missing(adv.read_adventure(SANTIAGO), tmp_path)
+    minden = adv.read_adventure(BISHOP.parent / "minden-the-return-ticket")
+    assert adv.missing(minden, tmp_path) == "Schleicher ASG 29 (B21 NG) is not installed (free on x-plane.org: ASG29 B21 NG)"
+
+
+def test_a_glider_in_another_folder_is_found(tmp_path):
+    folder, known = BISHOP.parent / "minden-the-return-ticket", {}
+    a = adv.read_adventure(folder)
+    adv.look_for_aircraft(a, tmp_path, known)
+    assert known == {"asg29_b21_ng.acf": None, "pa-18-150.acf": None} and adv.missing(a, tmp_path)
+    for path in ("Aircraft/Addons/My gliders/B21/NG/ASG29_B21_NG/ASG29_B21_NG.acf", a.tug_acf):
+        tmp_path.joinpath(*path.split("/")).parent.mkdir(parents=True)
+        tmp_path.joinpath(*path.split("/")).write_text("")
+    adv.look_for_aircraft(a, tmp_path, {})
+    assert a.acf == "Aircraft/Addons/My gliders/B21/NG/ASG29_B21_NG/ASG29_B21_NG.acf" and adv.missing(a, tmp_path) is None
+    assert a.init()["aircraft"]["path"] == a.acf
+    b = adv.read_adventure(folder)  # where the file says comes first
+    tmp_path.joinpath(*b.acf.split("/")).parent.mkdir(parents=True)
+    tmp_path.joinpath(*b.acf.split("/")).write_text("")
+    asked = b.acf
+    adv.look_for_aircraft(b, tmp_path, {})
+    assert b.acf == asked
+
+
+def found_by_name(folder, name):
+    steps = adv.installed(folder, [name])
+    opened = 0
+    while True:
+        try:
+            next(steps)
+            opened += 1
+        except StopIteration as done:
+            return done.value[0], opened
+
+
+def test_the_copy_in_the_fewest_folders_and_laminars_first(tmp_path):
+    for path in ("Backup/old/NG.acf", "Club/NG.ACF", "Backup/deep/er/K.acf", "laminar research/K/more/K.acf", "K.acf"):
+        (tmp_path / "Aircraft" / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "Aircraft" / path).write_text("")
+    assert found_by_name(tmp_path, "NG.acf")[0] == "Aircraft/Club/NG.ACF"
+    assert found_by_name(tmp_path, "k.acf")[0] == "Aircraft/laminar research/K/more/K.acf"
+
+
+def test_links_to_a_folder_over_them_are_not_followed(tmp_path):
+    aircraft, elsewhere = tmp_path / "Aircraft", tmp_path / "elsewhere"
+    (aircraft / "club").mkdir(parents=True)
+    elsewhere.mkdir()
+    (elsewhere / "NG.acf").write_text("")
+    links = {aircraft / "a": aircraft, aircraft / "b": aircraft, aircraft / "club" / "c": aircraft, aircraft / "club" / "ng": elsewhere,
+             elsewhere / "back": elsewhere}
+    for link, to in links.items():
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(to), str(link))
+        else:
+            link.symlink_to(to, target_is_directory=True)
+    assert found_by_name(tmp_path, "NG.acf") == ("Aircraft/club/ng/NG.acf", 3)
+
+
+def test_an_aircraft_file_named_in_capitals(data):
+    data["glider"]["path"] = "Aircraft/Club/ASK21.ACF"
+    assert adv.Adventure(data).acf == "Aircraft/Club/ASK21.ACF"
 
 
 class FakeIO:
@@ -546,6 +614,15 @@ def test_a_try_from_the_runway_to_home():
     for _ in range(3):
         f.at(home, 648.0, 2.0, ground=True, speed=0.2)
     assert f.landings == 1 and f.attempt.lines[2] == "Landed at Tobalaba."
+
+
+def test_oxygen_is_asked_for_on_the_runway_too():
+    f = Try()
+    home = f.points[0]
+    assert len(f.at(home, 648.0, ground=True, speed=0.0)) == 1
+    f.a.oxygen = True
+    assert "Oxygen" in f.at(home, 648.0, ground=True, speed=0.0)[1]
+    assert "Oxygen" not in " ".join(f.at(destination(*home, 344.0, -400.0), 700.0, towing=True))
 
 
 def test_a_try_not_finished_says_how_far_it_came():

@@ -16,7 +16,7 @@ import xp
 
 from . import adventure as adv
 
-TITLE = "XP-Gliding: Soaring Adventures (trial)"
+TITLE = "XP-Gliding: Soaring Adventures"
 WIDTH, MARGIN, LINE, GAP = 480, 18, 16, 8
 BUTTON_HEIGHT, BUTTON_PAD = 26, 14
 # X-Plane shows a grey much darker than its number: 0.75 could hardly be read.
@@ -69,11 +69,14 @@ def state_lines(start, a, lacking, tried=()):
             return [("X-Plane is paused. Unpause it to go on.", AMBER)], []
         if start.adventure.on_tow:
             return [("Loaded. Waiting for the tug and the day's wind.", AMBER)], []
-        wave = start.adventure.sky.get("wave_ms", 0.0) > 0.0
-        return [("Loaded. The glider is held in flight while the wind, "
-                 f"{'the wave and its cloud' if wave else 'the thermals and their clouds'} come up.", AMBER)], []
+        sky = start.adventure.sky
+        waited = ("the wind, the thermals and their clouds" if sky.get("wave_ms", 0.0) <= 0.0
+                  else "the wind, the wave and its cloud" if sky.get("wave_lens") else "the wind and the wave")
+        return [(f"Loaded. The glider is held in flight while {waited} come up.", AMBER)], []
     # One that X-Plane refused, while the flight there was goes on
     not_loaded = [(f"It did not start: {start.problem}. The flight you are in goes on.", AMBER)] if start.refused is not None else []
+    if start.stage == adv.READY and start.adventure.oxygen:  # off as every flight begins, and its tip may be out of sight
+        not_loaded = not_loaded + [("First turn on Oxygen for the pilot, in the XP-Gliding menu.", AMBER)]
     if start.stage == adv.READY and start.adventure.on_tow:
         return (not_loaded + [("Ready, and paused for you. This glider's wheel brake is off, so the tug goes as soon as you take over.", GREEN)],
                 [("Take over", "take_over"), close])

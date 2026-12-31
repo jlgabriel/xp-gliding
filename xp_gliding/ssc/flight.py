@@ -21,7 +21,7 @@ import re
 import tempfile
 import unicodedata
 
-from ..adapter.adventure import FILE, FT_PER_M, MONTH_DAYS, Adventure, AdventureError, read_adventure, wind_in
+from ..adapter.adventure import FILE, FT_PER_M, MONTH_DAYS, Adventure, AdventureError, installed, read_adventure, wind_in
 from ..engine import daycycle, geo, sun
 from ..engine import field as fields
 from ..engine import tug as tugs
@@ -762,27 +762,6 @@ def choose_seed(way, day, t0, zi, air, base_agl, seeds, release=600.0, towed=Tru
 
 
 # --- words ----------------------------------------------------------------------------------------
-
-
-def installed(xplane, acfs):
-    """Steps to these aircraft's paths from X-Plane's folder, wherever the pilot has them, or None for each.
-    Laminar's own first."""
-    level, found = [os.path.join(xplane, "Aircraft")], {acf.lower(): [] for acf in acfs}
-    for _ in range(4):
-        deeper = []
-        for folder in level:
-            try:
-                with os.scandir(folder) as entries:
-                    for entry in entries:
-                        if entry.is_dir():
-                            deeper.append(entry.path)
-                        elif entry.name.lower() in found:
-                            found[entry.name.lower()].append(os.path.relpath(entry.path, xplane).replace("\\", "/"))
-            except OSError:
-                pass
-            yield
-        level = deeper
-    return [min(found[acf.lower()], key=lambda path: ("/Laminar Research/" not in path, path), default=None) for acf in acfs]
 
 
 def wants_flaps(sheet):

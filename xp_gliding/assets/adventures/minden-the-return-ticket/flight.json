@@ -9,7 +9,7 @@
     "about": "A summer tailwind takes you east over the Pine Nut Mountains to Yerington. Turn for home, and the same ridge stands before you again, now with the wind against you.",
     "goal": "Cross the start line eastward, round Yerington, and come home to Minden.",
     "question": "How high will you be when you leave Yerington?",
-    "hint": "The computer counts the height to reach the field, not the ridge half way. To clear that one too with MacCready 1 m/s (2 kt), leave with 3450 m (11,320 ft), and higher with a higher MacCready.",
+    "hint": "The computer counts the height to reach the field, not the ridge half way. To clear that one too at MacCready 1 m/s (2 kt), plan on 3450 m MSL (11,320 ft) at Yerington. Take more for sink or a higher MacCready.",
     "tips": [
       "Once loaded and still paused, turn on Oxygen for the pilot in the XP-Gliding menu: the clouds stand near 4000 m (13,120 ft).",
       "After the release, climb near the field first. The ridge is 2530 m (8300 ft) high on the straight line.",
@@ -18,11 +18,13 @@
     ],
     "lift": "Thermals",
     "level": "Advanced",
-    "minutes": 75
+    "minutes": 75,
+    "oxygen": true
   },
   "glider": {
     "name": "Schleicher ASG 29 (B21 NG)",
     "path": "Aircraft/Extra Aircraft/ASG29_B21_NG/ASG29_B21_NG.acf",
+    "from": "free on x-plane.org: ASG29 B21 NG",
     "payload_kg": [
       0.0
     ]

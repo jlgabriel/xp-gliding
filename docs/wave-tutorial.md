@@ -23,9 +23,9 @@ For a glider this makes long bands of lift parallel to the range, with bands of 
 **The plugin.** In *Plugins → XP-Gliding → Mountain wave*:
 
 - **Strength: 3 m/s.** The lift at its best. Everything below was flown at this strength.
-- **Wave over any terrain (trial): on.** The bands come from X-Plane's own ground, so they follow the real Sierra's east face. Off, they stand in the lee of one straight ridge set by hand.
-- **Lenticular cloud (trial): on.** A lens-shaped cloud over each band near you, as real wave has when there is moisture for it.
-- **Wave from X-Plane's weather (trial): off.** Off, the air over the range is set by hand, and the wave stands whenever the wind across the crest is strong enough. On, the temperatures and winds of your weather decide, and a wind the same at every height makes no bands: it has to grow with height to trap the wave. Leave that for later.
+- **Wave over any terrain: on.** The bands come from X-Plane's own ground, so they follow the real Sierra's east face. Off, they stand in the lee of one straight ridge set by hand.
+- **Lenticular cloud: on.** A lens-shaped cloud over each band near you, as real wave has when there is moisture for it.
+- **Wave from X-Plane's weather: off.** Off, the air over the range is set by hand, and the wave stands whenever the wind across the crest is strong enough. On, the temperatures and winds of your weather decide, and a wind the same at every height makes no bands: it has to grow with height to trap the wave. Leave that for later.
 
 The last, greyed line of the submenu says what the wave is: the wind across the crest, whether it makes bands and how far apart. Read it once the flight has started: at Bishop, with this setup, bands about 15 km apart.
 

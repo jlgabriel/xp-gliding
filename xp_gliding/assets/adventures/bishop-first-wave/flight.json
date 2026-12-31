@@ -12,12 +12,13 @@
     "hint": "Under its upwind edge, not under its middle.",
     "tips": [
       "Once loaded and still paused, turn on Oxygen for the pilot in the XP-Gliding menu: at this height the screen goes dark within a minute.",
-      "Fly on at 80 to 85 km/h. When the vario rises, turn left, nose well into the wind (about 300 to 330).",
-      "If the climb fades, the wind has carried you out: turn 10 degrees more into it."
+      "Fly straight ahead at 80 to 85 km/h until the vario shows a steady climb of about 1 m/s (2 kt). Then turn left to follow the band, crabbing well into the wind. Keep clear of the peaks on your left.",
+      "If the climb fades, look at your drift over the ground. Carried downwind, turn a little more into the wind. Gone upwind, ease off."
     ],
     "lift": "Mountain wave",
     "level": "First wave",
-    "minutes": 20
+    "minutes": 20,
+    "oxygen": true
   },
   "glider": {
     "name": "Schleicher ASK 21",

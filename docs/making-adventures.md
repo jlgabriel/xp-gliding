@@ -24,8 +24,8 @@ Every key is needed except those marked as optional. Copy one of the plugin's an
 | Part | Keys |
 | --- | --- |
 | (top) | `format`: 1. `id`, `revision`, `author`, `name`, `place` |
-| `briefing` | `about`, `goal`, `tips` (six at most), `lift` (*Thermals*), `level`, `minutes`. Optional: `question`, what the flight asks of the pilot, in the white box of the card, and `hint`, the line under it |
-| `glider` | `name`; `path`, its `.acf` file from X-Plane's folder, under `Aircraft/`; `payload_kg`, the weight on each seat. Optional: `water_kg`, the water ballast, none if not given |
+| `briefing` | `about`, `goal`, `tips` (six at most), `lift` (*Thermals*), `level`, `minutes`. Optional: `question`, what the flight asks of the pilot, in the white box of the card; `hint`, the line under it; and `oxygen`, true for a flight so high that the pilot is told to turn it on, in the small window, before it begins; an aerotow without a task does not tell it, so write it in `tips` |
+| `glider` | `name`; `path`, its `.acf` file from X-Plane's folder, under `Aircraft/`; `payload_kg`, the weight on each seat. Optional: `water_kg`, the water ballast, none if not given, and `from`, where a pilot who does not have it can get it |
 | `start` | `kind`: `aerotow` or `air`, see below |
 | `time` | `month`, `day`, `local_hour` (14.5 is 14:30) |
 | `weather` | `ground_msl_m`, `visibility_km`, and `wind`: 1 to 13 layers from the lowest up, each with `altitude_msl_ft`, `speed_kt` and `from_true_deg` |
@@ -34,7 +34,7 @@ Every key is needed except those marked as optional. Copy one of the plugin's an
 
 An `aerotow` start needs `airport_id`, `runway`, the place and height of the field (`latitude`, `longitude`, `elevation_msl_m`), the `tug` (`name` and `path`), `tow_route` (`straight`, `left_circuit`, `right_circuit`, `out_left` or `out_right`) and `release_above_field_m`. An `air` start needs `latitude`, `longitude`, `altitude_msl_m`, `heading_true_deg`, `indicated_airspeed_kmh`, `pitch_deg`, `sink_ms` and `trim`: the last three hold the glider in steady flight until the pilot takes over.
 
-The glider and the tug have to be installed. If one is not, the card says so and the flight you are in goes on.
+The glider and the tug have to be installed. One that is not in the folder of its `path` is looked for by the name of its `.acf` file in the other folders under `Aircraft/`, ten levels down at most: Laminar's own first, then the one in the fewest folders. The window looks again each time it is opened. If it is in none, the card says so and the flight you are in goes on.
 
 ## Pictures
 

@@ -6,14 +6,14 @@
   "name": "Saint-Auban: Three Equal Sides",
   "place": "Chateau-Arnoux-Saint-Auban, France (LFMX)",
   "briefing": {
-    "about": "Three legs of thirty kilometres each. The first takes you north up the Durance valley to another gliding field. There you look east, and the mountains stand in the way.",
-    "goal": "Cross the start line northward, round La Motte du Caire and La Javie in that order, and come home to Saint-Auban.",
-    "question": "At La Motte du Caire, which way to La Javie?",
+    "about": "Three legs of thirty kilometres each. The first takes you north up the Durance valley to another gliding field. There you look south-east to La Javie, and the mountains stand in the way.",
+    "goal": "Cross the start line northward, round La Motte-du-Caire and La Javie in that order, and come home to Saint-Auban.",
+    "question": "At La Motte-du-Caire, which way to La Javie?",
     "hint": "The straight line is the shortest, over the mountains. The way round by the south is longer, over lower ground. Look at the clouds on both before you choose.",
     "tips": [
       "After the release, climb near the field first.",
       "The straight way to La Javie crosses ground of 1860 m (6100 ft). The southern one goes by the hills north of Digne.",
-      "From 2100 m (6890 ft) over La Javie the glide home needs no other climb.",
+      "At La Javie, 2100 m MSL (6890 ft) gets you home at MacCready 1 m/s (2 kt). Allow more for sink.",
       "The computer opens with the task and names the point to fly to."
     ],
     "lift": "Thermals",

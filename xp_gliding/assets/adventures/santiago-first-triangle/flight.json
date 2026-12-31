@@ -9,9 +9,10 @@
     "about": "A late spring afternoon over Santiago, with a light wind and cumulus over the city's edge. The tug takes you up over Tobalaba; the rest is yours.",
     "goal": "Cross the start line northward, round Cerro Manquehue and Cerro San Cristobal in that order, and come home to Tobalaba.",
     "question": "How high will you be when you leave Cerro Manquehue?",
-    "hint": "From 1700 m (5580 ft) the glide home needs no other thermal.",
+    "hint": "There, 1700 m MSL (5580 ft) gets you home by Cerro San Cristobal at MacCready 1 m/s (2 kt). Allow more for sink.",
     "tips": [
       "After the release, climb under a cumulus near the field first. The start counts once you are off the tow, and crossing the line again before the first hill starts the clock again.",
+      "Aim for the turn point, not for the summit: it lies on the southern slope, and the summit stands 500 m north of it at some 1600 m (5250 ft).",
       "The computer opens with the task and names the point to fly to."
     ],
     "lift": "Thermals",

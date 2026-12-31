@@ -14,16 +14,18 @@
       "Once loaded and still paused, turn on Oxygen for the pilot in the XP-Gliding menu: you start at 3200 m (10,500 ft), and the wave goes on above.",
       "Cross the start line, then turn right: the first band stands some 6 km east of the field, downwind. Its cloud is to the south-east.",
       "It leaves your way about half way to Pukaki. The next one comes in from the west.",
-      "In a band, turn the nose into the wind until you stay over the same ground.",
+      "Along a band, crab into the wind and watch the ground for sideways drift. To climb in one place, fly back and forth along the band.",
       "The computer opens with the task and names the point to fly to."
     ],
     "lift": "Mountain wave",
     "level": "Advanced",
-    "minutes": 55
+    "minutes": 55,
+    "oxygen": true
   },
   "glider": {
     "name": "Schleicher ASG 29 (B21 NG)",
     "path": "Aircraft/Extra Aircraft/ASG29_B21_NG/ASG29_B21_NG.acf",
+    "from": "free on x-plane.org: ASG29 B21 NG",
     "payload_kg": [
       0.0
     ]

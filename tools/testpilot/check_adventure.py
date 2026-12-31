@@ -29,6 +29,9 @@ from probe_tow import screenshot  # noqa: E402
 from restart_xplane import DEFAULT_DIR  # noqa: E402
 from xpweb import XPlaneWebAPI  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from xp_gliding.adapter.adventure import find_adventures  # noqa: E402
+
 G, P = "xp_gliding/", "sim/flightmodel/position/"
 CESSNA = "Aircraft/Laminar Research/Cessna 172 SP/Cessna_172SP.acf"
 CONFIG = os.path.join(DEFAULT_DIR, "Output", "xp-gliding", "config.json")
@@ -77,18 +80,18 @@ def cessna(api, seconds=300.0):
         if api.get("sim/time/total_running_time_sec") > before:
             break
         unpause(api)
+        api.command("sim/operation/pause_off")  # a flight begun from a paused one stays paused under the menu
     else:
         sys.exit("the Cessna's flight does not run")
     time.sleep(2.0)
 
 
 def place_of(folder):
-    """An adventure's place in the window's list, from 0: the installed plugin's by name, then the pilot's own."""
+    """An adventure's place in the window's list, from 0: the installed plugin's in their order, then the pilot's own."""
     names = []
     for home in (os.path.join(DEFAULT_DIR, "Resources", "plugins", "PythonPlugins", "xp_gliding", "assets", "adventures"),
                  os.path.join(DEFAULT_DIR, "Output", "xp-gliding", "adventures")):
-        if os.path.isdir(home):
-            names += [n for n in sorted(os.listdir(home)) if os.path.isfile(os.path.join(home, n, "flight.json"))]
+        names += [os.path.basename(path) for path in find_adventures(home)]
     return names.index(os.path.basename(os.path.normpath(folder)))
 
 

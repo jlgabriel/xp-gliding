@@ -53,7 +53,7 @@ Commands (also in the menu):
                                (`engine/airstart.py`)
   xp_gliding/adventures/toggle  the Soaring Adventures window (`adventure_window.py`, and the plain one
                                behind it, `briefing.py`): a prepared flight, in a
-                               file, started and started again (`adventure.py`; on trial)
+                               file, started and started again (`adventure.py`)
   xp_gliding/adventures/fly    start the adventure on its card, or start it again, without the window
   xp_gliding/adventures/next   the next adventure's card
   xp_gliding/adventures/take_over  when it is ready and paused: the pilot has the stick
@@ -96,7 +96,7 @@ import traceback
 import xp
 
 from .. import __version__
-from .adventure import FLYING, LENT_KEYS, AdventureError, Start, find_adventures, missing, read_adventure
+from .adventure import FLYING, LENT_KEYS, AdventureError, Start, find_adventures, look_for_aircraft, missing, read_adventure
 from .adventure_card import poster
 from .adventure_window import AdventureWindow
 from .attempt import Attempt
@@ -209,7 +209,7 @@ EXAMPLE_TASKS = os.path.join(PACKAGE_DIR, "assets", "tasks")
 # own are in Output/xp-gliding/adventures/, where an update of the plugin leaves them alone.
 ADVENTURES = os.path.join(PACKAGE_DIR, "assets", "adventures")
 ATTEMPT_PERIOD_S = 0.25  # an adventure's try is looked at this often (`attempt.py`)
-ADVENTURES_LABEL = "Soaring Adventures (trial)..."
+ADVENTURES_LABEL = "Soaring Adventures..."
 # The pilot's cloud styles, beside the package in PythonPlugins/ (`styles.py`).
 OWN_STYLES = os.path.join(os.path.dirname(PACKAGE_DIR), OWN_FOLDER)
 AUDIO_LABEL = "X-Plane's audio vario"
@@ -917,7 +917,7 @@ class PythonInterface:
              self.on_toggle, "streets_enabled", "Streets in wind"),
             (xp.createCommand("xp_gliding/slopes/toggle",
                               "XP-Gliding: more thermals from the slopes in the sun, on a blue day, on/off"),
-             self.on_toggle, "slopes_enabled", "Sunny slopes, blue days only (trial)"),
+             self.on_toggle, "slopes_enabled", "Sunny slopes, blue days only"),
             (xp.createCommand("xp_gliding/lean/toggle", "XP-Gliding: thermals lean with the wind on/off"),
              self.on_toggle, "lean_enabled", "Thermals lean with the wind"),
             (xp.createCommand("xp_gliding/wind/clouds/toggle",
@@ -938,13 +938,13 @@ class PythonInterface:
              self.on_toggle, "winch_driver_enabled", "Our winch driver"),
             (xp.createCommand("xp_gliding/wave/weather/toggle",
                               "XP-Gliding: the wave's air from X-Plane's weather, or set by hand"),
-             self.on_toggle, "wave_weather", "Wave from X-Plane's weather (trial)"),
+             self.on_toggle, "wave_weather", "Wave from X-Plane's weather"),
             (xp.createCommand("xp_gliding/wave/lens/toggle",
                               "XP-Gliding: one lenticular cloud on a trapped wave"),
-             self.on_toggle, "wave_lens", "Lenticular cloud (trial)"),
+             self.on_toggle, "wave_lens", "Lenticular cloud"),
             (xp.createCommand("xp_gliding/wave/terrain/toggle",
                               "XP-Gliding: the wave over any terrain, or over the one ridge at Bishop"),
-             self.on_toggle, "wave_terrain", "Wave over any terrain (trial)"),
+             self.on_toggle, "wave_terrain", "Wave over any terrain"),
             (xp.createCommand("xp_gliding/oxygen/toggle",
                               "XP-Gliding: oxygen for the pilot on/off (no hypoxia at wave heights)"),
              self.on_toggle, "oxygen_enabled", "Oxygen for the pilot"),
@@ -1635,6 +1635,7 @@ class PythonInterface:
                 os.makedirs(folder, exist_ok=True)
             except OSError as exc:
                 print(f"{TAG} could not make {folder}: {exc}")
+        self.aircraft_found = {}  # one installed meanwhile is seen as the window opens
         own = find_adventures(self.adventures_folder)
         found = find_adventures(ADVENTURES) + own
         if found != self.adventures:
@@ -1684,6 +1685,7 @@ class PythonInterface:
             return None, f"The adventure's file cannot be used: {exc}."
         if not self.adventure_start.io.can_start():
             return adventure, "it needs X-Plane 12.4 and XPPython3 4.8.0 or later"
+        look_for_aircraft(adventure, xp.getSystemPath(), self.aircraft_found)
         return adventure, missing(adventure, xp.getSystemPath()) or ""
 
     def show_adventure(self, view=None):

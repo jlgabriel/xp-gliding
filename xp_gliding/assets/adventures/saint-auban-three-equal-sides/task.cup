@@ -1,6 +1,6 @@
 name,code,country,lat,lon,elev,style,rwdir,rwlen,rwwidth,freq,desc,userdata,pics
 "Saint-Auban",LFMX,FR,4403.550N,00559.493E,459.0m,5,,,,,"Airfield",,
-"La Motte du Caire",LAMOT,FR,4419.381N,00601.874E,650.0m,4,,,,,"Gliding field",,
+"La Motte-du-Caire",LAMOT,FR,4419.381N,00601.874E,650.0m,4,,,,,"Gliding field",,
 "La Javie",LJAVIE,FR,4410.300N,00620.983E,800.0m,14,,,,,"Bridge",,
 -----Related Tasks-----
-"Three Equal Sides","Saint-Auban","Saint-Auban","La Motte du Caire","La Javie","Saint-Auban","Saint-Auban"
+"Three Equal Sides","Saint-Auban","Saint-Auban","La Motte-du-Caire","La Javie","Saint-Auban","Saint-Auban"

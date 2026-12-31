@@ -1,5 +1,6 @@
 """Build the pictures of the Soaring Adventures window: in each adventure's folder under
-xp_gliding/assets/adventures/, cover.jpg, banner.jpg, map.jpg and map.json.
+xp_gliding/assets/adventures/, map.jpg and map.json. The photos, cover.jpg and banner.jpg, are not made
+here: they were taken in X-Plane, in the adventure itself.
 Run from the repository root, with X-Plane 12 installed (its terrain is read, nothing is changed there):
 
     .venv/Scripts/python.exe tools/make_adventure_pictures.py [folder ...] [--xplane "D:/.../X-Plane 12"]
@@ -10,8 +11,7 @@ The map and the profile under it are drawn from the elevation raster of X-Plane'
 file is a 7z archive with one LZMA stream; the raster has 3 arc-seconds a post, about 90 m). What is
 drawn over the ground comes from the plugin's own code: the glide home is the Glide Computer's
 (`nav/glide.py`), and the air's way over the Sierra is our wave's (`engine/wave_terrain.py`), worked out
-for the adventure's place, wind and strength. The photos of Bishop and Santiago are crops of docs/images;
-the others' were taken in X-Plane, in the adventure itself, and are not made here.
+for the adventure's place, wind and strength.
 
 map.json: the map's edges in degrees, and the profile as things to draw, each in km along it and metres
 above the sea (`web/adventures.js` draws them; `adapter/cards.py` checks them). GPL-3.0-or-later.
@@ -144,13 +144,6 @@ def draw_map(ground, west, east, south, north, path, lake_msl_m=None):
     print(os.path.basename(path), f"{MAP_PX} x {rows}, {across / 1000:.0f} km wide")
 
 
-def photo(source, path, box, width):
-    im = Image.open(os.path.join(REPO, "docs", "images", source)).convert("RGB").crop(box)
-    im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
-    im.save(path, quality=88)
-    print(os.path.relpath(path, REPO), im.size)
-
-
 def round_the_task(places, ratio=1.2):
     """(west, east, south, north) of a map holding them all, a little wider than high, as its place on the card is."""
     lats, lons = zip(*places)
@@ -189,8 +182,6 @@ def pairs(xs, ys):
 
 def santiago(ground, folder):
     a = read_adventure(folder)
-    photo("climbing-among-cumulus.jpg", os.path.join(folder, "cover.jpg"), (160, 0, 1920, 1080), 1600)
-    photo("clouds-ahead.jpg", os.path.join(folder, "banner.jpg"), (170, 60, 1920, 760), 1400)
     edges = (-70.7137, -70.4554, -33.5042, -33.3152)
     draw_map(ground, *edges, os.path.join(folder, "map.jpg"))
 
@@ -263,8 +254,6 @@ def along_the_wind(ground, plan, wave, msl, peak):
 
 def bishop(ground, folder):
     a = read_adventure(folder)
-    photo("wave-approach.jpg", os.path.join(folder, "cover.jpg"), (300, 0, 1620, 1013), 1500)
-    photo("lenticular.jpg", os.path.join(folder, "banner.jpg"), (60, 30, 1180, 470), 1120)
     edges = (-118.86, -118.22, 37.08, 37.50)
     draw_map(ground, *edges, os.path.join(folder, "map.jpg"))
 

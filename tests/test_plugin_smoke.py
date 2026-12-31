@@ -927,7 +927,7 @@ def wave_line(xp):
 
 
 def test_the_waves_air_from_x_planes_weather(plugin, capsys):
-    """Stage 2 on trial: X-Plane's temperatures and winds aloft decide the wave, said in the menu."""
+    """Stage 2: X-Plane's temperatures and winds aloft decide the wave, said in the menu."""
     pi, xp, data = plugin
     dataref(xp, "thermals_enabled", 0)
     assert wave_line(xp) == "Wave: none chosen"
@@ -970,7 +970,7 @@ def test_the_waves_air_from_x_planes_weather(plugin, capsys):
 
 
 def test_the_wave_over_the_terrain(plugin, capsys):
-    """Stage 3 on trial: the ground probed on strips along the wind, a few points a frame, then the
+    """Stage 3: the ground probed on strips along the wind, a few points a frame, then the
     wave from it; a new flight forgets it, and unticked the wave is the ridge's at Bishop again."""
     pi, xp, data = plugin
     dataref(xp, "thermals_enabled", 0)
@@ -2347,19 +2347,19 @@ def test_the_menu_shows_the_current_choices(plugin):
 # choices' labels and values.
 MENU_TREE = {
     "XP-Gliding": ["Enabled", "Oxygen for the pilot", "Training markers", "Look at the clouds from above",
-                   "Put me near a cloud", "Soaring Adventures (trial)...", "-",
+                   "Put me near a cloud", "Soaring Adventures...", "-",
                    "Kind of flight", "Day", "Thermals", "Mountain wave", "Clouds", "Instruments", "Aerotow", "Winch", "-",
                    "Treat this aircraft as a glider", "Read X-Plane's weather (X-Plane's sky, first step)", "-",
                    "X-Plane's weather: not read yet", " "],  # X-Plane's sky: its last reading; then the status line
     "Thermals": ["Thermals", "Sky", "Strength of the day (w*)", "Depth of the thermal layer (zi)", "Seed of the sky",
                  "Daily cycle", "Good and bad areas", "Thermals follow the wind", "Streets in wind",
-                 "Sunny slopes, blue days only (trial)", "Wing feel",
+                 "Sunny slopes, blue days only", "Wing feel",
                  "Marker ring size", "-",
                  "Sharper thermal edges", "Thermals lean with the wind",
                  "Sky moves with the wind at the clouds",
                  "Cloud base from X-Plane's weather"],
     "Mountain wave": ["None", "Weak: 1 m/s", "2 m/s", "3 m/s", "4 m/s", "Strong: 6 m/s", "-",
-                      "Wave from X-Plane's weather (trial)", "Wave over any terrain (trial)", "Lenticular cloud (trial)", "-",
+                      "Wave from X-Plane's weather", "Wave over any terrain", "Lenticular cloud", "-",
                       "Wave: none chosen"],
     "Clouds": ["Cumulus clouds", "Cloud style"],
     "Instruments": ["Soaring HUD", "Flight Computer", "Glide Computer", "None", "-", "Units", "Speed unit", "MacCready",
@@ -2371,15 +2371,15 @@ MENU_SWITCHES = (
     ("Enabled", "XP-Gliding", "xp_gliding/toggle", "enabled"),
     ("Training markers", "XP-Gliding", "xp_gliding/markers/toggle", "markers_enabled"),
     ("Thermals", "Thermals", "xp_gliding/thermals/toggle", "thermals_enabled"),
-    ("Wave from X-Plane's weather (trial)", "Mountain wave", "xp_gliding/wave/weather/toggle", "wave_weather"),
-    ("Lenticular cloud (trial)", "Mountain wave", "xp_gliding/wave/lens/toggle", "wave_lens"),
-    ("Wave over any terrain (trial)", "Mountain wave", "xp_gliding/wave/terrain/toggle", "wave_terrain"),
+    ("Wave from X-Plane's weather", "Mountain wave", "xp_gliding/wave/weather/toggle", "wave_weather"),
+    ("Lenticular cloud", "Mountain wave", "xp_gliding/wave/lens/toggle", "wave_lens"),
+    ("Wave over any terrain", "Mountain wave", "xp_gliding/wave/terrain/toggle", "wave_terrain"),
     ("Oxygen for the pilot", "XP-Gliding", "xp_gliding/oxygen/toggle", "oxygen_enabled"),
     ("Daily cycle", "Thermals", "xp_gliding/day/cycle/toggle", "sun_enabled"),
     ("Good and bad areas", "Thermals", "xp_gliding/day/areas/toggle", "areas_enabled"),
     ("Thermals follow the wind", "Thermals", "xp_gliding/wind/toggle", "wind_enabled"),
     ("Streets in wind", "Thermals", "xp_gliding/streets/toggle", "streets_enabled"),
-    ("Sunny slopes, blue days only (trial)", "Thermals", "xp_gliding/slopes/toggle", "slopes_enabled"),
+    ("Sunny slopes, blue days only", "Thermals", "xp_gliding/slopes/toggle", "slopes_enabled"),
     ("Sharper thermal edges", "Thermals", "xp_gliding/edge/toggle", "edge_enabled"),
     ("Thermals lean with the wind", "Thermals", "xp_gliding/lean/toggle", "lean_enabled"),
     ("Sky moves with the wind at the clouds", "Thermals", "xp_gliding/wind/clouds/toggle",
@@ -6273,12 +6273,12 @@ def add_flights(pi, xp, data, tmp_path):
 
 
 def only_two_adventures(pi, monkeypatch):
-    """Bishop's and Santiago's alone, whatever others come with the plugin."""
+    """Bishop's and Santiago's alone, in that order, whatever others come with the plugin."""
     names = pi.find_adventures.__func__.__globals__
     find = names["find_adventures"]
     two = ("bishop-first-wave", "santiago-first-triangle")
     monkeypatch.setitem(names, "find_adventures", lambda folder: [
-        f for f in find(folder) if folder != names["ADVENTURES"] or f.endswith(two)])
+        f for f in sorted(find(folder)) if folder != names["ADVENTURES"] or f.endswith(two)])
     pi.find_adventures()
 
 

@@ -39,7 +39,7 @@ DEFAULTS = {
     # Thermal streets (engine/streets.py): with a firm wind the thermals line up along it, with sink
     # between the lines. On since flown by hand (2026-12-22): in light wind there are none.
     "streets_enabled": True,
-    # Sunny slopes (engine/slopes.py), on trial: on a blue day in the hills, part of the thermals come
+    # Sunny slopes (engine/slopes.py): on a blue day in the hills, part of the thermals come
     # from fixed places on the slopes in the sun. It needs the daily cycle, and not the areas.
     "slopes_enabled": False,
     "roll_enabled": True,  # gust roll moment from the spanwise lift gradient
@@ -57,11 +57,11 @@ DEFAULTS = {
     # holds the pilot's felt altitude at OXYGEN_FELT_MAX_FT at most, as a mask would. Off by default
     # and at the start of every flight: the pilot turns it on when needed (Juan Luis, 2026-12-11).
     "oxygen_enabled": False,
-    # The wave's air from X-Plane's weather (engine/wave_air.py, stage 2, on trial): its temperatures
+    # The wave's air from X-Plane's weather (engine/wave_air.py, stage 2): its temperatures
     # and winds by layer decide whether a wave is trapped in bands, goes up over the ridge, or is none,
     # and its strength follows the wind across the crest. Off, the ridge's two layers set by hand.
     "wave_weather": False,
-    # The wave over the real terrain (engine/wave_terrain.py, stage 3, on trial): the ground probed on
+    # The wave over the real terrain (engine/wave_terrain.py, stage 3): the ground probed on
     # strips along the wind around the glider makes the wave, anywhere X-Plane has scenery, instead of
     # the one ridge at Bishop. Its air is the weather's with wave_weather, else set by hand.
     "wave_terrain": False,

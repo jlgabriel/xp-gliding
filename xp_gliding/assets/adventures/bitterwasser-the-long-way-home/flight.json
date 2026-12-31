@@ -9,11 +9,11 @@
     "about": "Kiripotib lies almost due north, and that is where the wind comes from. It lines the cumulus up in streets along your way. You start in the air, just south of Bitterwasser.",
     "goal": "Cross the start line northward, round Kiripotib, and come home to Bitterwasser.",
     "question": "How far can you fly without turning?",
-    "hint": "Look along the street, not only at the next cloud, and change streets while you are still high.",
+    "hint": "Look along the street, not only at the next cloud. Leave it for a better one while it still works and you are high.",
     "tips": [
       "Streets lie some 7 km apart, and the air sinks between them. Go straight across, and fast.",
       "Going north the wind takes 33 km/h (18 kt) off your speed over the ground. Coming home it gives them back.",
-      "From 2650 m (8690 ft) over Kiripotib the glide home needs no other climb.",
+      "At Kiripotib, 2650 m MSL (8690 ft) gets you home at MacCready 1 m/s (2 kt). Allow more for sink.",
       "The computer opens with the task and names the point to fly to."
     ],
     "lift": "Thermals",
@@ -23,6 +23,7 @@
   "glider": {
     "name": "Schleicher ASG 29 (B21 NG)",
     "path": "Aircraft/Extra Aircraft/ASG29_B21_NG/ASG29_B21_NG.acf",
+    "from": "free on x-plane.org: ASG29 B21 NG",
     "payload_kg": [
       0.0
     ]
