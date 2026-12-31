@@ -157,7 +157,8 @@ HELD_M = 1.0  # moved further than this in a pause, the glider was moved by hand
 GONE_NOTE = "That task is no longer in its file as listed: pick it again."
 BEGUN_NOTE = "Not loaded: your task has just begun."  # short: an instrument's screen has one line for it
 OTHER_NOTE = "Not loaded: the task in use has changed."
-NOT_CLEARED = "Not cleared:"  # instead of "Not loaded:" in those two
+FLIGHT_NOTE = "Not loaded: a new flight has begun."
+NOT_CLEARED = "Not cleared:"  # instead of "Not loaded:" in those three
 
 
 def browser_available():
@@ -450,7 +451,7 @@ class Computer:
             elif word == "step":
                 self._actions.append({"cmd": "next_point" if args[0] > 0 else "prev_point", "only_at": args[1:]})
             elif word == "clear":
-                self._actions.append({"cmd": "clear_task", "only_rev": args[0] if args else None})
+                self._actions.append({"cmd": "clear_task", "over": args[0] if args else None})
             elif word == "follow":
                 self._actions.append({"cmd": "follow"})
             elif word == "load":
@@ -794,7 +795,7 @@ class Computer:
                 if why:
                     self._list_note = why.replace("Not loaded:", NOT_CLEARED)
                     self._list_tasks()
-                elif self.task is not None and action.get("only_rev") in (None, self.task_rev):
+                elif self.task is not None:
                     lent = self.task is self.lent_task
                     self._set_task(None)
                     if not lent:  # the pilot's own stays chosen for when the adventure is over
@@ -831,7 +832,10 @@ class Computer:
     def _why_not_over(self, action):
         """Why the task in use is not to be lost to what the action asks, or "". A task being flown, begun and not
         finished, goes only if the pilot confirmed it: `over` is then its `task_rev`, else None. The page and the
-        instruments ask the pilot, but only here is it known whether the start was crossed meanwhile."""
+        instruments ask the pilot, but only here is it known whether the start was crossed meanwhile. What was asked
+        in another flight (`flight`, the one on the page then) is not done in this one, whatever was confirmed."""
+        if action.get("flight", self.link.flight) != self.link.flight:
+            return FLIGHT_NOTE
         if "over" not in action or self.task is None:
             return ""
         if action["over"] is not None:
@@ -916,7 +920,8 @@ class Computer:
     def lend_task(self, task):
         """An adventure's task in use for its flight. What is saved is still the pilot's; a task the
         pilot loads meanwhile is theirs, and stays."""
-        self._own_chosen = self._chosen
+        if self.lent_task is None or self.task not in (self.lent_task, None):
+            self._own_chosen = self._chosen  # not that of the adventure flown before, which was lent too
         self.lent_task = task
         self._set_task(task, chosen=True)
         self.log(f"Flight Computer: task {task.name!r}, the adventure's: {len(task.points)} points, "
@@ -956,7 +961,8 @@ class Computer:
     def new_flight(self):
         """A new flight, or another glider: the task chosen stays, not yet started, without the last
         flight's times. A jump on the map, or the glider put near a cloud, is the same flight. What was asked
-        in the last flight and not yet done is not done in this one; a task picked on the page still is."""
+        in the last flight and not yet done is not done in this one; a task picked or cleared on the page stays
+        here only for `_why_not_over` to tell the pilot so."""
         self.link.new_flight()
         self._actions = [a for a in self._actions if a["cmd"] in ("list_tasks", "load_task", "clear_task")]
         self._held = None
@@ -1042,7 +1048,7 @@ class Computer:
             "wind_from_deg": wind_deg, "wind_ms": wind_ms,
             "top_m": hud.top_m if st.thermals_enabled else None,
             "track_n": self.track.count, "track_epoch": self.track.epoch,
-            "task_rev": self.task_rev, "tasks_rev": self.tasks_rev,
+            "task_rev": self.task_rev, "tasks_rev": self.tasks_rev, "flight": self.link.flight,
             "nav": nav,
         }
 
@@ -1210,6 +1216,8 @@ class Computer:
                 if cmd in ("load_task", "clear_task"):
                     over = request.get("over")
                     action["over"] = over if isinstance(over, int) and not isinstance(over, bool) else None
+                    flight = request.get("flight")  # the page's; one that does not say asks it of this one
+                    action["flight"] = flight if isinstance(flight, str) else self.link.flight
                 self._actions.append(action)  # done by the next tick, outside CEF's call
             elif cmd == "log":
                 self.log("Flight Computer page: " + str(request.get("text", ""))[:300])

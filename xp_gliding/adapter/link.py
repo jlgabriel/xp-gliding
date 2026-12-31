@@ -64,7 +64,10 @@ class Link:
         return f"{self.run}.{self._flights}"
 
     def new_flight(self):
+        """The readings of the one before are taken away, for an instrument that has not read them yet. `seq` stays:
+        one that has goes on with the next ones."""
         self._flights += 1
+        self._bytes["state"] = b""
 
     def asked(self):
         """Is an instrument there, asking for the readings?"""

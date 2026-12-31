@@ -106,7 +106,7 @@ def test_the_list_a_task_loaded_and_unloaded(cockpit):
     assert lines[0][0] == "tasks" and lines[0][2] == "1"  # the row loaded
     assert ["bad", "empty.cup", "no tasks in this file"] in lines
     row = next(line for line in lines if line[0] == "row")
-    assert row[2] == "4" and float(row[3]) == pytest.approx(29470, abs=20) and row[4:] == ["triangle.cup", "Santiago short triangle"]
+    assert row[2] == "4" and float(row[3]) == pytest.approx(29470, abs=20) and row[4:6] == ["triangle.cup", "Santiago short triangle"]
     assert (state["nav_index"], state["nav_started"], state["target_label"]) == ("0", "0", "S")
     task = [line.split("\t") for line in cockpit.read("task").splitlines()]
     assert [t[0] for t in task] == ["task", "takeoff", "point", "line", "point", "circle", "point", "circle", "point", "circle"]
@@ -150,6 +150,62 @@ def test_a_task_kept_from_the_last_time_is_not_one_chosen(cockpit):
     assert chosen(cockpit)
     computer.take_task_back()
     assert computer.task is not None and not chosen(cockpit)
+
+
+@pytest.mark.parametrize("before", ["kept", "chosen", "none"])
+@pytest.mark.parametrize("adventures", [1, 2, 3])
+def test_an_adventure_flown_again_leaves_the_pilots_task_chosen_or_not_as_it_was(cockpit, before, adventures):
+    computer = cockpit.pi.computer
+    if before != "none":
+        load(cockpit)
+    if before == "kept":
+        computer._set_task(None)
+        computer._load_saved_task()
+    for _ in range(adventures):
+        computer.lend_task(Task(taskfiles.load(EXAMPLE).tasks[0]))
+        assert chosen(cockpit)
+    computer.take_task_back()
+    assert chosen(cockpit) == (before == "chosen") and (computer.task is None) == (before == "none")
+
+
+def test_a_task_loaded_in_an_adventure_stays_chosen_after_the_next(cockpit):
+    computer = cockpit.pi.computer
+    computer.lend_task(Task(taskfiles.load(EXAMPLE).tasks[0]))
+    load(cockpit)
+    computer.lend_task(Task(taskfiles.load(EXAMPLE).tasks[0]))
+    computer.take_task_back()
+    assert computer.task is not None and chosen(cockpit)
+
+
+def test_a_row_is_known_again_in_a_newer_list_and_from_its_twin():
+    def ids(*keys):
+        files = [{"file": "a.cup", "error": None,
+                  "tasks": [{"index": i, "name": "T", "key": k, "points": 2, "total_m": 1.0} for i, k in enumerate(keys)]}]
+        lines = [line.split("\t") for line in link.tasks_text(1, files, None, "")[0].splitlines()]
+        return [line[6] for line in lines if line[0] == "row"]
+    assert ids("k1", "k2", "k1") == ["k1.1", "k2.1", "k1.2"] and ids("k0", "k1")[1] == "k1.1"
+
+
+def test_a_clear_with_no_rev_is_not_done_over_a_task_being_flown(cockpit):
+    computer = cockpit.pi.computer
+    load(cockpit)
+    computer.progress.started = True
+    cockpit.do("clear")
+    cockpit.fly()
+    assert computer.task is not None and "Not cleared" in cockpit.read("tasks").splitlines()[0]
+    cockpit.do("clear", computer.task_rev)
+    cockpit.fly()
+    assert computer.task is None
+
+
+def test_a_new_flight_takes_away_the_readings_of_the_one_before(cockpit):
+    before = load(cockpit)
+    link = cockpit.pi.computer.link
+    seq = link.seq
+    cockpit.pi.XPluginReceiveMessage(0, cockpit.xp.MSG_AIRPORT_LOADED, 0)
+    assert cockpit.read("state") == "" and link.seq == seq
+    state = cockpit.fly()
+    assert int(state["seq"]) > seq and state["flight"] != before["flight"] and state["nav_started"] == "0"
 
 
 def test_a_row_of_an_old_list_loads_nothing(cockpit):

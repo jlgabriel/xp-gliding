@@ -41,7 +41,8 @@ FIELDS = {
 FLAGS = ("valid", "thm_valid", "thm_active", "circling", "aid_valid",
          "has_polar")  # the aircraft has a measured polar: DDH, TTG and the speed to fly can be known
 TEXTS = ("units", "view", "layout", "screen",  # layout: which computer; screen: the Glide Computer's
-         "speed_units")  # "kmh" or "kt": the speeds' unit, which may differ from the units'
+         "speed_units",  # "kmh" or "kt": the speeds' unit, which may differ from the units'
+         "flight")  # another at each new flight (adapter/link.py): the page sends it with a load or a clear
 INTS = ("poll_hz", "track_n", "track_epoch",  # track_*: the track's points and epoch (nav/track.py)
         "stf_cmd",  # the HUD's arrows: +1, +2 faster, -1, -2 slower, 0 on the speed (or none)
         "task_rev", "tasks_rev")  # change when the task loaded, or the list of tasks, is new

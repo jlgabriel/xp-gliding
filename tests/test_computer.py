@@ -1006,6 +1006,36 @@ def test_a_task_being_flown_is_lost_only_when_the_pilot_confirmed_it(plugin, tmp
     assert do(other) == ("Other", "")  # finished: nothing to lose
 
 
+@pytest.mark.parametrize("late", [False, True])  # asked in the flight before and not done yet, or come after it
+@pytest.mark.parametrize("begun", [False, True])
+@pytest.mark.parametrize("cmd", ["clear_task", "load_task"])
+def test_what_the_page_asked_in_one_flight_is_not_done_in_the_next(plugin, tmp_path, late, begun, cmd):
+    pi, xp, data = plugin
+    write_tasks(tmp_path)
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    call(window, "xpg_do", load_request(tmp_path, 0))
+    tick(pi), tick(pi)
+    computer = pi.computer
+    computer.progress.started = begun
+    seen = state_of(window)["flight"]
+    request = {**(load_request(tmp_path, 1) if cmd == "load_task" else {"cmd": cmd}), "flight": seen,
+               "over": computer.task_rev if begun else None}
+    if not late:
+        call(window, "xpg_do", request)
+    computer.new_flight()
+    computer.progress.started = begun
+    if late:
+        call(window, "xpg_do", request)
+    tick(pi), tick(pi)
+    assert state_of(window)["flight"] != seen and computer.task.name == "Short"
+    assert "a new flight has begun" in json.loads(call(window, "xpg_tasks"))["note"]
+    call(window, "xpg_do", {**request, "flight": state_of(window)["flight"]})  # asked again in this one
+    tick(pi)
+    assert computer.task is None or computer.task.name == "Other"
+
+
 def test_only_a_listed_file_and_a_task_in_it_can_be_loaded(plugin, tmp_path):
     pi, xp, data = plugin
     folder = write_tasks(tmp_path)

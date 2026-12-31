@@ -161,7 +161,7 @@
       circling: p.circling, aid_valid: false, aid_core_az_deg: null, aid_amp_ms: null,
       wind_from_deg: 240, wind_ms: WIND_MS, top_m: 650 - 1.8 * t,
       track_n: points.length, track_epoch: 0,
-      task_rev: taskRev, tasks_rev: tasksRev, nav: n
+      task_rev: taskRev, tasks_rev: tasksRev, flight: "fake.1", nav: n
     };
   }
 

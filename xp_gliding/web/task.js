@@ -8,7 +8,8 @@
 // xpg_tasks once the snapshot's tasks_rev says it is made) and for the task (xpg_task, when
 // task_rev changes), and sends the pilot's choices (load_task, next_point, prev_point,
 // clear_task). A task being flown is lost only if the pilot says so: the page asks first, and sends
-// its task_rev as `over`; Python does nothing without it, should the start be crossed meanwhile.
+// its task_rev as `over`; Python does nothing without it, should the start be crossed meanwhile. It sends
+// the flight it was asked in too: what was asked in one flight is not done in the next.
 // Names from the files go in with textContent only.
 // Classic script, Chromium 117. License: GPL-3.0-or-later.
 "use strict";
@@ -33,6 +34,7 @@ xpg.task = (function () {
   var unitsName = null;
   var HOLD_MS = 800;  // no click is taken for this long where something new came under the mouse
   var question = null;  // {request, rev, at} while the pilot is asked
+  var flight = null;  // the snapshot's
   var listPlace = null;  // where the list was and what was in it, when last looked at
   var movedAt = 0;  // when it last moved
 
@@ -78,6 +80,7 @@ xpg.task = (function () {
   // Send a load or a clear; with a task begun and not finished, ask first. `chosen` is the row picked
   // {name, total_m}, null to clear.
   function askOrSend(request, chosen) {
+    request.flight = flight;
     if (!task || !lastNav || !lastNav.started || lastNav.finished) {
       request.over = null;
       act(request);
@@ -176,9 +179,12 @@ xpg.task = (function () {
       unitsName = s.units;
       drawTask();
     }
+    flight = s.flight;
     drawNav(s);
-    // What was asked about is no more: the task is another, or finished, or a new flight set it back.
-    if (question && (taskRev !== question.rev || !lastNav || !lastNav.started || lastNav.finished)) closeQuestion();
+    // What was asked about is no more: the task is another, or finished, or the flight is. By the snapshot: the
+    // task itself comes later.
+    if (question && (s.task_rev !== question.rev || flight !== question.request.flight ||
+                     !lastNav || !lastNav.started || lastNav.finished)) closeQuestion();
     watchList();
   }
 

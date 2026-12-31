@@ -23,7 +23,8 @@ read whole at once:
           Empty of all but `task` with its rev when none is loaded.
   tasks   the tasks folder:
             tasks    rev, the row loaded or 0, a note
-            row      its number from 1, points, metres in all, the file, the name
+            row      its number from 1, points, metres in all, the file, the name, and what tells it from the file's
+                     others while they are as they are: with the file, it knows the row again in a newer list
             bad      the file, why it offers no task
 
 What the instrument asks for is one line, words between tabs. The first word is the `flight` it read last:
@@ -39,7 +40,8 @@ was on the screen then. After it, the request (`parse_request`):
                       not finished: the pilot may have asked before it began
   load ROW REV OVER   the same, confirmed by the pilot: done over the task with rev OVER, begun or not, and
                       over no other
-  clear [REV]         no task; its file stays. With REV, only if the task loaded still has that rev
+  clear               no task; its file stays. As load, not done if a task is being flown
+  clear REV           the same, confirmed by the pilot: only the task with that rev, begun or not
   polar KG TURN V S V S ...   the glider's polar (level flight at sea level at that mass: km/h and m/s;
                       TURN: what a turn adds at 90 km/h), used where the plugin has none of its own
 
@@ -137,11 +139,14 @@ def tasks_text(rev, files, current, note):
     """(the text, [(file, index, key) of each row]) from the picker's list (`computer._list_tasks`)."""
     rows, lines, loaded = [], [], 0
     for entry in files:
+        seen = {}
         for task in entry["tasks"]:
             rows.append((entry["file"], task["index"], task["key"]))
             if current is not None and (current["file"], current["index"]) == rows[-1][:2]:
                 loaded = len(rows)
-            lines.append(("row", len(rows), task["points"], task["total_m"], entry["file"], task["name"]))
+            nth = seen[task["key"]] = seen.get(task["key"], 0) + 1  # a file may have the same task twice
+            lines.append(("row", len(rows), task["points"], task["total_m"], entry["file"], task["name"],
+                          f"{task['key']}.{nth}"))
         if entry["error"]:
             lines.append(("bad", entry["file"], entry["error"]))
     lines.insert(0, ("tasks", rev, loaded, note))
