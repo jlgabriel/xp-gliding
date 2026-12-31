@@ -437,7 +437,8 @@
       fill($("said"), s.said.filter(function (line) { return lines.indexOf(line[0]) < 0 && line[0].indexOf("Your last try") !== 0; })
         .map(function (line) { return el("p", line[0], line[1]); }));
       var buttons = s.waits ? [] : [button("Back", "back")];
-      fill($("buttons"), buttons.concat(s.buttons.map(function (b) { return button(b[0], b[1], main[b[1]]); })));
+      // In flight the card is there to be read: "Fly again" is not the one to press.
+      fill($("buttons"), buttons.concat(s.buttons.map(function (b) { return button(b[0], b[1], main[b[1]] && !s.in_flight); })));
       draw();
     } else if (s.mode === "draft") {
       hide($("result"), true);

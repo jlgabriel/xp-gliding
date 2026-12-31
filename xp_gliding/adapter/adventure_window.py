@@ -259,7 +259,7 @@ class AdventureWindow:
     # --- what is going on ----------------------------------------------------------------------
 
     def _mode(self):
-        stage, attempt = self.start.stage, self.attempt
+        stage = self.start.stage
         if stage in (adv.HOLDING, adv.READY):
             return "strip"
         if self.view == "import":
@@ -274,10 +274,14 @@ class AdventureWindow:
             refused = self.start.refused
             if refused is not None and refused.same(self.adventure) and not refused.same(self.start.adventure):
                 return "card"  # it says why
-            mine = attempt is not None and attempt.adventure.same(self.start.adventure)
-            over = mine and (attempt.landed or attempt.crashed)
-            return "card" if over else "strip"
+            return "strip" if self._in_flight() else "card"
         return "cover"
+
+    def _in_flight(self):
+        """An adventure is being flown, and is not over that we know: its task's try has not landed or crashed."""
+        attempt = self.attempt
+        return self.start.stage == adv.FLYING and not (
+            attempt is not None and attempt.adventure.same(self.start.adventure) and (attempt.landed or attempt.crashed))
 
     def _tell(self):
         if self.mode in ("import", "draft"):
@@ -288,7 +292,7 @@ class AdventureWindow:
         out = {"mode": self.mode, "chosen": self.chosen, "cards_rev": self._cards_rev, "card_rev": self._card_rev, "name": a.name if a is not None else "",
                "said": [[text, TONES.get(colour, "")] for text, colour in said],
                "buttons": [[label, action] for label, action in buttons],
-               "waits": start.stage in (adv.ASKED, adv.HOLDING), "flying": start.stage == adv.FLYING, "result": None}
+               "waits": start.stage in (adv.ASKED, adv.HOLDING), "flying": start.stage == adv.FLYING, "in_flight": self._in_flight(), "result": None}
         if tried and self.attempt.released and not (self.mode == "strip"):
             out["result"] = self._result(tried)
         return json.dumps(out, ensure_ascii=False)

@@ -93,11 +93,28 @@ def test_from_the_cover_to_the_strip_and_the_pilots_hands(page, monkeypatch):
     click(pi, xp, "take_over")
     pi.briefing.tick()
     assert not windows(xp) and not pi.briefing.visible and pi.adventure_start.stage == adv.FLYING
-    # Opened in flight it is the strip again, and from it the card.
+    # Opened in flight it is the card of the one flown, to be read again.
     command(xp, "toggle")
     state = answer(xp)
-    assert state["mode"] == "strip" and state["flying"]
-    assert click(pi, xp, "card")["mode"] == "card" and size(xp) == (1100, 720)
+    assert state["mode"] == "card" and state["flying"] and state["in_flight"] and size(xp) == (1100, 720)
+    assert state["name"] == "Bishop: First Wave" and call(xp, "card")["name"] == "Bishop: First Wave"
+
+
+def test_opened_in_flight_it_is_the_card_of_the_one_flown(page, monkeypatch):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch)
+    look_at_bishop(pi, xp)
+    click(pi, xp, "close")
+    command(xp, "toggle")
+    state = answer(xp)
+    assert state["mode"] == "card" and state["name"] == "Santiago: First Triangle" and dataref(xp, "adventures/chosen") == 1
+    assert state["in_flight"] and pi.adventure_start.stage == adv.FLYING and len(xp.flights) == 1  # nothing begun again
+    # Its folder taken away meanwhile: the strip, which needs no file.
+    command(xp, "toggle")
+    pi.briefing.tick()
+    monkeypatch.setattr(pi, "adventure_place", lambda adventure: None)
+    command(xp, "toggle")
+    assert answer(xp)["mode"] == "strip"
 
 
 def test_the_result_is_on_the_card_when_the_flight_ends(page, monkeypatch):

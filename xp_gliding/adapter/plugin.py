@@ -96,7 +96,7 @@ import traceback
 import xp
 
 from .. import __version__
-from .adventure import LENT_KEYS, AdventureError, Start, find_adventures, missing, read_adventure
+from .adventure import FLYING, LENT_KEYS, AdventureError, Start, find_adventures, missing, read_adventure
 from .adventure_card import poster
 from .adventure_window import AdventureWindow
 from .attempt import Attempt
@@ -1623,7 +1623,7 @@ class PythonInterface:
                     self.briefing.close()
                 else:
                     self.look_for_adventures()
-                    self.show_adventure()
+                    self.show_adventure("card" if self.choose_flown() else None)
             except Exception:
                 print(f"{TAG} error in an adventure's command, ignored:\n" + traceback.format_exc())
         return 1
@@ -1665,6 +1665,13 @@ class PythonInterface:
         if place is not None:
             self.briefing.chosen = place
         return place is not None
+
+    def choose_flown(self):
+        """Opened in flight, the window is for reading the card of the adventure being flown again (Juan Luis,
+        2026-12-30), whichever was looked at last: it is chosen. False with none in the air or its folder gone, and
+        when another was asked for and refused, whose card says why."""
+        start = self.adventure_start
+        return start.stage == FLYING and start.refused is None and self.choose_adventure(start.adventure)
 
     def adventure_card(self, n=None):
         """(the adventure or None, what keeps it from starting or ""), of the one chosen or of number n.
