@@ -56,6 +56,7 @@ DATA = {
     "sim/weather/region/thermal_rate_ms": 0.62,
     "sim/time/total_running_time_sec": 100.0,
     "sim/time/total_flight_time_sec": 100.0,
+    "sim/operation/misc/frame_rate_period": 1 / 60,
     "sim/flightmodel/position/indicated_airspeed": 48.6,
     "sim/aircraft/engine/acf_num_engines": 0,
     "sim/aircraft2/metadata/is_glider": 1,
@@ -5743,44 +5744,31 @@ def launch_frame(pi):
     assert pi.launch_flight_loop(1 / 60, 0.0, 0, None) == -1
 
 
+# The simulated seconds of each frame round a hitch of 0.16 s, as measured in X-Plane 12.4.4 (2026-12-30); a flight
+# loop was given the wall's: 1/60, 0.1614 and then 1/60 again.
+HITCH_STEPS = (0.0167, 0.0503, 0.0503, 0.0503, 0.0260, 0.0167)
+HITCH_WALL = (0.0167, 0.1614, 0.0170, 0.0165, 0.0170, 0.0163)
+
+
 def test_the_launches_step_on_simulated_time(plugin, monkeypatch):
     """X-Plane calls a flight loop with the wall's seconds; the tug, the winch and the rope move in
-    simulated ones, as the glider does (at 2x the tug flew at half its speed, 2026-12-09)."""
+    simulated ones, as the glider does: at 2x the tug flew at half its speed (2026-12-09), and at a
+    hitch it ran ahead of the glider and then fell behind it (2026-12-30)."""
     pi, xp, data = plugin
-    mod = sys.modules["xp_gliding.adapter.plugin"]
-    wall = [1000.0]
-    monkeypatch.setattr(mod.time, "perf_counter", lambda: wall[0])
-    clock = "sim/time/total_flight_time_sec"
-
-    def frames(n, rate):
-        for _ in range(n):
-            wall[0] += 1 / 60
-            data[clock] += rate / 60
-            dt = pi.sim_dt(1 / 60)
-        return dt
-
-    assert frames(120, 1.0) == 1 / 60  # exactly the wall's at 1x
-    assert frames(120, 2.0) == pytest.approx(2 / 60, rel=0.01)
-    data["sim/time/paused"] = 1
-    assert frames(600, 0.0) == pytest.approx(2 / 60, rel=0.01)  # the last rate kept, not the pause's 0
-    data["sim/time/paused"] = 0
-    assert frames(30, 2.0) == pytest.approx(2 / 60, rel=0.01)  # nor a mean over the pause
-    wall[0] += 1.0  # a hitch: the wall ran, X-Plane's clock did not
-    assert pi.sim_dt(1.0) == pytest.approx(2.0, rel=0.01)
-    assert frames(30, 2.0) == pytest.approx(2 / 60, rel=0.01)
-    assert frames(120, 0.75) == pytest.approx(0.75 / 60, rel=0.01)  # X-Plane's slowed clock at a low rate
-    data[clock] = 0.0  # a new flight: its clock starts over
-    assert frames(30, 1.0) == pytest.approx(0.75 / 60, rel=0.01)
-    assert frames(120, 1.0) == 1 / 60
-    # And that is what the tug is given.
-    seen = []
-    monkeypatch.setattr(pi.tug, "update", lambda dt, *a, **k: seen.append(dt))
+    step = "sim/operation/misc/frame_rate_period"
+    tug, wake, rope = [], [], []
+    monkeypatch.setattr(pi.tug, "update", lambda dt, *a, **k: tug.append(dt))
+    monkeypatch.setattr(pi.wake, "update", lambda dt, *a, **k: wake.append(dt))
+    monkeypatch.setattr(pi.tow, "update", lambda dt, *a, **k: rope.append(dt))
     monkeypatch.setattr(pi, "launches_ours", lambda: True)
-    frames(120, 2.0)
-    wall[0] += 1 / 60
-    data[clock] += 2 / 60
-    launch_frame(pi)
-    assert seen[-1] == pytest.approx(2 / 60, rel=0.01)
+    for wall, sim in tuple(zip(HITCH_WALL, HITCH_STEPS)) + ((1 / 60, 2 / 60), (0.5114, 0.0503), (1 / 60, 1 / 60)):
+        data[step] = sim
+        assert pi.launch_flight_loop(wall, 0.0, 0, None) == -1
+        assert pi.tow_flight_loop(wall, 0.0, 0, None) == -1
+        assert tug[-1] == wake[-1] == rope[-1] == sim
+    # Without a number from X-Plane, the wall's.
+    data[step] = math.nan
+    assert pi.sim_dt(1 / 60) == 1 / 60
 
 
 def test_the_winch_cable_is_ours_only_while_chosen(plugin):

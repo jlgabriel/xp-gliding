@@ -60,7 +60,7 @@ class XPlaneIO:
         self._state = tuple((attr, get[kind], xp.findDataRef(name)) for attr, name, kind in STATE)
         self._paused = xp.findDataRef("sim/time/paused")
         self._replay = xp.findDataRef("sim/time/is_in_replay")
-        self._flight_time = xp.findDataRef("sim/time/total_flight_time_sec")
+        self._frame_step = xp.findDataRef("sim/operation/misc/frame_rate_period")
         self._faxil = xp.findDataRef("sim/flightmodel/forces/faxil_plug_acf")
         self._fside = xp.findDataRef("sim/flightmodel/forces/fside_plug_acf")
         self._fnrml = xp.findDataRef("sim/flightmodel/forces/fnrml_plug_acf")
@@ -102,10 +102,10 @@ class XPlaneIO:
         """True while paused or in replay: no force is applied then."""
         return bool(xp.getDatai(self._paused) or xp.getDatai(self._replay))
 
-    def flight_time(self):
-        """X-Plane's simulated seconds since the flight began: a clock that runs at the rate the
-        flight model does (time acceleration, the slowed clock under 19 fps). Not a number without it."""
-        return math.nan if self._flight_time is None else xp.getDataf(self._flight_time)
+    def frame_step(self):
+        """The simulated seconds X-Plane moves the flight by in this frame: the same before its flight model
+        and after it, with time acceleration in it, 0.05 at most. Not a number without the dataref."""
+        return math.nan if self._frame_step is None else xp.getDataf(self._frame_step)
 
     def read_state(self, s):
         for attr, get, ref in self._state:

@@ -105,8 +105,7 @@ from .aircraft import DEFAULT_GEOMETRY, read_acf_geometry
 from .computer import Computer, browser_available
 from .config import (COMPUTERS, DAYS, INSTRUMENTS, LIMITS, MENU_CHOICES, choose_instrument, day_index, instrument_of,
                      instrument_on, load_settings, save_settings)
-from .core import (MAX_KICK_GAP_S, AircraftState, Injection, Injector, NativeThermalGuard, SimRate,
-                   wind_layers)
+from .core import AircraftState, Injection, Injector, NativeThermalGuard, wind_layers
 from ..engine.airstart import (SPEED_MS, clouds_from, pick_cloud, place_near,
                                 start_height_m, thermal_key)
 from ..engine.sun import SUN_MIN_DEG
@@ -827,7 +826,6 @@ class PythonInterface:
         self.route_choice = RouteChoice(self.settings, changed=lambda: self.refresh_menu())
         self.ring_choice = RingChoice(self.settings, changed=lambda: self.refresh_menu())
         self.launch_failed = False
-        self.launch_rate = SimRate()  # simulated seconds per wall second, for the launches (`sim_dt`)
         self.winch_missing_said = False
         self.short_cable_said = False
         self.native_cable_m = None  # X-Plane's own winch cable while ours is written, None while it is X-Plane's
@@ -2681,18 +2679,15 @@ class PythonInterface:
             return 0
 
     def sim_dt(self, since_last):
-        """A flight loop's time since its last call in simulated seconds, for the tug, the winch,
-        the wake and the rope. X-Plane gives it by the wall clock, and moves the glider and its
-        own line in simulated time: at 2x our tug, moved by the wall's, flew at half its speed for
-        the glider, 50 km/h (seen in X-Plane 12.4.4, 2026-12-09), and under 19 fps, where X-Plane
-        slows its clock, faster than it said. Measured as the kick's is (`core.SimRate`), from
-        X-Plane's flight time: exactly 1 at 1x, and a second behind a change. Paused, in replay or
-        after a hitch the two clocks part for a moment: measured afresh, the last rate kept."""
-        rate = self.launch_rate
-        if since_last > MAX_KICK_GAP_S or self.io.frozen():
-            rate.restart()
-            return since_last * rate.rate
-        return since_last * rate.update(time.perf_counter(), self.io.flight_time())
+        """The simulated seconds X-Plane moves the flight by in this frame, for the tug, the winch, the
+        wake and the rope. A flight loop is given the wall's, which part from them at 2x (the tug flew at
+        half its speed for the glider, 2026-12-09) and at every hitch: X-Plane moves the flight 0.05 s a
+        frame at most, and what a long frame leaves over in the frames after it (measured in X-Plane
+        12.4.4, 2026-12-30, at 1x and 2x). Moved by the wall's and a rate measured over a second, the
+        tug ran ahead of the glider at a hitch and then fell behind it, 8 m at once, and the rope went
+        slack and whipped taut (Juan Luis, Schanis, 2026-12-30)."""
+        step = self.io.frame_step()
+        return step if math.isfinite(step) else since_last
 
     def launch_stopped(self, where):
         self.launch_failed = True
