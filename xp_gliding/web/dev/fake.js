@@ -38,7 +38,9 @@
   TASK.remarks = ["Assigned areas (AAT) flown as cylinders, to be entered: Fake South (a long name to cut). " +
                   "The task is not scored as an AAT."];
   var LIST = {folder: "D:/Laminar/X-Plane 12/Output/xp-gliding/tasks", files: [
-    {file: "santiago.cup", error: null, tasks: [{index: 0, name: TASK.name, points: 4, total_m: TASK.total_m}]},
+    {file: "santiago.cup", error: null, tasks: [
+      {index: 0, key: "a", name: TASK.name, points: 4, total_m: TASK.total_m},
+      {index: 1, key: "b", name: "Another task, the same points", points: 4, total_m: TASK.total_m}]},
     {file: "turnpoints only.cup", error: "no tasks in this file", tasks: []}]};
   var taskRev = 0, tasksRev = 0, loaded = false, active = 0, started = false, finished = false;
   var lastSecond = -1;
@@ -198,6 +200,13 @@
       if (cmd === "set" && request.screen) screen = request.screen;
       if (cmd === "target") ahead = Math.max(0, Math.min(TASK.points.length - 1 - active, ahead + request.delta));
       if (cmd === "list_tasks") setTimeout(function () { tasksRev++; }, 150);
+      // As Python: a task being flown is lost only with its rev in `over`.
+      if ((cmd === "load_task" || cmd === "clear_task") && started && !finished && request.over !== taskRev) {
+        LIST.note = "Not " + (cmd === "load_task" ? "loaded" : "cleared") + ": your task has just begun.";
+        setTimeout(function () { tasksRev++; }, 150);
+        return Promise.resolve({ok: true});
+      }
+      LIST.note = "";
       if (cmd === "load_task") setTimeout(function () { loaded = true; active = 0; started = finished = false; taskRev++; }, 150);
       if (cmd === "clear_task") { loaded = false; taskRev++; }
       if (cmd === "next_point" && loaded) {

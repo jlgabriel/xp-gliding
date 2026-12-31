@@ -5,6 +5,10 @@ through datarefs, with no window of the plugin's open.
                             would no longer be understood, or would misread
   xp_gliding/link/ask       write any number, at least every ASK_S seconds, and the computers' work
                             goes on for the instrument, whatever the Instruments menu has chosen
+  xp_gliding/link/chosen    the `task_rev` of the task in use if the pilot chose it since the plugin started, in the
+                            window, on an instrument or by an adventure; 0 with no task, or with only the one kept
+                            from the last time. There without `ask`: an instrument with tasks of its own looks here
+                            to know when to follow the plugin's (since 2026-12-31; not there before)
   xp_gliding/link/seq       changes with each state made (5 a second), to see it is alive
   xp_gliding/link/state     text (bytes, UTF-8): the readings now; empty while there is nobody to work for,
                             the plugin's effect is off, the aircraft is not a glider or the computer stopped
@@ -32,12 +36,14 @@ class Link:
     def __init__(self, log):
         self.log = log
         self.seq = 0
+        self.chosen = 0
         self.run = "r" + os.urandom(4).hex()  # this start of the plugin (`nav/link.py`)
         self._flights = 0
         self.requests = []  # texts written, done by the computer's next tick
         self._asked_at = None
         self._bytes = dict.fromkeys(TEXTS, b"")
         ints = {"version": (lambda _: VERSION, None), "seq": (lambda _: self.seq, None),
+                "chosen": (lambda _: self.chosen, None),
                 "ask": (lambda _: int(self.asked()), self._on_ask)}
         self._refs = [xp.registerDataAccessor(f"xp_gliding/link/{name}", xp.Type_Int, int(write is not None),
                                               readInt=read, writeInt=write)

@@ -76,6 +76,18 @@
     <div id="task-list"></div>
   </section>
 </main>
+<!-- Over everything: asked before a task being flown is lost (task.js). -->
+<div id="task-ask" hidden>
+  <section>
+    <div id="ask-title"></div>
+    <div class="row"><span class="tag">LOST</span><span class="name" id="ask-lost"></span><span class="leg" id="ask-done"></span></div>
+    <div class="row" id="ask-new-row"><span class="tag">NEW</span><span class="name" id="ask-new"></span><span class="leg" id="ask-total"></span></div>
+    <div class="buttons">
+      <button type="button" id="ask-keep">Keep flying it</button>
+      <button type="button" id="ask-do"></button>
+    </div>
+  </section>
+</div>
 <!-- The Glide Computer (glide.js): a header with its screen and target, the map above, six
      readings below; the three screens GLIDE, INFO and THERMAL change the readings and the zoom. -->
 <header id="ghead">

@@ -16,8 +16,9 @@ What changes for a pilot in each version. Each release on [GitHub](https://githu
 - **A new flight begins the task again,** not yet started and without the last flight's times.
 - **The map's + and − in VR.** Pressed with a VR controller they did nothing: the hand's shake was taken for a drag. The button that follows the glider had the same fault.
 - **MacCready up to 7.5 m/s** with the commands; the menu goes to 5.
+- **A task being flown is not lost by one click.** Once you have started, choosing another task or pressing *Clear* asks first, with the name of the task you would lose and of the new one. Before the start one click still does it. If the new task cannot be loaded, yours goes on as it was. When the list moves because the task above it has changed, a click in that moment is not taken, so it does not load the wrong one.
 - **One reading from X-Plane that is not a number** no longer leaves the vario without a figure until the next flight.
-- **An instrument in the cockpit can show the Glide Computer's work,** with no window of XP-Gliding's open. [How it works](docs/how-it-works.md) says how, for who makes one.
+- **An instrument in the cockpit can show the Glide Computer's work,** with no window of XP-Gliding's open. [How it works](docs/how-it-works.md) says how, for who makes one. [XP-Soar](https://github.com/jlgabriel/xp-soar), an instrument for the cockpit, follows the task you load here.
 
 ## 2.13 — 2026-12-24
 

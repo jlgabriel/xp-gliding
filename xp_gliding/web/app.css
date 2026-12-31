@@ -477,6 +477,51 @@ body:not(.has-task) #navrow {
 #task .pick.current { border-color: #ff4fd8; }
 #task .pick.loading { opacity: 0.6; }
 
+#task-note { min-height: 1.35em; }  /* a note coming or going does not move the list */
+#task-note.warn { color: #ffb02e; }
+/* The list has just moved: a click aimed at what was there is not taken. */
+#task-list.moved { opacity: 0.55; }
+
+/* Asked before a task being flown is lost. It covers the page, so nothing under it moves or is clicked. */
+#task-ask {
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.65);
+  font-size: 13px;
+}
+#task-ask[hidden] { display: none; }
+#task-ask section {
+  width: 100%;
+  max-width: 340px;
+  background: var(--cell);
+  border: 1px solid #ffb02e;
+  border-radius: 6px;
+  padding: 10px;
+}
+#ask-title { font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+#task-ask .row { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; min-width: 0; }
+#task-ask .tag { flex: none; width: 3.6em; color: var(--dim); font-weight: 700; font-size: 11px; }
+#task-ask .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+#task-ask .leg { flex: none; color: var(--dim); }
+#task-ask .buttons { display: flex; gap: 8px; margin-top: 10px; }
+#task-ask button {
+  flex: 1;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  background: #1c2530;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 7px 8px;
+  cursor: pointer;
+}
+#task-ask #ask-do { border-color: #ffb02e; color: #ffb02e; }
+
 /* The task on the map. */
 #map .task-line { stroke-width: 4; }
 #map .task-label {

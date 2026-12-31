@@ -116,6 +116,42 @@ def test_the_list_a_task_loaded_and_unloaded(cockpit):
     assert cockpit.read("task").split("\t")[0] == "task" and len(cockpit.read("task").splitlines()) == 1
 
 
+def chosen(cockpit):
+    """The dataref, there without `ask`, and the state's word for the same."""
+    read, _, refcon, _ = cockpit.xp.accessors["xp_gliding/link/chosen"]
+    state = cockpit.fly()
+    assert read(refcon) in (0, int(state["task_rev"])) and state["task_chosen"] == str(int(read(refcon) != 0))
+    return read(refcon) != 0
+
+
+def test_the_task_in_use_says_whether_the_pilot_chose_it(cockpit):
+    computer = cockpit.pi.computer
+    assert not chosen(cockpit)
+    load(cockpit)
+    assert chosen(cockpit)
+    computer.new_flight()
+    assert chosen(cockpit)  # still the one chosen
+    own = computer.task
+    computer.lend_task(Task(taskfiles.load(EXAMPLE).tasks[0]))
+    assert chosen(cockpit)  # an adventure begun is a choice
+    computer.take_task_back()
+    assert computer.task.name == own.name and chosen(cockpit)  # his again, chosen as it was
+    cockpit.do("clear")
+    assert not chosen(cockpit)
+
+
+def test_a_task_kept_from_the_last_time_is_not_one_chosen(cockpit):
+    computer = cockpit.pi.computer
+    load(cockpit)
+    computer._set_task(None)
+    computer._load_saved_task()  # as the plugin starts
+    assert computer.task is not None and not chosen(cockpit)
+    computer.lend_task(Task(taskfiles.load(EXAMPLE).tasks[0]))
+    assert chosen(cockpit)
+    computer.take_task_back()
+    assert computer.task is not None and not chosen(cockpit)
+
+
 def test_a_row_of_an_old_list_loads_nothing(cockpit):
     cockpit.fly()
     cockpit.do("list")

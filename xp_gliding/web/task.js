@@ -7,7 +7,9 @@
 // which point is next, bearing and distance. The page asks for the list (xpg_do list_tasks, then
 // xpg_tasks once the snapshot's tasks_rev says it is made) and for the task (xpg_task, when
 // task_rev changes), and sends the pilot's choices (load_task, next_point, prev_point,
-// clear_task). Names from the files go in with textContent only.
+// clear_task). A task being flown is lost only if the pilot says so: the page asks first, and sends
+// its task_rev as `over`; Python does nothing without it, should the start be crossed meanwhile.
+// Names from the files go in with textContent only.
 // Classic script, Chromium 117. License: GPL-3.0-or-later.
 "use strict";
 
@@ -29,21 +31,30 @@ xpg.task = (function () {
   var fitNext = false;  // the next task comes from the pilot's choice: the map shows it whole
   var lastNav = null;  // the last nav drawn
   var unitsName = null;
+  var HOLD_MS = 800;  // no click is taken for this long where something new came under the mouse
+  var question = null;  // {request, rev, at} while the pilot is asked
+  var listPlace = null;  // where the list was and what was in it, when last looked at
+  var movedAt = 0;  // when it last moved
 
   function find() {
     els = {};
     ["navrow", "nav-role", "nav-name", "nav-limit", "nav-arrow", "nav-bearing", "nav-dist", "task-name",
      "task-total", "task-remarks", "task-points", "task-buttons", "task-list", "task-folder", "task-refresh",
-     "task-note"].forEach(function (id) {
+     "task-note", "task-ask", "ask-title", "ask-lost", "ask-done", "ask-new-row", "ask-new", "ask-total",
+     "ask-keep", "ask-do"].forEach(function (id) {
       els[id] = document.getElementById(id);
     });
     els["task-refresh"].addEventListener("click", list);
     var buttons = els["task-buttons"].querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) {
       buttons[i].addEventListener("click", function (e) {
-        send({cmd: e.currentTarget.getAttribute("data-cmd")});
+        var cmd = e.currentTarget.getAttribute("data-cmd");
+        if (cmd === "clear_task") askOrSend({cmd: cmd}, null);
+        else send({cmd: cmd});
       });
     }
+    els["ask-keep"].addEventListener("click", function () { answer(false); });
+    els["ask-do"].addEventListener("click", function () { answer(true); });
   }
 
   function send(request) {
@@ -60,6 +71,73 @@ xpg.task = (function () {
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
+  }
+
+  // --- a task being flown is not lost by one click -------------------------------------------
+
+  // Send a load or a clear; with a task begun and not finished, ask first. `chosen` is the row picked
+  // {name, total_m}, null to clear.
+  function askOrSend(request, chosen) {
+    if (!task || !lastNav || !lastNav.started || lastNav.finished) {
+      request.over = null;
+      act(request);
+      return;
+    }
+    question = {request: request, rev: taskRev, at: Date.now()};
+    var u = f.units(unitsName);
+    setText(els["ask-title"], chosen ? "Replace the task being flown?" : "Clear the task being flown?");
+    setText(els["ask-lost"], task.name);
+    setText(els["ask-done"], Math.round(lastNav.task_done * 100) + " % done");
+    els["ask-new-row"].style.display = chosen ? "" : "none";
+    setText(els["ask-new"], chosen ? chosen.name : "");
+    setText(els["ask-total"], chosen ? f.distance(chosen.total_m, u) + " " + u.distance : "");
+    setText(els["ask-do"], chosen ? "Replace it" : "Clear it");
+    els["task-ask"].hidden = false;
+  }
+
+  function closeQuestion() {
+    question = null;
+    els["task-ask"].hidden = true;
+  }
+
+  // The second click of a double click is no answer.
+  function answer(yes) {
+    if (!question || Date.now() - question.at < HOLD_MS) return;
+    var request = question.request;
+    request.over = question.rev;
+    closeQuestion();
+    if (yes) act(request);
+  }
+
+  function act(request) {
+    if (request.cmd === "load_task") {
+      loading = {file: request.file, index: request.index};
+      fitNext = true;
+      wantList();  // Python makes the list again after the load: current as it now is
+      drawList();
+    } else {
+      wantList();  // and after a clear, or with the reason why not
+    }
+    send(request);
+  }
+
+  // The list moves by itself when the task over it changes, and so do its rows when the folder is read
+  // again. A click aimed before that would fall on another task: for a moment none is taken.
+  function watchList() {
+    var box = els["task-list"];
+    if (!box.offsetParent) {  // not in view
+      listPlace = null;
+      return;
+    }
+    var place = [box.offsetTop, box.offsetWidth];
+    for (var i = 0; i < files.length; i++) {
+      place.push(files[i].file, !!files[i].error);
+      for (var j = 0; j < files[i].tasks.length; j++) place.push(files[i].tasks[j].key);
+    }
+    place = JSON.stringify(place);
+    if (listPlace !== null && place !== listPlace) movedAt = Date.now();
+    listPlace = place;
+    box.classList.toggle("moved", Date.now() - movedAt < HOLD_MS);
   }
 
   // Ask Python to read the tasks folder again; the list comes when tasks_rev changes.
@@ -99,6 +177,9 @@ xpg.task = (function () {
       drawTask();
     }
     drawNav(s);
+    // What was asked about is no more: the task is another, or finished, or a new flight set it back.
+    if (question && (taskRev !== question.rev || !lastNav || !lastNav.started || lastNav.finished)) closeQuestion();
+    watchList();
   }
 
   // The row under the strip: the point flown to, which way to turn, bearing and distance.
@@ -157,6 +238,7 @@ xpg.task = (function () {
     fitNext = false;
     drawTask();
     drawList();
+    watchList();
   }
 
   function drawTask() {
@@ -216,9 +298,12 @@ xpg.task = (function () {
     setText(els["task-folder"], folder.replace(/^.*[\\\/](Output[\\\/])/, "$1"));
     els["task-folder"].title = folder;
     loading = null;  // a load makes the list again: the task, if it loaded, comes with task_rev
+    if (r.note) fitNext = false;  // it did not
+    els["task-note"].classList.toggle("warn", !!r.note);
     setText(els["task-note"], files.length ? String(r.note || "") :
       "No task files here. Put CUP or PLN files in X-Plane's Output/xp-gliding/tasks/ folder and press ↻.");
     drawList();
+    watchList();
   }
 
   function drawList() {
@@ -240,20 +325,17 @@ xpg.task = (function () {
         var isLoading = loading && loading.file === file.file && loading.index === t.index;
         if (isCurrent) b.classList.add("current");
         if (isLoading) b.classList.add("loading");
-        b.addEventListener("click", pick.bind(null, file.file, t.index, String(t.key || "")));
+        b.addEventListener("click", pick.bind(null, file.file, t));
         box.appendChild(b);
       }
     }
   }
 
   // The key says which task was meant: Python loads it only if the file still has it.
-  function pick(file, index, key) {
-    loading = {file: file, index: index};
-    current = {file: file, index: index};
-    fitNext = true;
-    wantList();  // Python makes the list again after the load: current as it now is
-    send({cmd: "load_task", file: file, index: index, key: key});
-    drawList();
+  function pick(file, t) {
+    watchList();
+    if (Date.now() - movedAt < HOLD_MS) return;
+    askOrSend({cmd: "load_task", file: file, index: t.index, key: String(t.key || "")}, t);
   }
 
   // The TASK view shown: the folder read again, so a file just put there appears.

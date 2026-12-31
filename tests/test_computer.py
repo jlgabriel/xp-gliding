@@ -964,12 +964,46 @@ def test_points_by_hand_and_clearing_the_task(plugin, tmp_path):
     tick(pi), tick(pi)
     assert state_of(window)["nav"]["name"] == "Turn"
     rev = state_of(window)["task_rev"]
-    call(window, "xpg_do", {"cmd": "clear_task"})
+    call(window, "xpg_do", {"cmd": "clear_task", "over": rev})
     tick(pi), tick(pi)
     state = state_of(window)
     assert state["nav"] is None and state["task_rev"] == rev + 1
     assert json.loads(call(window, "xpg_task"))["name"] is None
     assert saved(pi)["computer_task"] == "" and dataref(xp, "computer/nav_index") == -1
+
+
+def test_a_task_being_flown_is_lost_only_when_the_pilot_confirmed_it(plugin, tmp_path):
+    pi, xp, data = plugin
+    write_tasks(tmp_path)
+    choose(xp, "Flight Computer")
+    tick(pi)
+    wid, window = the_window(xp)
+    other = load_request(tmp_path, 1)
+
+    def do(request):
+        assert json.loads(call(window, "xpg_do", request))["ok"]
+        tick(pi), tick(pi)
+        return pi.computer.task and pi.computer.task.name, json.loads(call(window, "xpg_tasks"))["note"]
+
+    assert do(other) == ("Other", "")  # not begun: one click, as always
+    assert do({"cmd": "clear_task"}) == (None, "")
+    assert do({**load_request(tmp_path, 0), "over": None}) == ("Short", "")
+    fly(pi, data, 20.0)  # across the start line
+    progress, rev = pi.computer.progress, pi.computer.task_rev
+    assert progress.started
+    for over in ({}, {"over": None}, {"over": True}, {"over": "1"}):
+        assert do({**other, **over}) == ("Short", "Not loaded: your task has just begun.")
+        assert do({"cmd": "clear_task", **over}) == ("Short", "Not cleared: your task has just begun.")
+    assert do({**other, "over": rev - 1}) == ("Short", "Not loaded: the task in use has changed.")
+    assert do({"cmd": "clear_task", "over": rev - 1}) == ("Short", "Not cleared: the task in use has changed.")
+    assert do({**other, "over": rev, "key": "0" * 12}) == (  # confirmed, but the file has it no more
+        "Short", "That task is no longer in its file as listed: pick it again.")
+    assert pi.computer.progress is progress and pi.computer.task_rev == rev  # nothing of it was lost
+    assert saved(pi)["computer_task"] == "short.cup#0"
+    assert do({**other, "over": rev}) == ("Other", "")
+    assert do(load_request(tmp_path, 0)) == ("Short", "")  # the new one is not begun
+    pi.computer.progress.started = pi.computer.progress.finished = True
+    assert do(other) == ("Other", "")  # finished: nothing to lose
 
 
 def test_only_a_listed_file_and_a_task_in_it_can_be_loaded(plugin, tmp_path):

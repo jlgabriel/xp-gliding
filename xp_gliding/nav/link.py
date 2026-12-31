@@ -8,7 +8,9 @@ read whole at once:
           known has no line. `nav_...` is the point flown to, `target_...` the target looked at. `run`
           is another text each time the plugin starts: the revs begin again, so a task or a list kept
           from another run is not this one's, whatever its rev. `flight` is another text at each new
-          flight too, for the requests.
+          flight too, for the requests. `task_chosen` is 1 if the pilot chose the task in use since the plugin
+          started, 0 if it is only the one kept from the last time, or there is none; `adventure` is 1 while
+          an adventure is flown, whose task is lent for that flight.
   task    the task loaded, one line each, its fields between tabs, "-" for a height not given:
             task     rev, metres in all, the file, the name
             remark   a remark of the file's reader
