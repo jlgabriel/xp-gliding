@@ -270,7 +270,7 @@ Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top;
 | Training markers | A ring at your height over each nearby thermal, and a column up to its cloud. With a mountain wave, a line of the widest rings along each of the first bands, where its lift is best at your height | `xp_gliding/markers/toggle` |
 | Look at the clouds from above | The camera 20 km above the highest cloud top at the glider, looking straight down, with the glider's nose up the screen, following it, and a glider shape in the middle where it is. With *Training markers* on it also shows the thermals around (see [X-Plane's sky](#x-planes-sky)), and with a mountain wave its band marks, as diamonds. Choose it again, or another view, to come back. Not in VR or in a replay | `xp_gliding/view/from_above` |
 | Put me near a cloud | Sets the glider flying 1.5 km from the nearest cloud that will last a few minutes more, on the side you were on, heading for it, a little over halfway from the ground to the cloud's base. Needs *Cumulus clouds* on, and the clouds take a few seconds to form after a flight starts. Not in X-Plane's sky | `xp_gliding/airstart/near_cloud` |
-| Soaring Adventures... | A window with the prepared flights; click one for its card, with its map, the ground along the flight and tips. Looking at them changes nothing. *Fly Adventure* ends the flight you are in and loads the adventure's own: glider, place, hour, wind and the plugin's settings. *Fly again* starts it over. Once the flight is loaded the window is only a small strip at the left, away from the tug. Opened from the menu in flight, it shows the card of the adventure you are flying, to read again; there *Fly again* starts it over.<br>*Bishop: First Wave* starts in the air. The glider is held there until the wind, the wave and its cloud are there, some seconds, and the flight then waits paused: *Take over*, or X-Plane's own pause key, gives you the stick. Before that, turn on *Oxygen for the pilot* in the menu: the small window reminds you in every adventure that needs it. Take it at once, as the nose drops if nobody holds it.<br>*Santiago: First Triangle* starts on runway 01 at Tobalaba behind the tug, which waits until you release the wheel brake. The computer opens with the task, 29.5 km round two hills; the start line counts only once you have released the rope. When you have landed, the card comes back with the points you reached marked on its map, how far you came, the time from the start line and your height when you left Cerro Manquehue.<br>The other seven ask one thing each, in the white box of the card:<br>*Bitterwasser: The Long Way Home* (Namibia, 120 km, ASG29 NG, from the air): cumulus in streets along the way, to change between. The glider is held until the clouds near it stand, some 20 seconds and never more than 35.<br>*Vitacura: The Blue Foothills* (Santiago, 55 km, ASK 21, tow): no clouds, and thermals from the slopes that face the sun.<br>*Saint-Auban: Three Equal Sides* (France, 91 km, ASK 21, tow): straight over the mountains, or the longer way round.<br>*Minden: The Return Ticket* (Nevada, 103 km, ASG29 NG, tow): the height to leave the turn point with, so as to clear a ridge against the wind.<br>*Omarama: The Next Band* (New Zealand, 59 km, ASG29 NG, from the air): mountain wave, and when to leave one band for the next.<br>*Bariloche: The Lens over the Lake* and *When the Lens Is Gone* (Argentina, ASK 21, from the air): the same wave twice, with its cloud and without it.<br>A glider that does not stand braked, as the ASG29 with its airbrakes closed, waits paused behind the tug instead: the tug goes when you press *Take over*.<br>Your own settings, instrument and task come back with your next flight, except one you change in the menu while you fly the adventure, which stays as you put it. *Import* makes an adventure of a Sim Soaring Club package you have downloaded, shown before you fly it, and keeps it in *My Adventures*: see [From a Sim Soaring Club task](making-adventures.md#from-a-sim-soaring-club-task). You can also add flights of your own: see [Making a Soaring Adventure](making-adventures.md). Where X-Plane's browser windows are not available, or the page does not load, a plain window with the same texts and buttons takes its place, and its *Next adventure* goes from one to the other. Needs the ASK 21 that comes with X-Plane (and its Piper Super Cub for the tow), the ASG29 B21 NG, in any folder under `Aircraft/`, for the three that name it (a card says so if a glider is missing, and where to get it), X-Plane 12.4 and XPPython3 4.8.0 | `xp_gliding/adventures/toggle`, `xp_gliding/adventures/fly`, `xp_gliding/adventures/next`, `xp_gliding/adventures/take_over` |
+| Soaring Adventures... | The window of the prepared flights, and of the Sim Soaring Club's packages: see [Soaring Adventures](#soaring-adventures) | `xp_gliding/adventures/toggle`, `xp_gliding/adventures/fly`, `xp_gliding/adventures/next`, `xp_gliding/adventures/take_over` |
 
 **Kind of flight and Day**
 
@@ -364,6 +364,44 @@ Choosing another sky, seed, depth or cloud style in flight replaces the clouds a
 The menu's last line, greyed out, says what the plugin is doing: how many thermals are within reach and the depth of the day in use (with *Daily cycle* on, the depth now and the afternoon's), or why there are none. The two greyed lines above it say what was read from X-Plane's weather, in X-Plane's sky or after *Read X-Plane's weather*.
 
 In X-Plane's sky, *Day*, *Sky*, *Strength of the day* and *Depth of the thermal layer* are greyed out, since the weather and the difficulty set them; your choices there are kept for the other kinds of flight. The difficulty also decides *Good and bad areas* and *Sharper thermal edges*, whatever their ticks say, and *Cumulus clouds* and *Cloud style* do nothing, since the clouds are X-Plane's.
+
+## Soaring Adventures
+
+Nine prepared flights, each with everything set: the glider, the place, the hour, the wind and the plugin's sky. *Plugins → XP-Gliding → Soaring Adventures...* opens their window. Click one for its card, with its map, the ground along the flight and tips; looking at them changes nothing. *Fly Adventure* ends the flight you are in and loads the adventure's. *Fly again* starts it over.
+
+| Adventure | Where | Lift | Glider, and how it begins |
+| --- | --- | --- | --- |
+| *Bishop: First Wave* | Sierra Nevada, California | Mountain wave | ASK 21, in the air |
+| *Santiago: First Triangle* | Tobalaba, Chile, 29.5 km | Thermals | ASK 21, aerotow |
+| *Bitterwasser: The Long Way Home* | Namibia, 120 km | Thermals, in streets | ASG29 NG, in the air |
+| *Vitacura: The Blue Foothills* | Santiago, Chile, 55 km | Thermals from the slopes in the sun, no clouds | ASK 21, aerotow |
+| *Saint-Auban: Three Equal Sides* | France, 91 km | Thermals | ASK 21, aerotow |
+| *Minden: The Return Ticket* | Nevada, 103 km | Thermals | ASG29 NG, aerotow |
+| *Omarama: The Next Band* | New Zealand, 59 km | Mountain wave | ASG29 NG, in the air |
+| *Bariloche: The Lens over the Lake* | Nahuel Huapi, Argentina | Mountain wave, with its cloud | ASK 21, in the air |
+| *Bariloche: When the Lens Is Gone* | Nahuel Huapi, Argentina | The same wave, without it | ASK 21, in the air |
+
+### What they need
+
+- **To fly one:** X-Plane 12.4 and XPPython3 4.8.0 or later. With earlier versions the cards can be read, and say so.
+- **The gliders:** the ASK 21 that comes with X-Plane, and its Piper Super Cub for the tow. Three of them name the ASG29 B21 NG, which can be in any folder under `Aircraft/`. A card says so if a glider is missing, and where to get it.
+- **For the window with maps, and its *Import* page:** the same browser windows as the Flight Computer, so X-Plane 12.4.4. Where they are not available, or the page does not load, a plain window takes its place, with the same texts and the buttons to fly; its *Next adventure* goes from one to the other, and it has no map and no *Import*.
+
+### Flying one
+
+**Begun in the air,** the glider is held until the wind, the lift and the clouds near it are there, some seconds and never more than 35, and the flight then waits paused. *Take over*, or X-Plane's own pause key, gives you the stick. Take it at once, as the nose drops if nobody holds it. If the adventure needs *Oxygen for the pilot*, the small window reminds you: turn it on in the menu before you take over.
+
+**Behind the tug,** the tug waits until you release the wheel brake. A glider that does not stand braked, as the ASG29 with its airbrakes closed, waits paused instead, and the tug goes when you press *Take over*.
+
+**With a task,** the computer opens with it. After a tow the start line counts only once you have released the rope. When you have landed the card comes back with the points you reached marked on its map, how far you came and the time from the start line.
+
+Once the flight is loaded the window is only a small strip at the left, away from the tug. Opened from the menu in flight, it shows the card of the adventure you are flying, to read again.
+
+Your own settings, instrument and task come back with your next flight, except one you change in the menu while you fly the adventure, which stays as you put it.
+
+### More flights
+
+*Import* makes an adventure of a Sim Soaring Club package you have downloaded, and shows it before you fly it. Leave the package as it comes, a `.zip` or a `.dphx`: one already unzipped is not seen. It stays in *My Adventures*: see [From a Sim Soaring Club task](making-adventures.md#from-a-sim-soaring-club-task). You can also write flights of your own: see [Making a Soaring Adventure](making-adventures.md).
 
 ## Launching
 

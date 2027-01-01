@@ -34,8 +34,12 @@ def height(m):
 
 
 def day(a):
-    minutes = int(a.hour * 60 + 0.5)
-    return f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {minutes // 60:02d}:{minutes % 60:02d}, wind {wind(a)}"
+    return f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {clock(a)}, wind {wind(a)}"
+
+
+def clock(a):
+    minutes = int(a.hour * 60 + 0.5) % 1440
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def wind(a):
@@ -97,9 +101,12 @@ def _round_the_task(a):
     """The edges of a map that holds the task and a start in the air, as a `map.json` gives them."""
     places = [(p.lat, p.lon) for p in a.task.points] + ([] if a.on_tow else [(a.lat, a.lon)])
     lats, lons = zip(*places)
+    if max(lons) - min(lons) > 180.0:
+        raise AdventureError("a map across 180 degrees is not drawn")
     cos = math.cos(math.radians((min(lats) + max(lats)) / 2.0))
     free = MARGIN * max(max(lats) - min(lats), (max(lons) - min(lons)) * cos) + 0.01
-    return {"west": min(lons) - free / cos, "east": max(lons) + free / cos, "south": min(lats) - free, "north": max(lats) + free}
+    return {"west": max(-180.0, min(lons) - free / cos), "east": min(180.0, max(lons) + free / cos),
+            "south": max(-85.0, min(lats) - free), "north": min(85.0, max(lats) + free)}
 
 
 def _lay_out(a, said, picture):
@@ -158,8 +165,9 @@ def _profile(said):
         raise AdventureError("the profile has no ground to draw")
     for item in _list(said, "lines", 10):
         line = _Part(item, "lines")
-        out["lines"].append({"kind": "way" if line.text("kind", 10) == "way" else "base",
-                             "points": [_pair(p, "lines", KM, MSL) for p in _list(line, "points", 500)]})
+        points = [_pair(p, "lines", KM, MSL) for p in _list(line, "points", 500)]
+        if len(points) > 1:  # the page draws from one to the next
+            out["lines"].append({"kind": "way" if line.text("kind", 10) == "way" else "base", "points": points})
     for item in _list(said, "labels", 12):
         label = _Part(item, "labels")
         out["labels"].append({"km": label.number("km", *KM), "m": label.number("m", *MSL), "text": label.text("text", 60),
@@ -170,7 +178,9 @@ def _profile(said):
         out["names"].append({"km": name.number("km", *KM), "text": name.text("text", 40)})
     if "wave" in said.data:
         wave = said.part("wave")
-        out["wave"] = {"m": wave.number("m", *MSL), "points": [_pair(p, "wave", KM, MSL) for p in _list(wave, "points", 2000)]}
+        points = [_pair(p, "wave", KM, MSL) for p in _list(wave, "points", 2000)]
+        if len(points) > 1:
+            out["wave"] = {"m": wave.number("m", *MSL), "points": points}
     if "lens" in said.data:
         lens = said.part("lens")
         out["lens"] = {"km": lens.number("km", *KM), "half_km": lens.number("half_km", 0.0, 100.0), "m": lens.number("m", *MSL)}

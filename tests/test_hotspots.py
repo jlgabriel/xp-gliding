@@ -184,3 +184,31 @@ def test_the_clouds_catalog_of_a_hotspot_flight_holds_the_files_thermals_only():
     fired = {(th.lat, th.lon, th.birth) for k in range(len(spots)) for s in (29, 30)
              for th in spots.generate(catalog.config, k, s)}
     assert clouds and clouds <= fired  # all three hotspots are within the clouds' reach
+
+
+def test_the_area_of_a_file_across_180_degrees_is_the_small_one():
+    fiji = h.HotspotSet([h.Hotspot(-18.0, 179.9, 100, 0.8), h.Hotspot(-18.1, -179.9, 100, 0.8)])
+    same = h.HotspotSet([h.Hotspot(-18.0, 9.9, 100, 0.8), h.Hotspot(-18.1, 10.1, 100, 0.8)])
+    assert fiji.area_km2() == pytest.approx(same.area_km2()) and fiji.area_km2() < 300.0
+
+
+def test_circling_in_the_wind_the_clouds_of_the_hotspots_it_comes_to_are_loaded():
+    """Circling, the glider stays in its tile of the air while the wind carries both over the ground: the
+    hotspots it came to had no clouds for up to a slot (Gemini's audit before 3.0)."""
+    from xp_gliding.engine.clouds import CloudCatalog
+    spots = h.HotspotSet([h.Hotspot(LAT, LON + k * 0.05, 643.0, 0.9) for k in range(-20, 21)])
+    drift = AirDrift()
+    t0 = NOON
+    drift.advance(0.0, 0.0, LAT, t0)
+    cat = CloudCatalog(config(), LocalFrame(LAT, LON), hotspots=spots, air_at=drift.to_air_at,
+                       ground_at=drift.to_ground_at)
+    while cat.update(t0, LAT, LON) or not cat.started:
+        pass
+    t = t0
+    for _ in range(300):  # 25 minutes at 12 m/s: 18 km
+        t += 5.0
+        drift.advance(12.0, 0.0, LAT, t)
+        cat.update(t, LAT, LON)
+    while cat.update(t, LAT, LON):
+        pass
+    assert f.hotspot_keys(spots, cat.config, cat.config.range_m, t, LAT, LON, drift.to_ground_at) <= set(cat._tiles)

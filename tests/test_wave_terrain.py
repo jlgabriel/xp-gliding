@@ -1055,3 +1055,25 @@ def test_two_plans_with_crests_in_different_winds_do_not_ask_for_each_other():
     assert made == 2
     there = wave.wants_plan(-33.0, -69.85, 500.0, *winds)  # 14 km on
     assert there is not None and there.aim_msl_m is None
+
+
+def test_a_wind_that_is_not_a_number_asks_for_no_plan():
+    wave = wt.TerrainWave()
+    assert wave.wants_plan(37.3, -118.4, 1250.0, [1000.0, 5000.0], [math.nan, 20.0], [0.0, 0.0]) is None
+
+
+def test_the_ground_that_comes_after_the_winds_were_lost_brings_no_wave_back():
+    """The air of before the loss was kept: the next plan took it, and lifted for a few seconds in
+    no wind (Astra's audit before 3.0)."""
+    def ground(lat, lon):
+        return 1250.0 + 2500.0 * math.exp(-((lon + 118.6) * 88_000.0 / 4000.0) ** 2)
+    wave = wt.TerrainWave()
+    plan = surveyed(wave, 37.35, -118.4, ground)
+    assert wave.contributes
+    survey = wt.Survey(plan)
+    while not survey.step(ground, 500):
+        pass
+    wave.clear()
+    wave.set_terrain(plan, survey.strips)
+    wave.advance(wt.HANDOVER_S)
+    assert not wave.contributes

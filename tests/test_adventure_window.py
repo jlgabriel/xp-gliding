@@ -424,3 +424,103 @@ def test_the_page_puts_an_adventures_words_in_as_text_only():
     assert "http" not in page  # nothing from the network
     for name in re.findall(r"url\(([^)]+)\)", page):
         assert (PACKAGE / "web" / name).is_file()
+
+
+def test_on_a_second_tow_nothing_of_a_task_begun_counts(page, monkeypatch):
+    pi, xp, data = page
+    begin_santiago(page, monkeypatch, towing=False)
+    c = pi.computer
+    fly_to(pi, xp, data, -33.4500, -70.5490, 45)
+    began = c.progress.start_t
+    assert c.progress.taken == [(0, "line")]
+    land(pi, xp, data)
+    fly_to(pi, xp, data, -33.4600, -70.5470, 30, flightmodel__failures__onground_any=0, flightmodel2__misc__tow_in_progress=1)
+    fly_to(pi, xp, data, -33.4500, -70.5490, 45)  # the tug over the line, which would start the clock again
+    c.on_do(c.window, '{"cmd":"next_point"}', None)
+    c.tick(time.monotonic())
+    assert c.start_closed and c.progress.taken == [(0, "line")] and c.progress.start_t == began
+    assert c.values()["nav"]["waits"]
+    fly_to(pi, xp, data, -33.4600, -70.5470, 45, flightmodel2__misc__tow_in_progress=0)
+    fly_to(pi, xp, data, -33.4500, -70.5490, 45)  # released, a start is a start again
+    assert c.progress.taken == [(0, "line"), (0, "line")] and c.progress.start_t > began
+
+
+def test_a_folder_with_another_adventure_in_it_shows_its_card_and_waits_for_a_click(page, tmp_path, monkeypatch):
+    pi, xp, data = page
+    own = tmp_path / "Output" / "xp-gliding" / "adventures" / "mine"
+    shutil.copytree(SANTIAGO, own)
+    command(xp, "toggle")
+    answer(xp)
+    n = pi.adventures.index(str(own))
+    assert click(pi, xp, "open", n=n)["name"] == "Santiago: First Triangle"
+    shutil.copyfile(BISHOP / "flight.json", own / "flight.json")
+    click(pi, xp, "fly")
+    assert not pi.adventure_start.busy and not xp.flights and pi.briefing.shown.name.startswith("Bishop")
+    click(pi, xp, "fly")
+    assert pi.adventure_start.busy and pi.adventure_start.adventure.name.startswith("Bishop")
+
+
+def test_a_new_revision_of_the_card_shown_is_flown(page, tmp_path):
+    pi, xp, data = page
+    own = tmp_path / "Output" / "xp-gliding" / "adventures" / "mine"
+    shutil.copytree(SANTIAGO, own)
+    command(xp, "toggle")
+    answer(xp)
+    click(pi, xp, "open", n=pi.adventures.index(str(own)))
+    told = json.loads((own / "flight.json").read_text(encoding="utf-8"))
+    told["revision"] += 1
+    (own / "flight.json").write_text(json.dumps(told), encoding="utf-8")
+    click(pi, xp, "fly")
+    assert pi.adventure_start.busy and pi.adventure_start.adventure.revision == told["revision"]
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_one_bad_adventure_does_not_take_the_others_cards(page, tmp_path, monkeypatch, breaks):
+    pi, xp, data = page
+    own = tmp_path / "Output" / "xp-gliding" / "adventures" / "mine"
+    own.mkdir(parents=True)
+    told = json.loads((BISHOP / "flight.json").read_text(encoding="utf-8"))
+    told["sky"]["seed"] = 10 ** 400
+    (own / "flight.json").write_text(json.dumps(told), encoding="utf-8")
+    if breaks:
+        from xp_gliding.adapter import plugin as plugin_module
+        real = plugin_module.read_adventure
+        monkeypatch.setattr(plugin_module, "read_adventure", lambda folder: 1 / 0 if folder == str(own) else real(folder))
+    pi.find_adventures()
+    posters = pi.adventure_posters()
+    assert len(posters) == len(pi.adventures) >= 2
+    bad = posters[pi.adventures.index(str(own))]
+    assert "cannot be used" in bad["lacking"] and len(bad["lacking"]) < 200
+    assert all("cannot be used" not in p["lacking"] for p in posters if p is not bad)
+
+
+def test_a_task_beside_180_degrees_has_its_map(tmp_path):
+    from types import SimpleNamespace
+
+    from xp_gliding.adapter import adventure_card
+    places = [SimpleNamespace(name="", lat=-18.0 + k / 10, lon=179.9 + k / 20) for k in range(2)]
+    a = SimpleNamespace(on_tow=True, task=SimpleNamespace(points=places, zones=[], legs_m=[]), wind_at=lambda msl: (0.0, 0.0), msl_m=0.0)
+    assert adventure_card.the_map(a, str(tmp_path)) is not None
+
+
+def test_a_profile_with_lines_of_nothing_is_drawn_without_them():
+    from xp_gliding.adapter.adventure import _Part
+    from xp_gliding.adapter.adventure_card import _profile
+    said = {"low_m": 0, "high_m": 3000, "ground": [[0, 100], [10, 200]], "lines": [{"kind": "way", "points": []}, {"kind": "base", "points": [[0, 1], [1, 2]]}],
+            "wave": {"m": 2000, "points": []}}
+    out = _profile(_Part(said, "profile"))
+    assert [line["kind"] for line in out["lines"]] == ["base"] and "wave" not in out
+
+
+def test_in_an_adventures_flight_an_aircraft_not_there_is_not_looked_for_again(page, monkeypatch):
+    """To walk all of Aircraft/ took 0.2 s, each time the window opened."""
+    import sys
+    pi = page[0]
+    pi.aircraft_found = {"gone.acf": None, "moved.acf": "Aircraft/nowhere/moved.acf"}
+    module = sys.modules["xp_gliding.adapter.plugin"]
+    monkeypatch.setattr(pi.adventure_start, "stage", module.FLYING)
+    pi.find_adventures()
+    assert "gone.acf" in pi.aircraft_found
+    monkeypatch.setattr(pi.adventure_start, "stage", "")
+    pi.find_adventures()
+    assert pi.aircraft_found == {}

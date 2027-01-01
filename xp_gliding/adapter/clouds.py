@@ -294,7 +294,9 @@ class CumulusClouds:
         lat, lon = drift.to_air(s.lat, s.lon)
         # Planning and loading tiles are each close to a frame's budget: never both at once. The
         # order takes an update of its own too.
-        if self.catalog.started and now >= self._next_plan:
+        # The change of rate that is due is by the sky's clock, which runs faster with the time accelerated: by
+        # ours alone a cloud went on filling four times too long at 4x.
+        if self.catalog.started and (now >= self._next_plan or t >= self.planner.next_change):
             e, n = frame.to_enu(lat, lon)
             actions = self.planner.step(self.thermals(), e, n, t, self.catalog.loaded_within_m(lat, lon))
             self._apply(actions, msl_m - s.agl_m, zi, drift, t, e, n)
@@ -405,6 +407,12 @@ class CumulusClouds:
         st = self.status
         if self.traveller is None:
             self.traveller = Traveller(self.sky, self.obj, self.made, self.feeder)
+            if self.traveller.instance is None:
+                self.traveller = None
+                self.clear()
+                self.failed = True
+                self.log("X-Plane gave no instance for the clouds; clouds off")
+                return
         for action, th, rate in actions:
             if action == CREATE:
                 if self.level_m is None:

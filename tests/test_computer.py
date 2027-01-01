@@ -9,6 +9,7 @@ two instruments share one set of instruments, and that a failure stops only the 
 import importlib
 import json
 import math
+import pathlib
 import re
 import sys
 import time
@@ -16,6 +17,8 @@ import time
 import pytest
 
 from test_plugin_smoke import ADAPTER_MODULES, DATA, OWN_STYLES, dataref, make_fake_xp
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 ASK21 = "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf"
 
@@ -1730,3 +1733,159 @@ def test_no_automatic_thermal_when_turned_off_or_in_the_flight_computer(plugin):
     pi.settings.computer_auto_thermal = False
     turn(pi, data, 20.0, 1)
     assert pi.settings.computer_screen == "glide"
+
+
+# --- what an outside review before 3.0 found ----------------------------------------------------
+
+
+def fly_round(pi, xp, data, zone, radius_m, begin_deg, seconds, hide):
+    """Half a circle about a zone, from begin_deg to the other side by the east, with the window open or closed."""
+    from xp_gliding.nav.geodesy import destination
+    if hide:
+        the_window(xp)[1]["visible"] = 0
+    steps = round(seconds / 0.1)
+    for i in range(-10, steps + 1):
+        data["sim/time/total_running_time_sec"] += 0.1
+        (data["sim/flightmodel/position/latitude"],
+         data["sim/flightmodel/position/longitude"]) = destination(zone.lat, zone.lon, begin_deg - 180 * max(i, 0) / steps, radius_m)
+        tick(pi)
+    if hide:
+        assert pi.computer.window is None
+        choose(xp, "Flight Computer")
+    for _ in range(6):
+        data["sim/time/total_running_time_sec"] += 0.1
+        tick(pi)
+
+
+@pytest.mark.parametrize("hide", [False, True])
+def test_a_start_flown_round_with_the_window_closed_is_not_taken(plugin, tmp_path, hide):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 1300)
+    p = pi.computer.progress
+    fly_round(pi, xp, data, p.task.zones[0], 1300.0, 180.0, 140.0, hide)
+    assert p.task.zones[0].line and not p.started and p.taken == []
+
+
+@pytest.mark.parametrize("hide", [False, True])
+def test_a_finish_flown_round_with_the_window_closed_is_not_taken(plugin, tmp_path, hide):
+    pi, xp, data = plugin
+    path = write_tasks(tmp_path) / "short.cup"
+    path.write_text(path.read_text().replace('"Other",', 'ObsZone=2,Style=3,R1=500m,Line=1\n"Other",'))
+    choose(xp, "Flight Computer")
+    tick(pi)
+    call(the_window(xp)[1], "xpg_do", load_request(tmp_path, 0))
+    tick(pi)
+    fly(pi, data, 144.0)
+    p = pi.computer.progress
+    assert p.taken == [(0, "line"), (1, "zone")] and p.task.zones[2].line
+    fly_round(pi, xp, data, p.task.zones[2], 700.0, 180.0, 88.0, hide)
+    assert p.taken == [(0, "line"), (1, "zone")] and not p.finished  # and what was taken before stays
+
+
+def test_with_the_window_closed_the_task_goes_on_from_where_it_was(plugin, tmp_path):
+    pi, xp, data = plugin
+    short_of_the_start(tmp_path, pi, xp, data, 50)
+    fly(pi, data, 6.0)
+    p = pi.computer.progress
+    assert p.started
+    the_window(xp)[1]["visible"] = 0
+    fly(pi, data, 10.0)
+    choose(xp, "Flight Computer")
+    fly(pi, data, 70.0)
+    assert p is pi.computer.progress and p.taken == [(0, "line"), (1, "zone")]
+
+
+def test_a_step_from_the_page_is_not_done_once_the_task_moved_on(plugin, tmp_path):
+    pi, xp, data = plugin
+    window = short_of_the_start(tmp_path, pi, xp, data, 1.5)
+    c = pi.computer
+    step = {"cmd": "next_point", "flight": c.link.flight, "only_at": [c.task_rev, 0]}
+    call(window, "xpg_do", step)
+    fly(pi, data, 0.1, north_ms=40.0)  # over the line in the tick that does it
+    assert c.progress.active == 1 and c.progress.taken == [(0, "line")]
+    call(window, "xpg_do", {**step, "only_at": [c.task_rev, 1]})
+    tick(pi)
+    assert c.progress.active == 2
+
+
+def test_a_step_from_the_page_asked_in_another_flight_is_not_done(plugin, tmp_path):
+    pi, xp, data = plugin
+    window = short_of_the_start(tmp_path, pi, xp, data, 500)
+    c = pi.computer
+    step = {"cmd": "next_point", "flight": c.link.flight, "only_at": [c.task_rev, 0]}
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    call(window, "xpg_do", step)
+    tick(pi)
+    assert not c.progress.started and c.progress.taken == []
+
+
+def test_the_page_says_where_the_task_stood_with_each_step():
+    page = (ROOT / "xp_gliding" / "web" / "task.js").read_text(encoding="utf-8")
+    assert "only_at: [taskRev, lastNav.finished ? task.points.length : lastNav.index]" in page
+
+
+def test_a_new_flight_begins_with_the_pilots_screen_and_not_the_automatic_thermal(plugin):
+    pi, xp, data = plugin
+    choose(xp, "Glide Computer")
+    pi.settings.computer_screen = "info"
+    turn(pi, data, 16, 1)
+    assert pi.settings.computer_screen == "thermal"
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    assert pi.settings.computer_screen == "info" and not pi.computer.auto_thermal
+    pi.settings.computer_screen = "thermal"  # the pilot's own stays
+    pi.XPluginReceiveMessage(0, xp.MSG_AIRPORT_LOADED, 0)
+    turn(pi, data, 25, 0)
+    assert pi.settings.computer_screen == "thermal"
+
+
+DAMAGED_PLN = ('<FlightPlan.FlightPlan><ATCWaypoint id="*Start+50;AAT0²:00;"><WorldPosition>N47,E9</WorldPosition></ATCWaypoint>'
+               '<ATCWaypoint id="*Finish"><WorldPosition>N48,E9</WorldPosition></ATCWaypoint></FlightPlan.FlightPlan>')
+
+
+def test_a_damaged_task_kept_from_the_last_time_does_not_stop_the_plugin(tmp_path, monkeypatch):
+    folder = tmp_path / "Output" / "xp-gliding" / "tasks"
+    folder.mkdir(parents=True)
+    (folder / "saved.pln").write_text(DAMAGED_PLN, encoding="utf-8")
+    pi, xp, data = start(tmp_path, monkeypatch, config={"computer_task": "saved.pln#0"})
+    assert pi.computer.task is not None  # its clock left out, the rest of the task is good
+    pi, xp, data = start(tmp_path, monkeypatch, config={"computer_task": "saved.pln#²"})
+    assert pi.computer.task is None
+
+
+def test_a_task_file_its_reader_did_not_foresee_is_one_with_no_task(tmp_path, monkeypatch, capsys):
+    from xp_gliding.nav import pln
+
+    def breaks(path):
+        raise IndexError("list index out of range")
+
+    folder = tmp_path / "Output" / "xp-gliding" / "tasks"
+    folder.mkdir(parents=True)
+    (folder / "saved.pln").write_text(DAMAGED_PLN, encoding="utf-8")
+    write_tasks(tmp_path)
+    monkeypatch.setattr(pln, "load", breaks)
+    pi, xp, data = start(tmp_path, monkeypatch, config={"computer_task": "saved.pln#0"})
+    assert pi.computer.task is None and "damaged (list index out of range)" in capsys.readouterr().out
+    choose(xp, "Flight Computer")
+    tick(pi)
+    window = the_window(xp)[1]
+    call(window, "xpg_do", {"cmd": "list_tasks"})
+    tick(pi)
+    files = {f["file"]: f for f in json.loads(call(window, "xpg_tasks"))["files"]}
+    assert files["saved.pln"]["error"].startswith("not read: damaged") and len(files["short.cup"]["tasks"]) == 2
+
+
+def test_the_computer_the_hud_stands_in_for_is_still_the_pilots_when_something_is_saved(tmp_path, monkeypatch):
+    chosen = {"hud_enabled": False, "computer_enabled": True, "computer_layout": "glide"}
+    pi, xp, data = start(tmp_path, monkeypatch, browser=False, config=chosen)
+    assert pi.settings.hud_enabled and not pi.settings.computer_enabled
+    pi.on_maccready(None, xp.CommandBegin, 1)
+    assert {key: saved(pi)[key] for key in chosen} == chosen
+    from xp_gliding.adapter.adventure import read_adventure
+    pi.lend_adventure(read_adventure(ROOT / "xp_gliding" / "assets" / "adventures" / "santiago-first-triangle"))
+    assert pi.settings.hud_enabled and not pi.settings.computer_enabled
+    pi.take_adventure_back()
+    pi.save()
+    assert pi.settings.hud_enabled and not pi.settings.computer_enabled
+    assert {key: saved(pi)[key] for key in chosen} == chosen
+    choose(xp, "Soaring HUD")  # and the HUD chosen is the HUD from then on
+    assert saved(pi)["hud_enabled"] and not saved(pi)["computer_enabled"]

@@ -47,7 +47,7 @@ import os
 
 from ..nav import taskfiles
 from ..nav.task import Task
-from .config import DEFAULTS, setting_ok
+from .config import DEFAULTS, exact_setting
 
 FORMAT = 1
 # The plugin's own, from the first to fly to the hardest, by folder; any other after them, by name.
@@ -129,9 +129,12 @@ class Adventure:
             route, release = start.text("tow_route", 20), start.number("release_above_field_m", 0.0, 10000.0)
             for key, value, where in (("tow_route", route, "tow_route"),
                                       ("tow_release_m", release, "release_above_field_m")):
-                if not setting_ok(key, value) or value == "xplane":
+                try:
+                    self.launch[key] = exact_setting(key, value)
+                except ValueError:
+                    raise AdventureError(f"start.{where} cannot be {value!r}") from None
+                if value == "xplane":
                     raise AdventureError(f"start.{where} cannot be {value!r}")
-                self.launch[key] = value
         else:
             self.msl_m = start.number("altitude_msl_m", -400.0, 11000.0)
             self.heading = start.number("heading_true_deg", 0.0, 360.0)
@@ -163,9 +166,10 @@ class Adventure:
         for key, value in sky.items():
             if key not in FILE_SKY_KEYS:
                 raise AdventureError(f"sky.{key} is not a setting an adventure can have")
-            if not setting_ok(key, value):
-                raise AdventureError(f"sky.{key} cannot be {value!r}")
-            self.sky[key] = value
+            try:
+                self.sky[key] = exact_setting(key, value)
+            except ValueError:
+                raise AdventureError(f"sky.{key} cannot be {_short(value)}") from None
         self.sky["enabled"] = True
 
         # The task: a CUP or PLN file in the adventure's folder (`read_adventure` loads it), its first task;
@@ -308,6 +312,15 @@ def _text(where, value, longest):
     return value.strip()
 
 
+def _short(value):
+    """A value as the file has it, for the pilot to read: cut short, and a whole number of any length."""
+    try:
+        said = repr(value)
+    except ValueError:  # longer than Python writes out
+        return "a number that long"
+    return said if len(said) <= 60 else said[:57] + "..."
+
+
 def _number(where, value, low, high):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
         raise AdventureError(f"{where} has to be a number from {low:g} to {high:g}")
@@ -320,7 +333,7 @@ def read_adventure(folder):
     try:
         if os.path.getsize(path) > MAX_BYTES:
             raise AdventureError(f"{FILE} is too large")
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             data = json.load(f)
     except OSError as exc:
         raise AdventureError(f"{FILE} could not be read: {exc.strerror}") from None
@@ -367,28 +380,32 @@ def installed(xplane, acfs):
     into. A link is followed once, and never to a folder it is in, or two of them would multiply at each level."""
     level, found = [os.path.join(xplane, "Aircraft")], {acf.lower(): [] for acf in acfs}
     linked = set()
-    for _ in range(DEEPEST):
+    for _ in range(DEEPEST + 1):  # Aircraft itself, and those under it
         if not level:
             break
         deeper = []
         for folder in level:
             try:
                 with os.scandir(folder) as entries:
-                    for entry in entries:
-                        if entry.is_dir():
-                            if entry.name.lower() in PARTS:
-                                continue
-                            if entry.is_symlink() or entry.is_junction():
-                                to = os.path.normcase(os.path.realpath(entry.path))
-                                here = os.path.normcase(os.path.realpath(folder))
-                                if to in linked or here == to or here.startswith(os.path.join(to, "")):
-                                    continue
-                                linked.add(to)
-                            deeper.append(entry.path)
-                        elif entry.name.lower() in found:
-                            found[entry.name.lower()].append(os.path.relpath(entry.path, xplane).replace("\\", "/"))
+                    there = list(entries)
             except OSError:
-                pass
+                there = []
+            for entry in there:
+                try:
+                    if entry.is_dir():
+                        if entry.name.lower() in PARTS:
+                            continue
+                        if entry.is_symlink() or entry.is_junction():
+                            to = os.path.normcase(os.path.realpath(entry.path))
+                            here = os.path.normcase(os.path.realpath(folder))
+                            if to in linked or here == to or here.startswith(os.path.join(to, "")):
+                                continue
+                            linked.add(to)
+                        deeper.append(entry.path)
+                    elif entry.name.lower() in found:
+                        found[entry.name.lower()].append(os.path.relpath(entry.path, xplane).replace("\\", "/"))
+                except OSError:  # one that cannot be read: the others of its folder are there
+                    pass
             yield
         level = deeper
     return [min(found[acf.lower()], key=lambda path: ("/laminar research/" not in path.lower(), path.count("/"), path.lower()), default=None) for acf in acfs]

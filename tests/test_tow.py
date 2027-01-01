@@ -484,3 +484,44 @@ def test_in_the_air_a_breathing_line_does_not_throw_the_rope(fps):
     assert tow.state == TOWING
     assert max(sags) < 1.5
     assert max(abs(q - p) for p, q in zip(sags, sags[1:])) < 0.1
+
+
+@pytest.mark.parametrize("name", ["rho", "tug_psi", "wind_x", "agl_m", "lat"])
+def test_a_frame_without_numbers_leaves_the_rope_as_it_is(name):
+    """One reading not a number, as while X-Plane loads something, stayed in the rope for the rest of
+    the tow (Gemini's audit before 3.0)."""
+    tow, io, objects, clock, _ = make()
+    io.r.towing = True
+    run(tow, io, clock, 3.0, climb_ms=2.0, speed_ms=25.0)
+    drawn, good = dict(objects.positions), getattr(io.r, name)
+    setattr(io.r, name, math.nan)
+    frame(tow)
+    assert tow.state == TOWING and objects.positions == drawn
+    setattr(io.r, name, good)
+    run(tow, io, clock, 1.0, climb_ms=2.0, speed_ms=25.0)
+    assert tow.state == TOWING and len(objects.positions) == SEGMENTS
+    assert all(math.isfinite(sum(place)) for place in objects.positions.values())
+
+
+def test_the_rope_goes_on_across_180_degrees():
+    tow, io, objects, clock, _ = make()
+    io.r.towing = True
+    io.r.lon = 179.99999
+    run(tow, io, clock, 1.0, speed_ms=25.0)
+    io.r.towing = False
+    run(tow, io, clock, 0.1)
+    assert tow.state == RELEASED
+    io.r.lon = -179.99999  # two metres on
+    frame(tow)
+    assert tow.state == RELEASED
+
+
+def test_with_no_instances_x_planes_line_stays():
+    tow, io, objects, clock, logs = make()
+    create = objects.create
+    objects.create = lambda obj, refs=None: None if objects.created == 3 else create(obj, refs)
+    io.r.towing = True
+    run(tow, io, clock, 0.5)
+    assert objects.created == objects.destroyed == 3 and objects.unloaded == 1 and not objects.positions
+    assert not io.hidden or not io.hidden[-1]
+    assert sum("gave no instance" in line for line in logs) == 1

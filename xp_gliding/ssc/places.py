@@ -29,6 +29,8 @@ import re
 import struct
 import sys
 
+from ..engine.geo import wrap_lon_deg
+
 FT = 0.3048
 KM_PER_DEG = 111.132
 APT = os.path.join("Earth nav data", "apt.dat")
@@ -42,6 +44,7 @@ PACKED_PIECE = 1 << 14
 SAME_KM = 3.0  # an airfield this near the task's is the same one under another code
 OTHER_KM = 10.0  # and with the same code this far from it, another one
 NEAR_KM = 60.0  # the nearest is told up to here
+WIDEST_KM = 10.0  # between two runways of a field
 _ROWS = re.compile(rb"\n(?:1 |16 |17 |100 )[^\n]*")
 
 
@@ -65,7 +68,7 @@ class End:
 
     def __init__(self, name, lat, lon, to_lat, to_lon):
         self.name, self.lat, self.lon = name, lat, lon
-        self.heading = math.atan2((to_lon - lon) * math.cos(math.radians(lat)), to_lat - lat)
+        self.heading = math.atan2(wrap_lon_deg(to_lon - lon) * math.cos(math.radians(lat)), to_lat - lat)
         self.length_m = 1000.0 * km_apart(lat, lon, to_lat, to_lon)
 
 
@@ -105,7 +108,7 @@ def find_airfield(xplane, code, lat, lon):
 
 def _read_apt(path, code, lat, lon):
     """Steps to the fields of a file within NEAR_KM."""
-    found, header, field = [], None, None
+    found, header, field, taken = [], None, None, False
     with open(path, "rb") as f:
         rest = b"\n"
         while True:
@@ -119,14 +122,15 @@ def _read_apt(path, code, lat, lon):
                         continue
                     if field is None or field.ends == []:
                         try:
-                            near = abs(float(row.split(None, 10)[9]) - lat) < NEAR_KM / KM_PER_DEG
+                            near = abs(float(row.split(None, 10)[9]) - lat) < (NEAR_KM + WIDEST_KM) / KM_PER_DEG
                         except (ValueError, IndexError):
                             continue
                         if not near:
                             continue
                     if field is None:
-                        field = _field(header)
-                    if field is not None and _add_runway(field, row, lat, lon) and len(field.ends) == 2 and field.km <= NEAR_KM:
+                        field, taken = _field(header), False
+                    if field is not None and _add_runway(field, row, lat, lon) and not taken and field.km <= NEAR_KM:
+                        taken = True  # by any of its runways: the first may be a little too far
                         found.append(field)
                 else:
                     header, field = row if row.startswith(b"\n1 ") else None, None
@@ -152,7 +156,7 @@ def _add_runway(field, row, lat, lon):
     except (ValueError, IndexError):
         return False
     field.ends += [End(*a, *b[1:]), End(*b, *a[1:])]
-    field.km = min(field.km, km_apart(lat, lon, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0))
+    field.km = min(field.km, km_apart(lat, lon, (a[1] + b[1]) / 2.0, a[2] + wrap_lon_deg(b[2] - a[2]) / 2.0))
     return True
 
 
@@ -165,8 +169,9 @@ def choose_runway(field, asked, wind):
     """(the end, True if it is the one asked for, what to say if not). asked: "Rwy 13", or with no number. One of the same
     number, or within 30 degrees: a field may have been numbered anew. Else the one most into the wind at the field
     (m/s toward the east, toward the north), and of those as good to the knot, the longest."""
-    number = re.search(r"(?<!\d)(\d{1,2})([LRC]?)(?![\dA-Za-z])", asked or "")
-    if number:
+    wanted = ""
+    number = None if re.search("park|ramp|gate|stand", asked or "", re.I) else re.search(r"(?<!\d)(\d{1,2})([LRC]?)(?![\dA-Z])", (asked or "").upper())
+    if number and 1 <= int(number[1]) <= 36:
         wanted = number[1].zfill(2) + number[2]
         for end in field.ends:
             if end.name.upper() == wanted:
@@ -179,7 +184,7 @@ def choose_runway(field, asked, wind):
         if off(end) <= 3:
             return end, False, f"the package asks for {wanted}, which X-Plane does not have"
     end = max(field.ends, key=lambda end: (round(headwind_kt(end, wind)), end.length_m))
-    return end, False, ((f"the package asks for {wanted}, which X-Plane does not have" if number else "the package names no runway")
+    return end, False, ((f"the package asks for {wanted}, which X-Plane does not have" if wanted else "the package names no runway")
                         + ("; the one into the wind" if round(headwind_kt(end, wind)) > 0 else "; the longest, as the wind does not decide"))
 
 

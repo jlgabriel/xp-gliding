@@ -422,7 +422,9 @@ class TerrainWave:
         self.clear()
 
     def clear(self):
-        """No wave until the next `set_air`; the probed ground is kept (it does not change)."""
+        """No wave until the next `set_air`; the probed ground is kept (it does not change). Not the air: a
+        plan whose ground came after the winds were lost brought the wave back with them (`set_terrain`)."""
+        self._air_in = None
         self.previous = None
         self.active = False
         self.wind_read = False
@@ -470,7 +472,7 @@ class TerrainWave:
             we, wn = wind_direction(heights_msl_m, east_ms, north_ms, ground_msl_m)
         else:
             we, wn = (wa.interpolate(self.aim_msl_m, heights_msl_m, v) for v in (east_ms, north_ms))
-        if math.hypot(we, wn) < SURVEY_MIN_KT * KT_TO_MS:
+        if not math.hypot(we, wn) >= SURVEY_MIN_KT * KT_TO_MS:  # nor with a wind that is not a number
             self.no_plan = "calm"
             return None
         p, aim = self.plan, None

@@ -67,3 +67,7 @@ def test_no_weather_base_before_real_weather_arrives():
 def test_layers_with_no_data_are_skipped_in_a_weather_base():
     base = weather_base_m(500.0, [0.0, 1000.0, 2000.0, 3000.0], [15.0, 9.0, 3.0, -3.0], [4.0, -100.0, 2.0, -4.0])
     assert base == pytest.approx((12.0 - 3.5) * 125.0)
+
+
+def test_a_base_over_a_ground_that_is_not_a_number_is_not_known():
+    assert weather_base_m(float("nan"), [0, 1000, 5000], [25, 15, -15], [15, 5, -25]) is None

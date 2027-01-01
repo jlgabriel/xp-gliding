@@ -9,7 +9,8 @@
 // task_rev changes), and sends the pilot's choices (load_task, next_point, prev_point,
 // clear_task). A task being flown is lost only if the pilot says so: the page asks first, and sends
 // its task_rev as `over`; Python does nothing without it, should the start be crossed meanwhile. It sends
-// the flight it was asked in too: what was asked in one flight is not done in the next.
+// the flight it was asked in too: what was asked in one flight is not done in the next. A step sends where
+// the task stood (`only_at`), and is not done if it has moved on.
 // Names from the files go in with textContent only.
 // Classic script, Chromium 117. License: GPL-3.0-or-later.
 "use strict";
@@ -52,7 +53,10 @@ xpg.task = (function () {
       buttons[i].addEventListener("click", function (e) {
         var cmd = e.currentTarget.getAttribute("data-cmd");
         if (cmd === "clear_task") askOrSend({cmd: cmd}, null);
-        else send({cmd: cmd});
+        // A step holds only for the task as it is shown: a point taken by flying meanwhile is not skipped.
+        else if (task && lastNav) {
+          send({cmd: cmd, flight: flight, only_at: [taskRev, lastNav.finished ? task.points.length : lastNav.index]});
+        }
       });
     }
     els["ask-keep"].addEventListener("click", function () { answer(false); });

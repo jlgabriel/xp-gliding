@@ -21,6 +21,8 @@ Pure Python: no `xp`. If the file cannot be read (missing, encrypted, no wing),
 `read_acf_geometry` returns None and the adapter uses DEFAULT_GEOMETRY.
 """
 
+import math
+
 FT = 0.3048
 MAIN_WINGS = range(0, 8)
 HSTAB = (8, 9)
@@ -91,6 +93,8 @@ def geometry_from_parts(parts, source=""):
         tail_arm_ft = stabs[0].get("_part_z", 0.0) - inner.get("_part_z", 0.0)
     else:
         tail_arm_ft = DEFAULT_GEOMETRY.tail_arm_m / FT
+    if not math.isfinite(span_ft + area_ft2 + taper + tail_arm_ft):  # "nan" in the file passes the tests above
+        return None
     return WingGeometry(span_ft * FT, area_ft2 * FT * FT, taper, max(tail_arm_ft * FT, 1.0),
                         source)
 

@@ -130,7 +130,8 @@ def _dist(p, q):
 def _ground_m(place, other):
     """Roughly how far apart two (lat, lon) are, m: enough to tell a jump from a frame's move."""
     north = (place[0] - other[0]) * 111_195.0
-    east = (place[1] - other[1]) * 111_195.0 * math.cos(math.radians(place[0]))
+    across = (place[1] - other[1] + 180.0) % 360.0 - 180.0  # the short way, over 180 degrees too
+    east = across * 111_195.0 * math.cos(math.radians(place[0]))
     return math.hypot(north, east)
 
 
@@ -152,6 +153,13 @@ class LineReading:
         self.agl_m = self.lat = self.lon = self.wind_x = self.wind_z = 0.0
         self.rho = 1.2
         self.tug_psi = self.tug_theta = self.tug_phi = 0.0
+
+
+    def readable(self):
+        """Are they all numbers? One sum: not finite if any of them is not."""
+        return math.isfinite(sum(self.aircraft) + sum(self.payload) + sum(self.glider) + sum(self.tug) + self.agl_m
+                             + self.lat + self.lon + self.wind_x + self.wind_z + self.rho + self.tug_psi
+                             + self.tug_theta + self.tug_phi)
 
 
 class TowStatus:
@@ -223,7 +231,16 @@ class TowRope:
             self._load()
         self.io.prepare()
         if self._want_instances and not self.instances and self.obj:
-            self.instances = [self.objects.create(self.obj, DATAREFS) for _ in range(SEGMENTS)]
+            made = [self.objects.create(self.obj, DATAREFS) for _ in range(SEGMENTS)]
+            if None in made:
+                for inst in made:
+                    if inst is not None:
+                        self.objects.destroy(inst)
+                self.objects.unload(self.obj)
+                self.obj = False  # do not try again
+                self.log("tow rope: X-Plane gave no instance; its line stays")
+            else:
+                self.instances = made
 
     # --- after the flight model -------------------------------------------------
 
@@ -241,6 +258,8 @@ class TowRope:
             return
         t0 = time.perf_counter()
         line = io.read_line()
+        if not line.readable():
+            return  # as while X-Plane loads something: the rope stays as it is; taken in, it would never leave it
         a, b = to_rope(*line.aircraft), to_rope(*line.payload)
         glider = to_rope(*line.glider)
         towing = line.towing

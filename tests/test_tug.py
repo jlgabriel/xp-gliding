@@ -347,3 +347,26 @@ def test_over_a_steep_slope_it_climbs_without_jumping():
     assert min(row[2] for row in flying) >= T.HARD_CLEAR_M - 1e-6
     climbs = [row[3] for row in flying]
     assert max(climbs) * 60.0 < 0.12 * 33.0 + 0.5  # never faster than the slope itself
+
+
+@pytest.mark.parametrize("wind_right", [-4.0, 4.0])
+def test_released_just_off_the_ground_in_a_cross_wind_it_still_climbs_before_turning(wind_right):
+    """Levelling its wings after the take-off, in a wind from the left, it turns left a little: taken
+    for its turn away begun, it banked 30 degrees 3 m up (Gemini's audit before 3.0)."""
+    p = T.TugPilot("left_circuit", (0.0, 0.0, 101.5), (0.0, 11.0, 0.0), 100.0, tow_kmh=110.0, release_m=400.0)
+    inp = T.TugInputs()
+    inp.ground_u, inp.wind_e = 100.0, wind_right
+    t, turned_at = 0.0, None
+    while t < 200.0 and turned_at is None:
+        t += 1 / 60
+        inp.started = t > 2.0
+        inp.taut = p.phase == T.SLACK and p.t_phase > 3.0
+        if p.phase in (T.ROLL, T.TOWING) and p.speed > 20.0:
+            inp.glider_agl_m = 1.5
+        inp.released = inp.released or p.phase == T.TOWING and p.height_m >= 3.0
+        p.step(1 / 60, inp)
+        if p.phase == T.DEPART and p.height_m < T.ROUTE_MIN_M:
+            assert abs(p.phi) < 10.0 and p.vz > 0.0
+        if p.phase == T.DEPART and abs(p.phi) > 15.0:
+            turned_at = p.height_m
+    assert turned_at is not None and turned_at >= T.ROUTE_MIN_M - 1.0

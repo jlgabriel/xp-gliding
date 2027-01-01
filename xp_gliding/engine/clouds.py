@@ -284,6 +284,11 @@ class CloudCatalog:
         tile = c.tile_deg
         i0, j0, s = math.floor(lat / tile), math.floor(lon / tile), math.floor(t / c.slot_s)
         where = (i0, j0, s)
+        if self.hotspots is not None and self.ground_at is not None:
+            # The hotspots stay on the ground while the wind carries this air over them: circling in one thermal
+            # the glider stays in its tile of the air, and the hotspots it came to had no clouds.
+            glat, glon = self.ground_at(lat, lon, t)
+            where += (math.floor(glat / tile), math.floor(glon / tile))
         if where == self._where:
             return False
         self._where = where

@@ -186,7 +186,8 @@ class TugPilot:
         self.top_t = None  # time since the release height was reached
         self.events_said = set()
         self.max_agl = 0.0
-        self.turned = 0.0
+        self.turned = 0.0  # degrees to the left since the release
+        self.released_low = False  # released under ROUTE_MIN_M, and not up there yet
         points, self.loops = ROUTES[route]
         self.waypoints = [self.runway_point(a, r) for a, r in points]
         self.next_wp = 0
@@ -283,6 +284,7 @@ class TugPilot:
         self.t_phase = 0.0
         if phase == DEPART:
             self.turned = 0.0
+            self.released_low = self.height_m < ROUTE_MIN_M
 
     def _say(self, event, events):
         if event not in self.events_said:
@@ -359,12 +361,16 @@ class TugPilot:
         elif phase == DEPART:
             speed = tow_tas
             bank_max = DEPART_BANK_DEG
-            if self.turned <= 0.0 and height < ROUTE_MIN_M:
+            if self.released_low and height < ROUTE_MIN_M:
                 # Released low: straight ahead and up before turning away. Released at 5 m, it
-                # turned at 30 degrees of bank 6 m over the ground (Gemini's audit of 2.6.1).
+                # turned at 30 degrees of bank 6 m over the ground (Gemini's audit of 2.6.1). Not told by how
+                # far it has turned: levelling its wings after the take-off in a wind from the left it turns
+                # left a little, and it began the turn 3 m up (Gemini's audit before 3.0).
                 vz = CLIMB_MS
                 want = self.psi
             else:
+                if self.released_low:
+                    self.released_low, self.turned = False, 0.0
                 vz = -DEPART_SINK_MS if height > CIRCUIT_M else 0.0
                 want = (self.psi - 90.0) % 360.0  # always turning left
             if self.turned >= DEPART_TURN_DEG:

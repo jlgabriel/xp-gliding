@@ -1,3 +1,4 @@
+import json
 import math
 
 import pytest
@@ -7,7 +8,7 @@ from xp_gliding.adapter.clouds import MAX_BASES, CloudHeights
 from xp_gliding.adapter.core import (AircraftState, Injection, Injector, NativeThermalGuard)
 from xp_gliding.engine import injection as inj
 from xp_gliding.engine.clouds import CloudParams, carries_cloud
-from xp_gliding.engine.field import SKY_NAMES, SkyProfile, Thermal, sky_named
+from xp_gliding.engine.field import FieldConfig, SKY_NAMES, SkyProfile, Thermal, sky_named
 from xp_gliding.engine.wind import AirDrift
 
 # The wing parts of Laminar's ASK 21 (XP 12.4.3 ASK21.acf), lengths in feet.
@@ -288,6 +289,8 @@ def test_more_lift_under_the_right_wing_rolls_left():
 
 class SlopedLift:
     """A field whose lift rises northward, 0.02 m/s a metre: across the span of a glider flying east."""
+
+    config = FieldConfig()
 
     def lift_at(self, e, n, z, t, wstar, zi, ground_m=None):
         return 1.0 + 0.02 * n
@@ -1076,3 +1079,91 @@ def test_a_clock_set_by_hand_or_a_pause_leaves_the_rate_alone():
     r.restart()
     r.update(30.0, 9000.0)
     assert r.update(31.0, 9001.0) == 1.0
+
+
+# --- a settings file with a mistake in it -------------------------------------------------------
+
+OWN = {"wstar_ms": 4.0, "also_gliders": ["avión.acf"]}
+
+
+def test_settings_saved_with_a_mark_first_are_read(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(OWN, ensure_ascii=False), encoding="utf-8-sig")
+    s, how = config.load_settings(str(path))
+    assert (s.wstar_ms, s.also_gliders) == (4.0, ["avión.acf"]) and not (tmp_path / "config.json.bad").exists()
+
+
+@pytest.mark.parametrize("raw", [(json.dumps(OWN)[:-1] + ",}").encode(), json.dumps(OWN, ensure_ascii=False).encode("latin-1"),
+                                 b"[" * 100_000, b"[1, 2]"])
+def test_a_settings_file_not_understood_is_kept_before_it_is_written_over(tmp_path, raw):
+    path = tmp_path / "config.json"
+    path.write_bytes(raw)
+    s, how = config.load_settings(str(path))
+    assert s.as_dict() == config.Settings().as_dict() and "config.json.bad" in how
+    assert config.save_settings(s, str(path)) is None
+    assert (tmp_path / "config.json.bad").read_bytes() == raw and json.loads(path.read_text(encoding="utf-8"))["wstar_ms"] == 3.0
+
+
+def test_an_empty_settings_file_does_not_take_the_place_of_the_one_kept(tmp_path):
+    (tmp_path / "config.json").write_bytes(b"")
+    (tmp_path / "config.json.bad").write_bytes(b"{the pilot's}")
+    assert config.load_settings(str(tmp_path / "config.json"))[0].wstar_ms == 3.0
+    assert (tmp_path / "config.json.bad").read_bytes() == b"{the pilot's}"
+
+
+@pytest.mark.parametrize("values", [{"seed": 10 ** 400}, {"wstar_ms": 10 ** 400}, {"computer_window": [10 ** 400, 0, 1, 1]},
+                                    {"computer_window": [float("nan"), 5, 9, 1]}])
+def test_a_number_without_measure_is_left_out(tmp_path, values):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(values), encoding="utf-8")
+    assert config.load_settings(str(path))[0].as_dict() == config.Settings().as_dict()
+
+
+def test_numbers_that_are_not_numbers_in_an_aircraft_file_give_no_geometry():
+    parts = aircraft.parse_wing_parts(ASK21_ACF.splitlines())
+    for name in ("_semilen_SEG", "_Croot", "_Ctip", "_part_x"):
+        wrong = {i: dict(p) for i, p in parts.items()}
+        wrong[0][name] = math.nan
+        geometry = aircraft.geometry_from_parts(wrong)
+        assert geometry is None or math.isfinite(geometry.span_m + geometry.area_m2 + geometry.taper), name
+
+
+def test_while_another_sky_is_built_the_old_one_is_read_with_its_own_depth():
+    """With the new depth the sink between the old thermals reached 1 m/s for half a second."""
+    inj_ = injector(zi_m=1333.0)
+    s = state(agl=600.0)
+    settled(inj_, s)
+    before = inj_.step(s, Injection()).w_centre
+    inj_.settings.zi_m = 3500.0
+    inj_.slow_update(s)
+    assert inj_.pending is not None and inj_.zi_m == 3500.0 and inj_.field_zi_m == 1333.0
+    assert inj_.step(s, Injection()).w_centre == pytest.approx(before)
+    settled(inj_, s)
+    assert inj_.field_zi_m == 3500.0
+
+
+def test_unticking_the_thermals_inside_one_gives_no_kick():
+    """The lift gone from one frame to the next was taken for an edge: a kick of 1 g, and a roll that
+    lasted seconds (Gemini's audit before 3.0)."""
+    inj_ = injector(edge_enabled=True)
+    s = state()
+    settled(inj_, s)
+    out = Injection()
+    inj_.step(s, out)
+    inj_.kick.low = 2.0
+    inj_.turbulence.gradient = 0.05
+    inj_.settings.thermals_enabled = False
+    s.sky_t_s += 1 / 60
+    inj_.step(s, out)
+    assert out.kick_n == 0.0 and out.roll_nm == 0.0
+
+
+def test_a_second_settings_file_not_understood_does_not_take_the_place_of_the_first(tmp_path):
+    path = tmp_path / "config.json"
+    names = []
+    for raw in (b'{"seed": 17,}', b'{"seed": 17,}', b"{", b'{"seed": 17,}', b"{"):  # the same one is not kept twice
+        path.write_bytes(raw)
+        names.append(config.load_settings(str(path))[1].rsplit("config.json", 1)[1])
+    assert names == [".bad", ".bad", ".bad2", ".bad", ".bad2"]
+    assert (tmp_path / "config.json.bad").read_bytes() == b'{"seed": 17,}' and (tmp_path / "config.json.bad2").read_bytes() == b"{"
+    assert len(list(tmp_path.iterdir())) == 3

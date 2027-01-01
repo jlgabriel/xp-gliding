@@ -335,9 +335,13 @@ class Hud:
             return  # as the vario does with its own: the last readings stand
         if not vario.update(t, msl_m, tas, ias, bank, mass, (getf(self._vx), getf(self._vy), getf(self._vz)),
                             (wind_x, getf(self._wind_y), wind_z)):
-            if not vario.valid:  # it started over (a gap, or a jump the vario saw itself): so does the thermal
-                self.thermal.reset()
+            if not vario.valid:  # it started over
+                # After a gap or a step of the wind the glider is still where it was, in the same thermal, and
+                # the thermals before it were climbed all the same.
+                self.thermal.carry(vario.blown_m)
+                vario.blown_m = 0.0
                 if vario.jumps != self._vario_jumps:
+                    self.thermal.reset()
                     # A jump nothing else saw, such as one straight up or down: the centring aid,
                     # and through `resets` the Flight Computer's track and E, start over too.
                     self._vario_jumps = vario.jumps

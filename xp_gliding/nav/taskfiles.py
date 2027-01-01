@@ -16,7 +16,16 @@ def find_files(folder):
 
 
 def load(path):
-    """A task file to its CupFile, read by its extension. Raises OSError if it cannot be read."""
-    if os.path.splitext(path)[1].lower() == ".pln":
-        return pln.load(path)
-    return cup.load(path)
+    """A task file to its CupFile, read by its extension. Raises OSError if it cannot be read, and nothing else:
+    a damaged file the readers did not foresee is one with no task, or one kept from the last time would stop the
+    plugin as it starts (an outside review before 3.0)."""
+    reader = pln if os.path.splitext(path)[1].lower() == ".pln" else cup
+    try:
+        return reader.load(path)
+    except OSError:
+        raise
+    except Exception as exc:
+        broken = cup.CupFile()
+        broken.refused = f"not read: damaged ({exc})"
+        broken.notes.append(broken.refused)
+        return broken

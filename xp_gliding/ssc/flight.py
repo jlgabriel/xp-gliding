@@ -44,6 +44,7 @@ MIN_DEPTH = 0.3  # under it the sun is too low to work the depth out from
 BASE_AFTER_S = 1800.0  # the clouds' base is the package's half an hour after the start
 STANDARD = ":standard"  # for the weather: none of the package's
 SEEDS = 20
+LONGEST_KM = 3000.0  # more is no soaring task, and reading its ground would stop X-Plane for a while
 CORRIDOR_KM = (-5.0, -2.5, 0.0, 2.5, 5.0)  # the ground along the task, to each side of it
 TOW_S = 420.0
 CLIMB_MS = 1.4  # the glider's after the release, up to the clouds, for the wind that carries the sky
@@ -154,6 +155,10 @@ class Import:
                     + (f". The nearest is {near.name} ({near.code}), {near.km:.0f} km away" if near else ""))
 
         self.doing = "Reading the ground"
+        way = [home, *task.points]
+        km = sum(places.km_apart(a.lat, a.lon, b.lat, b.lon) for a, b in zip(way, way[1:]))
+        if km > LONGEST_KM:
+            raise PackageError(f"its task is {km:.0f} km long with the way to it, and up to {LONGEST_KM:.0f} km are taken")
         line, gate = list(corridor(home, task.points)), list(across(task.zones[0]))
         at = (task.points[0].lat, task.points[0].lon) if field is None else (field.ends[0].lat, field.ends[0].lon)
         reach = 6.0 if field is not None else AIR_KM + 6.0
@@ -175,14 +180,14 @@ class Import:
                 self.ground.land_at(end.lat, end.lon)
         # Whose code the clock is told by: the one the package gives comes last, as it may be of its author's making.
         self.clock_by = next((by for by in (field, timed) if by is not None and places.zone_of(by.code, home.lon) is not None), None)
-        self._look_at_the_line(gate)
+        self._look_at_the_line(gate, plan.path)
         mean, unknown = yield from mean_height(self.ground, line)
         if mean is None and air is not None:
             mean = air.ground_m
         if mean is None:  # there may be scenery of another kind, which is not read here
             self._ask("ground", f"X-Plane's Global Scenery is not installed for any of the ground along this task: there may be only water round the runway of "
                       f"{field.name} ({field.code}). The clouds' base and the wind are worked out from the airfield's height, {height(field.elev_m)}, as if all "
-                      "the ground were at it, and what is under the tug's circuit is not known.", [("yes", "Fly it all the same")], field.code)
+                      "the ground were at it, and what is under the tug's circuit is not known.", [("yes", "Fly it all the same")], plan.path, field.code)
             yield from self._compose(sheet, day, sources, field, code, None, date, hour)
             return
         if unknown:
@@ -193,7 +198,7 @@ class Import:
             return
         if not all(self.ground.has(end.lat, end.lon) for end in field.ends):  # not the sea: there is an airfield
             self._ask("ground", f"X-Plane's Global Scenery is not installed at {field.name} ({field.code}): there may be only water round its runway. "
-                      "Its ground is not known here, nor what is under the tug's circuit.", [("yes", "Fly it all the same")], field.code)
+                      "Its ground is not known here, nor what is under the tug's circuit.", [("yes", "Fly it all the same")], plan.path, field.code)
         elif any(self.ground.at(*place) is None for place in around):
             self.notes.append("X-Plane's scenery is not installed for all the ground near the field: what is under the tug's circuit is not known.")
         yield from self._compose(sheet, day, sources, field, code, mean, date, hour)
@@ -212,14 +217,15 @@ class Import:
         self.questions.append({"key": key, "text": words, "options": options, "chosen": chosen})
         return chosen
 
-    def _look_at_the_line(self, gate):
+    def _look_at_the_line(self, gate, plan=""):
         """Is there air between the ground and the most the start line allows, somewhere from end to end? If not, no
         start would count: the pilot is asked, who may have another ground than the one read here. If only at a side,
-        or little, it is told. gate: as `across` gives it."""
+        or little, it is told. gate: as `across` gives it. plan: the task's file: what is answered of one task's line is
+        not said of another's."""
         for point, zone in zip(self.task.points, self.task.zones):
             if None not in (zone.min_m, zone.max_m) and zone.min_m > zone.max_m:
                 self._ask("line", f"{point.name} is to be crossed at {height(zone.min_m)} or higher and at {height(zone.max_m)} or lower, which cannot be: "
-                          "it would never count.", [("yes", "Fly it all the same")], point.name)
+                          "it would never count.", [("yes", "Fly it all the same")], plan, point.name, zone.lat, zone.lon)
                 return
         line = self.task.zones[0]
         if line.max_m is None:
@@ -257,7 +263,7 @@ class Import:
         else:
             lowest = height(line.max_m - most[0])
             self._ask("line", f"The start line is to be crossed at {limit} or lower, but in X-Plane's scenery the ground all along it is at {lowest} or higher: "
-                      "no start would count.", [("yes", "Fly it all the same")], limit, lowest)
+                      "no start would count.", [("yes", "Fly it all the same")], plan, limit, lowest, line.lat, line.lon)
             self.line_note = "In X-Plane's scenery the ground all along the start line is over the height it allows: the start may never count."
             return
         self.notes.append(self.line_note)

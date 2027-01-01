@@ -290,6 +290,8 @@ class Computer:
         xp.scheduleFlightLoop(self.loop, 0, 1)
         self.hud.also_wanted = False
         self.link.clear()
+        if self.progress is not None:
+            self.progress.forget_place()  # enabled again, the glider may be anywhere
         self._close()
 
     def stop(self):
@@ -346,6 +348,12 @@ class Computer:
             self.on_settings_changed()
         wanted, linked = self.wanted, self.linked
         follows = self.follows
+        if self.progress is not None and not (wanted or linked or follows):
+            # No one follows the task: what is flown until someone does again is not seen. Without this the
+            # straight line between the two places crossed a start or a finish flown round (Astra's audit,
+            # 2027-01-01).
+            self.progress.forget_place()
+            self._held = None
         self.hud.also_wanted = wanted or linked or follows
         if not linked:
             self.link.clear()
@@ -374,10 +382,7 @@ class Computer:
         elif self.auto_thermal:
             # The Flight Computer, or THERMAL by itself turned off, while circling: the pilot's
             # screen comes back now, or the automatic THERMAL would stay and be saved as theirs.
-            self.auto_thermal = False
-            if self._auto_back is not None and self.settings.computer_screen == "thermal":
-                self.settings.computer_screen = self._auto_back
-            self._auto_back = None
+            self._end_auto_thermal()
         if self._actions:
             self._do_actions()
         if (self._tick_window(now, look) if wanted else linked) or linked:
@@ -732,9 +737,10 @@ class Computer:
                 self._log_refused()
 
     def _start_waits(self):
-        """The task is an adventure's, not started, and its start does not count yet: neither by flying, as the
-        tug crosses the line, nor by hand, which would run the clock on the tow. The target can still be moved."""
-        return self.start_closed and self.task is self.lent_task and not self.progress.started
+        """The task is an adventure's and nothing of it counts yet: neither by flying, as the tug crosses the
+        line, nor by hand, which would run the clock on the tow. On a second tow too, with the task begun before
+        landing. The target can still be moved."""
+        return self.start_closed and self.task is self.lent_task
 
     def _dump_track(self):
         """For the test pilot: the track as kept, to compare with the flight log."""
@@ -805,11 +811,14 @@ class Computer:
                     self.log("Flight Computer: task cleared")
                     self._list_tasks()  # none of its rows is loaded any more
             elif self.progress is not None and self._start_waits():
-                self.log("Flight Computer: a step by hand not done, the start counts once "
+                self.log("Flight Computer: a step by hand not done, the task counts once "
                          + ("off the tow" if self.start_after_tow else "the flight is taken over"))
             elif self.progress is not None:
-                # Asked for where the task stood on the instrument: a point taken by flying meanwhile, in
-                # this same tick even, is not followed by another.
+                if action.get("flight", self.link.flight) != self.link.flight:
+                    self.log("Flight Computer: a step by hand not done, asked in another flight")
+                    continue
+                # Asked for where the task stood on the page or the instrument: a point taken by flying
+                # meanwhile, in this same tick even, is not followed by another.
                 only_at = action.get("only_at")
                 if only_at and tuple(only_at) != (self.task_rev, self.progress.at()):
                     self.log("Flight Computer: a step by hand not done, the task had moved on")
@@ -913,7 +922,7 @@ class Computer:
 
     def _load_saved_task(self):
         file, _, index = self.settings.computer_task.rpartition("#")
-        if (not file or not index.isdigit()
+        if (not file or not index.isdecimal()
                 or not self._load_task(file, int(index), self.settings.computer_task_key, saved=True)):
             self.log(f"Flight Computer: the task saved ({self.settings.computer_task!r}) was not loaded")
 
@@ -966,6 +975,9 @@ class Computer:
         self.link.new_flight()
         self._actions = [a for a in self._actions if a["cmd"] in ("list_tasks", "load_task", "clear_task")]
         self._held = None
+        if self.auto_thermal:  # of the last flight's circles
+            self._end_auto_thermal()
+        self._turn_since = self._straight_since = None
         if self.progress is not None:
             self.progress = Progress(self.task)
             self._nav = None
@@ -1098,10 +1110,15 @@ class Computer:
         if self._straight_since is None or t < self._straight_since:
             self._straight_since = t
         elif t - self._straight_since >= AUTO_OUT_S:
-            self.auto_thermal = False
-            if self._auto_back is not None and st.computer_screen == "thermal":
-                st.computer_screen = self._auto_back
-            self._auto_back = None
+            self._end_auto_thermal()
+
+    def _end_auto_thermal(self):
+        """The pilot's screen back, if THERMAL came by itself and they have chosen none since."""
+        st = self.settings
+        self.auto_thermal = False
+        if self._auto_back is not None and st.computer_screen == "thermal":
+            st.computer_screen = self._auto_back
+        self._auto_back = None
 
     @property
     def _auto_back(self):
@@ -1216,8 +1233,12 @@ class Computer:
                 if cmd in ("load_task", "clear_task"):
                     over = request.get("over")
                     action["over"] = over if isinstance(over, int) and not isinstance(over, bool) else None
-                    flight = request.get("flight")  # the page's; one that does not say asks it of this one
-                    action["flight"] = flight if isinstance(flight, str) else self.link.flight
+                elif cmd in ("next_point", "prev_point"):
+                    at = request.get("only_at")  # where the task stood on the page: [its rev, its place]
+                    if isinstance(at, list) and len(at) == 2 and all(type(n) is int for n in at):
+                        action["only_at"] = at
+                flight = request.get("flight")  # the page's; one that does not say asks it of this one
+                action["flight"] = flight if isinstance(flight, str) else self.link.flight
                 self._actions.append(action)  # done by the next tick, outside CEF's call
             elif cmd == "log":
                 self.log("Flight Computer page: " + str(request.get("text", ""))[:300])

@@ -19,6 +19,12 @@ What changes for a pilot in each version. Each release on [GitHub](https://githu
 - **A task being flown is not lost by one click.** Once you have started, choosing another task or pressing *Clear* asks first, with the name of the task you would lose and of the new one. Before the start one click still does it. If the new task cannot be loaded, yours goes on as it was. When the list moves because the task above it has changed, a click in that moment is not taken, so it does not load the wrong one.
 - **One reading from X-Plane that is not a number** no longer leaves the vario without a figure until the next flight.
 - **An instrument in the cockpit can show the Glide Computer's work,** with no window of XP-Gliding's open. [How it works](docs/how-it-works.md) says how, for who makes one. [XP-Soar](https://github.com/jlgabriel/xp-soar), an instrument for the cockpit, follows the task you load here.
+- **A settings file with a mistake in it is kept,** as `config.json.bad`, when X-Plane starts and the plugin cannot read it. Before, your next choice in the menu wrote over it. One saved by Notepad with its mark at the beginning is now read.
+- **Released from the tow just off the ground in a cross wind, the tug climbs straight ahead to 120 m before it turns,** as from any low release. It could bank 30 degrees a few metres up.
+- **The HUD keeps the averages of your last thermals when the wind changes in a step.** X-Plane gives its wind in steps, and each cleared them.
+- **No jolt when you untick *Thermals* inside one with *Sharper thermal edges* on.**
+- **With time sped up, clouds no longer fill for too long.** At 4x a new one could get nearly four times its share.
+- **In a hotspot flight in wind, the clouds of the hotspots you drift to appear while you circle,** not up to half an hour later.
 - **Four options lose the word *trial* in the menu:** *Sunny slopes, blue days only*, *Wave from X-Plane's weather*, *Wave over any terrain* and *Lenticular cloud*. They do what they did and are still off by default.
 
 ## 2.13 — 2026-12-24

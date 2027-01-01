@@ -15,6 +15,7 @@ import traceback
 import xp
 
 from . import adventure as adv
+from .adventure_card import clock, wind
 
 TITLE = "XP-Gliding: Soaring Adventures"
 WIDTH, MARGIN, LINE, GAP = 480, 18, 16, 8
@@ -40,15 +41,13 @@ def wrap(text, width, measure):
 
 def facts(a):
     """The card's lines of plain facts."""
-    wind = a.wind_at(a.msl_m)
     if a.on_tow:
         up = a.launch["tow_release_m"]
         begins = f"tow from runway {a.runway} to {up:.0f} m ({round(up * adv.FT_PER_M, -1):.0f} ft) above the field"
     else:
         begins = f"start at {a.msl_m:.0f} m ({round(a.msl_m * adv.FT_PER_M, -1):.0f} ft)"
     lines = [f"{a.lift}  |  {a.level}  |  about {a.minutes} min  |  {a.glider}",
-             f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {int(a.hour):02d}:{int(a.hour % 1 * 60 + 0.5):02d} local  |  wind "
-             f"{adv._wind(*wind)}  |  {begins}"]
+             f"{a.date[1]} {MONTHS[a.date[0] - 1]}, {clock(a)} local  |  wind {wind(a)}  |  {begins}"]
     if a.task is not None:
         lines.append(f"{a.task.total_m / 1000.0:.1f} km: " + ", ".join(point.name for point in a.task.points))
     return lines

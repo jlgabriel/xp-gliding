@@ -166,7 +166,8 @@ class HotspotSet:
         if not self.hotspots:
             return MIN_AREA_KM2
         lats = [h.lat for h in self.hotspots]
-        lons = [h.lon for h in self.hotspots]
+        lon_0 = self.hotspots[0].lon
+        lons = [wrap_lon_deg(h.lon - lon_0) for h in self.hotspots]  # from the first: across 180 too
         lat_c = 0.5 * (min(lats) + max(lats))
         m, n = radii_of_curvature(lat_c)
         height = math.radians(max(lats) - min(lats)) * m

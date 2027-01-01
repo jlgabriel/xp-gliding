@@ -46,6 +46,10 @@ def version():
 
 def package_files():
     """(path on disk, path in the zip under the top folder) for the plugin itself."""
+    # What git ignores stays here, whatever it is: `uncommitted` does not tell of it.
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", PACKAGE],
+                            cwd=REPO, capture_output=True, check=True).stdout.decode("utf-8")
+    known = set(listed.split("\0"))
     yield os.path.join(REPO, ENTRY), ENTRY
     root = os.path.join(REPO, PACKAGE)
     for folder, dirs, files in os.walk(root):
@@ -55,7 +59,9 @@ def package_files():
             if name.endswith(SKIP_EXT):
                 continue
             path = os.path.join(folder, name)
-            yield path, os.path.relpath(path, REPO).replace(os.sep, "/")
+            inside = os.path.relpath(path, REPO).replace(os.sep, "/")
+            if inside in known:
+                yield path, inside
 
 
 def uncommitted():

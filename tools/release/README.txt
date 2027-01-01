@@ -18,9 +18,13 @@ WHAT YOU NEED
   https://xppython3.readthedocs.io/
   Install it and start X-Plane once, so that it creates the folder
   X-Plane 12/Resources/plugins/PythonPlugins/
-  The Flight Computer and the Glide Computer need X-Plane 12.4.4 and
-  XPPython3 4.8.0 or later; everything else works with earlier versions too.
+  With X-Plane 12.4 and XPPython3 4.8.0 or later you can also fly the
+  Soaring Adventures. Their window with maps, its Import page, the Flight
+  Computer and the Glide Computer need X-Plane 12.4.4. The rest works with
+  earlier versions too.
 - A glider. The Laminar ASK 21 that comes with X-Plane is the reference.
+  Three of the nine Soaring Adventures are for the ASG29 B21 NG, a free
+  download from x-plane.org.
 
 
 INSTALLING
@@ -75,17 +79,29 @@ A FIRST FLIGHT
 Everything is ready out of the box: no file to edit and nothing to set in
 X-Plane's thermal settings.
 
+Or let the plugin set it all: Plugins > XP-Gliding > Soaring Adventures...
+Santiago: First Triangle takes you up behind the tug with a short task, and
+Bishop: First Wave starts in the air in front of a mountain wave.
+
 
 THE MENU (Plugins > XP-Gliding)
 -------------------------------
 
 - Enabled: the plugin on or off.
+- Oxygen for the pilot: turn it on before you climb high, in wave above all,
+  or X-Plane's hypoxia blacks the screen out. Off at the start of every
+  flight.
 - Training markers: show where the thermals are.
 - Marker ring size: large (6 m high), medium (4 m) or small (2 m). A smaller
   ring hides less of the landscape when you circle inside it.
 - Look at the clouds from above: a view 20 km over the clouds, looking
   straight down. Choose it again to come back.
 - Put me near a cloud: start flying 1.5 km from a cloud, heading for it.
+- Soaring Adventures...: nine prepared flights, each with its card. Fly
+  Adventure ends the flight you are in and loads the glider, the place, the
+  hour, the wind and the sky; your own settings come back with your next
+  flight. Import makes a flight of a Sim Soaring Club package: leave it in
+  your Downloads folder as it comes, not unzipped.
 - Kind of flight: a normal flight (the default); X-Plane's sky, where
   X-Plane draws the clouds and the plugin puts its thermals under them; or a
   hotspot flight, with thermals only where a file of hotspots from
@@ -110,10 +126,19 @@ THE MENU (Plugins > XP-Gliding)
   - Sunny slopes, blue days only: in the hills, part of the thermals
     come from the slopes that face the sun. Look just downwind of them. Off
     by default, and only with Day > Blue.
+  - Wing feel: how much a thermal lifts the wing that is in it, which tells
+    you the side it is on.
   - Then four switches, off by default: Sharper thermal edges (a jolt into and out of
     lift, bumps at the edge, a ring of sink, more sink between thermals),
     two about the wind, and Cloud base from X-Plane's weather (the clouds'
     height from the weather you fly, in place of the depth).
+- Mountain wave >
+  - None (the default), or from Weak to Strong: lift in bands in the lee of
+    a ridge, with 15 kt of wind or more across it. Over the Sierra Nevada at
+    Bishop, California, or with Wave over any terrain wherever there are
+    ridges. Fly it straight, nose into the wind.
+  - Wave from X-Plane's weather, Wave over any terrain, Lenticular cloud:
+    off by default. The last one marks each band near you with its cloud.
 - Clouds >
   - Cumulus clouds: turn them off if you like.
   - Cloud style: how the clouds look, like a livery. Standard is the
@@ -132,6 +157,10 @@ THE MENU (Plugins > XP-Gliding)
     computer).
   - Units: metric (m/s, m and km/h) or aviation (knots, feet and nautical
     miles), for both instruments.
+  - Speed unit: km/h or knots, as your glider's airspeed indicator, whatever
+    Units is.
+  - MacCready: the climb you expect in the next thermal, for the speed to
+    fly (STF) on the HUD and the computers.
   - X-Plane's audio vario: X-Plane's own audio vario, for gliders without an
     AUDIO switch on the panel.
 - Aerotow >

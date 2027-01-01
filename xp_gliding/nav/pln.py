@@ -129,7 +129,7 @@ def decode_name(raw):
         code.aat = True
         at = tail.index(";AAT")
         clock = tail[at:at + 10]  # ";AAThh:mm;", as the planner reads it
-        if clock[6:7] == ":" and clock[9:10] == ";" and clock[4:6].isdigit() and clock[7:9].isdigit():
+        if clock[6:7] == ":" and clock[9:10] == ";" and clock[4:6].isdecimal() and clock[7:9].isdecimal():
             code.aat_min_s = int(clock[4:6]) * 3600 + int(clock[7:9]) * 60
     code.name = name.split("+")[0].split("|")[0].strip() or name.strip()
     return code

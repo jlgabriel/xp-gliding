@@ -381,10 +381,15 @@ class Settings:
         self.also_gliders = others + [acf] if wanted else others
 
 
-def setting_ok(key, value):
-    """Can a setting have this value as it is, with nothing left out or moved?"""
+def exact_setting(key, value):
+    """The value of a setting as another file than the pilot's gives it, of its own kind (3 for 3.0); ValueError
+    unless it can have it as it is, with nothing left out, moved or read from a text."""
     checked = _checked(key, value)
-    return checked is not None and not checked[1]
+    if checked is None or checked[1] or checked[0] != value:
+        raise ValueError(f"{key} cannot be {value!r}")
+    if isinstance(value, bool) and not isinstance(DEFAULTS[key], bool):
+        raise ValueError(f"{key} cannot be {value!r}")
+    return checked[0]
 
 
 def _checked(key, value):
@@ -395,7 +400,7 @@ def _checked(key, value):
         if value == []:
             return [], False
         if (isinstance(value, list) and len(value) == 4
-                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool)
                         and abs(v) <= WINDOW_LIMIT for v in value)):
             left, top, right, bottom = (int(round(v)) for v in value)
             if left < right and bottom < top:
@@ -422,9 +427,9 @@ def _checked(key, value):
         return None
     try:
         number = type(default)(value)
+        if not math.isfinite(number):  # a whole number too large for a float overflows here
+            return None
     except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(number):
         return None
     low, high = LIMITS.get(key, (number, number))
     kept = min(max(number, low), high)
@@ -444,13 +449,35 @@ def save_settings(settings, path):
     return None
 
 
+def _keep_bad(path):
+    """A copy of a file with a mistake in it, before the next setting saved writes over the pilot's own. Never over
+    another one kept before, which may be the only one with the pilot's settings. What was done, for the log."""
+    try:
+        with open(path, "rb") as f:
+            bad = f.read()
+        if not bad:
+            return ""
+        kept, n = path + ".bad", 1
+        while os.path.exists(kept):
+            with open(kept, "rb") as f:
+                if f.read() == bad:
+                    return f"; it is kept as {kept}"
+            n += 1
+            kept = f"{path}.bad{n}"
+        with open(kept, "xb") as f:
+            f.write(bad)
+    except OSError as exc:
+        return f"; it could not be copied: {exc}"
+    return f"; it is kept as {kept}"
+
+
 def load_settings(path):
     """Settings from the JSON file at path; write the defaults there if it is missing.
 
     Returns (settings, message) where message says what happened, for the log.
     """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:  # some editors put a mark first
             values = json.load(f)
     except FileNotFoundError:
         settings = Settings()
@@ -461,10 +488,12 @@ def load_settings(path):
         except OSError as exc:
             return settings, f"defaults (could not write {path}: {exc})"
         return settings, f"defaults, written to {path}"
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
         return Settings(), f"defaults ({path} unreadable: {exc})"
+    except (ValueError, RecursionError) as exc:
+        return Settings(), f"defaults ({path} unreadable: {exc}){_keep_bad(path)}"
     if not isinstance(values, dict):
-        return Settings(), f"defaults ({path} is not a JSON object)"
+        return Settings(), f"defaults ({path} is not a JSON object){_keep_bad(path)}"
     settings = Settings()
     notes = settings.update(values)
     if settings.hud_enabled and settings.computer_enabled:

@@ -834,14 +834,12 @@ class PythonInterface:
         self.computer = Computer(self.settings, self.hud, lambda text: print(f"{TAG} {text}"),
                                  self.settings_changed, os.path.join(folder, "computer-track.json"),
                                  self.tasks_folder)
-        if self.settings.computer_enabled and not self.computer.available:
-            # Chosen under a newer X-Plane or XPPython3: the HUD stands in, and the file keeps the
-            # choice until something else is saved.
-            self.settings.computer_enabled = False
-            self.settings.hud_enabled = True
+        self.stand_in()
         self.adventures_folder = os.path.join(folder, "adventures")
         self.import_folder = os.path.join(folder, "import")  # for packages that are not in Downloads
         self.adventures = []
+        self.aircraft_found = {}
+        self.adventure_start = None
         self.find_adventures()
         self.attempt = None  # `attempt.Attempt` at an adventure with a task; kept after it, for its card
         self.adventure_start = Start(FlightIO(), self.lend_adventure, self.take_adventure_back, self.wave_stands,
@@ -1588,7 +1586,7 @@ class PythonInterface:
                               "distance_m": r, "stretch": th.stretch, "gain": th.gain,
                               "birth_s": th.birth - s.sky_t_s, "death_s": th.death - s.sky_t_s,
                               "core_ms": field.lift_at(th.e, th.n, 0.5 * injector.zi_now_m, s.sky_t_s,
-                                                       injector.wstar_ms, injector.zi_m)})
+                                                       injector.wstar_ms, injector.field_zi_m)})
             path = os.path.join(self.output_folder, "thermals.json")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"lat": s.lat, "lon": s.lon, "sky_t_s": s.sky_t_s, "zi_m": injector.zi_m,
@@ -1628,6 +1626,12 @@ class PythonInterface:
                 print(f"{TAG} error in an adventure's command, ignored:\n" + traceback.format_exc())
         return 1
 
+    def stand_in(self):
+        """A computer chosen under a newer X-Plane or XPPython3, and none here: the HUD stands in. Lent, so that what
+        is saved meanwhile is still the computer."""
+        if self.settings.computer_enabled and not self.computer.available:
+            self.settings.lend({"computer_enabled": False, "hud_enabled": True})
+
     def find_adventures(self):
         """The plugin's adventures and then the pilot's, whose folders are made if they are missing."""
         for folder in (self.adventures_folder, self.import_folder):
@@ -1635,7 +1639,11 @@ class PythonInterface:
                 os.makedirs(folder, exist_ok=True)
             except OSError as exc:
                 print(f"{TAG} could not make {folder}: {exc}")
-        self.aircraft_found = {}  # one installed meanwhile is seen as the window opens
+        if self.adventure_start is None or self.adventure_start.stage != FLYING:
+            # One installed meanwhile is seen as the window opens. Not in an adventure's flight: to look all over
+            # Aircraft/ for one that is not there took 0.2 s with 3200 folders (2027-01-01).
+            self.aircraft_found = {name: acf for name, acf in self.aircraft_found.items()
+                                   if acf is not None and os.path.isfile(os.path.join(xp.getSystemPath(), *acf.split("/")))}
         own = find_adventures(self.adventures_folder)
         found = find_adventures(ADVENTURES) + own
         if found != self.adventures:
@@ -1683,6 +1691,9 @@ class PythonInterface:
             adventure = read_adventure(self.adventures[self.briefing.chosen if n is None else n])
         except AdventureError as exc:
             return None, f"The adventure's file cannot be used: {exc}."
+        except Exception:  # one not foreseen: this card says so, and the others are there as always
+            print(f"{TAG} error reading an adventure, ignored:\n" + traceback.format_exc())
+            return None, "The adventure's file cannot be used: an error, see XPPython3Log.txt."
         if not self.adventure_start.io.can_start():
             return adventure, "it needs X-Plane 12.4 and XPPython3 4.8.0 or later"
         look_for_aircraft(adventure, xp.getSystemPath(), self.aircraft_found)
@@ -1717,6 +1728,11 @@ class PythonInterface:
             adventure, lacking = shown, "its folder is no longer there"
         else:
             adventure, lacking = self.adventure_card()
+            if shown is not None and adventure is not None and adventure.id != shown.id:
+                # Its folder has another adventure now: that one's card first, and a click of its own.
+                print(f"{TAG} adventure not started: its folder has {adventure.id} now, not {shown.id}")
+                self.briefing.show(adventure, lacking, self.attempt, "card")
+                return
         if adventure is None or lacking:
             print(f"{TAG} adventure not started: {lacking}")
             self.briefing.show(adventure, lacking, self.attempt, "card")
@@ -1759,11 +1775,14 @@ class PythonInterface:
         """An adventure's settings and task in use, all at once; the pilot's own stay what is saved."""
         hotspots = self.settings.hotspots
         lent = adventure.settings()
+        if not self.computer.available:
+            lent.pop("computer_enabled", None)  # there is none to show
         # What only the adventure flown before this one had lent (a tow's, the computer) goes back first.
         for attr, value in self.settings.give_back([key for key in LENT_KEYS if key not in lent]).items():
             self.apply_setting(attr, value)
         for attr, value in lent.items():
             self.apply_setting(attr, value, lent=True)
+        self.stand_in()
         if self.settings.hotspots != hotspots:
             self.use_hotspots()
         self.clouds.clear()  # the ones of the flight before are none of this one's
@@ -1779,6 +1798,7 @@ class PythonInterface:
         hotspots = self.settings.hotspots
         for attr, value in self.settings.give_back(LENT_KEYS).items():
             self.apply_setting(attr, value)
+        self.stand_in()
         if self.settings.hotspots != hotspots:
             self.use_hotspots()
         self.computer.take_task_back()
@@ -1933,7 +1953,7 @@ class PythonInterface:
     def on_choice(self, menuRef, itemRef):
         """A value chosen in a submenu. A new sky or seed gives a new field in the slow path,
         and the clouds and markers follow it. The clouds' base comes from zi when each is
-        created, so a new zi starts them over: here at once, and in `step` for any other way.
+        created, so a new zi starts them over, once its field is in use.
 
         An exception here would stay pending and surface in the next flight loop, which would
         stop the plugin's effect, so a failed choice is only written to the log."""
@@ -1941,7 +1961,6 @@ class PythonInterface:
             return
         try:
             attr, value = self.choices[itemRef]
-            zi = self.settings.zi_m
             if attr == "instrument":
                 if value in COMPUTERS and not self.computer.available:
                     return
@@ -1968,8 +1987,6 @@ class PythonInterface:
             if attr == "winch_cable_m":
                 self.use_cable_length()
             self.wave_setting(attr)
-            if self.settings.zi_m != zi and not self.settings.weather_base_enabled:
-                self.clouds.clear()
             self.next_slow = 0.0
             self.refresh_menu()
             self.save()
@@ -2207,7 +2224,7 @@ class PythonInterface:
         self.next_core = now + CORE_PERIOD_S
         top_m = field.config.sky.cloud_base_zzi * injector.zi_now_m
         core = sky_overview.typical_core(field, injector.frame, injector.drift, s.lat, s.lon, top_m,
-                                         s.sky_t_s, injector.wstar_ms, injector.zi_m, self.spot_test(field))
+                                         s.sky_t_s, injector.wstar_ms, injector.field_zi_m, self.spot_test(field))
         core = None if core is None else round(core, 1)
         if core != self.xpsky.core_ms:
             self.xpsky.core_ms = core
@@ -2811,6 +2828,8 @@ class PythonInterface:
             return -1
         s = self.io.read_state(self.state)
         if not self.injector.readings_ok(s):
+            self.clouds.rest()  # or the cloud being fed is fed on until the next good frame
+            self.lens.rest()
             self.out.clear()
             self.timed(t0)
             return -1
@@ -2885,7 +2904,7 @@ class PythonInterface:
                     self.measure_core(s, now)
                     self.want_sweep(s, now)
                     self.ask_ahead(s)
-            zi = self.injector.zi_m
+            zi = self.injector.field_zi_m  # the new one once its sky is in use: the clouds go with theirs
             if zi != self.sky_zi_m:
                 if self.sky_zi_m is not None:
                     self.clouds.clear()

@@ -609,6 +609,13 @@ class Injector:
         return self.settings.zi_m
 
     @property
+    def field_zi_m(self):
+        """The depth the thermals in use were made for. Not yet `zi_m` while another sky is built
+        for it: read with the new one, the old sky sank at up to 1 m/s for a moment (Gemini's audit
+        before 3.0)."""
+        return self.zi_m if self.field is None else self.field.config.zi_m
+
+    @property
     def zi_now_m(self):
         """The depth of the moment at the aircraft: `zi_m`, the afternoon's, with the daily cycle."""
         return self.zi_m * self.depth_share
@@ -855,6 +862,12 @@ class Injector:
         """The wave's lift added at the wing's samples, taken over the ground: the wave stands still
         on it while the thermals drift with the air."""
         handover = self.wave_handover
+        if not handover.levels:  # nearly always: nothing being eased out
+            wave, self.wave_w_ms = self.wave, 0.0
+            if wave.contributes and wave.frame is not None:
+                l, m, r = self._wave_lift(wave, s, True)
+                wl, wc, wr, self.wave_w_ms = wl + l, wc + m, wr + r, m
+            return wl, wc, wr
         weights = handover.weights()
         centre = 0.0
         for wave, c in zip([level[0] for level in handover.levels] + [self.wave], weights):
@@ -1003,7 +1016,7 @@ class Injector:
             near.distance_m = r
             near.bearing_deg = math.degrees(math.atan2(th.e - e, th.n - n)) % 360.0
             near.core_ms = self.field.lift_at(th.e, th.n, s.agl_m, s.sky_t_s,
-                                              self.wstar_ms, self.zi_m, self._ground(s))
+                                              self.wstar_ms, self.field_zi_m, self._ground(s))
             near.floor_m = -1.0 if th.floor_m is None else th.floor_m
             near.depth = th.depth
         near.alive = len(self.field.alive(s.sky_t_s))
@@ -1139,7 +1152,7 @@ class Injector:
 
     def _give_floor(self, th):
         th.floor_m = self.heights.floor_m(th, self._last_place[0], self.drift,
-                                          self.field.config.sky.cloud_base_zzi, self.zi_m)
+                                          self.field.config.sky.cloud_base_zzi, self.field_zi_m)
 
     def _set_floors(self, s, new_sky, changed, at_once):
         """Give each thermal its floor when it loads: all of them now if at_once (a new flight or
@@ -1149,7 +1162,7 @@ class Injector:
         over it, and the terrain flown over since must not lift the sky); if not, the ground under
         the aircraft now."""
         heights = self.heights
-        zi = self.zi_m
+        zi = self.field_zi_m
         base_zzi = self.field.config.sky.cloud_base_zzi
         if new_sky:
             weather = self.weather
@@ -1239,7 +1252,7 @@ class Injector:
         elif st.thermals_enabled:
             e, n = self.sky_position(s)
             g.update(e, n, s.agl_m, s.psi_deg, s.phi_deg)
-            f, t, wstar, zi = self.field, s.sky_t_s, self.wstar_ms, self.zi_m
+            f, t, wstar, zi = self.field, s.sky_t_s, self.wstar_ms, self.field_zi_m
             ground = self._ground(s)
             wc = f.lift_at(g.ce, g.cn, g.cz, t, wstar, zi, ground)
             wl = f.lift_at(g.le, g.ln, g.lz, t, wstar, zi, ground)
@@ -1265,8 +1278,10 @@ class Injector:
         fwd, right, up = inj.path_force_body(force, s.alpha_deg, -s.beta_deg)
         span = self.geometry.span_m
         # The sharper edges: the kick, and the edge's bumps, which also roll the wing.
-        kick, bumps_dwdy = (self._kick(s, inj.span_average(tl, tc, tr), tl, tc, tr) if self.edges_on
-                            else self._no_kick())
+        # None with Thermals unticked: the samples stay at the last place, and the thermal gone read as an edge, a
+        # kick of 1 g and a roll that lasted seconds.
+        kick, bumps_dwdy = (self._kick(s, inj.span_average(tl, tc, tr), tl, tc, tr)
+                            if self.edges_on and st.thermals_enabled else self._no_kick())
         # The wing feel: the thermal's gradient, bumps and all, times the pilot's gain. Without the
         # body's sense of it, the real roll (about 3 degrees across a thermal's edge) goes unseen.
         # The wave's gradient is added as it is.

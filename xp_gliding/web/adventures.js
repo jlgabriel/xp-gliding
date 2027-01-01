@@ -332,7 +332,7 @@
   function setImport(list) {
     var some = list.files.length > 0;
     $("import-said").textContent = list.busy ? "Looking for packages..." : some ? "Choose a Sim Soaring Club package. You see what it makes before anything is flown."
-      : "No Sim Soaring Club package found. Download one (.zip or .dphx) and look again.";
+      : "No Sim Soaring Club package found. Download one (.zip or .dphx), leave it as it comes, not unzipped, and look again.";
     fill($("packages"), list.files.map(function (f, n) {
       var b = el("button", "", "package");
       b.type = "button";

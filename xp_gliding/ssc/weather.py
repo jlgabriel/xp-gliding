@@ -198,6 +198,7 @@ def _the_base(day, preset):
             day.base_read += f"; an empty layer at {usable[0][0]:.0f} m {over}"
     else:
         day.base_read = "no cloud layers"
+        day.notes.append(f"The package's weather says nothing of clouds: cumulus are taken, {DEFAULT_BASE_M:.0f} m above the mean ground.")
 
 
 def cores(core):

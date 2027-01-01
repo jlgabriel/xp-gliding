@@ -99,7 +99,7 @@ class Vario:
     AVERAGE_STEP_S = 1.0
 
     __slots__ = ("polar", "tau_s", "te_ms", "netto_ms", "average_ms", "has_netto", "valid",
-                 "energy_m", "jumps", "_t", "_energy", "_height", "_speed", "_wind", "_gust", "_ring_t",
+                 "energy_m", "blown_m", "jumps", "_t", "_energy", "_height", "_speed", "_wind", "_gust", "_ring_t",
                  "_ring_e", "_ring_next", "_ring_len", "_ring_at")
 
     def __init__(self, polar=None, tau_s=1.0, average_s=30.0):
@@ -117,6 +117,7 @@ class Vario:
         self.te_ms = self.netto_ms = self.average_ms = 0.0
         self.valid = False
         self.energy_m = 0.0  # total energy as a height, m: the last accepted sample's
+        self.blown_m = 0.0  # what the wind's step that has just made it start over added to it
         self._t = None
         self._energy = self._height = self._gust = 0.0
         self._speed = self._wind = None  # over the ground, and X-Plane's: of the last sample, if given
@@ -154,7 +155,9 @@ class Vario:
             if moved:
                 self.jumps += 1
             if moved or blown or dt > MAX_GAP_S:
+                step_m = energy - self._energy if blown else 0.0
                 self.reset()
+                self.blown_m = step_m
         first = self._t is None
         self._t, self._energy, self._height = t, energy, elevation_m
         self._speed, self._wind, self._gust = speed, wind, gust
@@ -333,6 +336,10 @@ class ThermalAverage:
         self._recent = []  # (gain_m, seconds) of the last thermals left, the latest last
         self.recent_ms = None
         self.recent_n = 0
+
+    def carry(self, step_m):
+        """The energy took a step that is no climb (the wind's): the thermal goes on from there."""
+        self._start_e += step_m
 
     def _left(self):
         """The thermal is over: its climb joins the recent ones, if it had one to show."""

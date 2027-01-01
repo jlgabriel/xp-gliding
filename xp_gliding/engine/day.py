@@ -61,5 +61,7 @@ def weather_base_m(ground_m, heights_m, temperatures_c, dew_points_c):
     d_heights, dews = known_layers(heights_m, dew_points_c)
     if len(temps) < MIN_LAYERS or len(dews) < MIN_LAYERS:
         return None
+    if not math.isfinite(ground_m):
+        return None
     base = cloud_base_above_ground_m(at_height(ground_m, t_heights, temps), at_height(ground_m, d_heights, dews))
     return min(max(base, BASE_MIN_M), BASE_MAX_M)

@@ -2587,7 +2587,15 @@ def test_a_new_depth_starts_the_clouds_over_at_their_new_base(plugin):
     assert pi.clouds.drawn
     choose(xp, "Depth of the thermal layer (zi)", "1500 m")
     assert pi.settings.zi_m == 1500.0
-    assert not pi.clouds.drawn
+    old, level = pi.injector.field, pi.clouds.level_m
+    for _ in range(2000):
+        if pi.injector.field is not old:
+            break
+        assert pi.clouds.drawn and pi.injector.field_zi_m == old.config.zi_m  # the old sky whole until then
+        frame(pi, data)
+    assert pi.injector.field.config.zi_m == pi.injector.field_zi_m == 1500.0 and not pi.clouds.drawn
+    fill_sky(pi, data)
+    assert pi.clouds.drawn and pi.clouds.level_m < level
 
 
 def test_a_switch_is_saved_too(plugin):
@@ -6467,7 +6475,7 @@ def test_santiago_from_the_card_to_home(santiago, monkeypatch, tmp_path):
     assert "Santiago: First Triangle" in text and "tow from runway 01 to 600 m" in text and "29.5 km: Tobalaba" in text
     press(pi, xp, "Fly Adventure")
     assert run_adventure(pi, xp, data, monkeypatch, until=4) == 0.25
-    assert not data["sim/time/paused"] and pi.settings.tow_route == "left_circuit" and pi.settings.computer_enabled
+    assert not data["sim/time/paused"] and pi.settings.tow_route == "left_circuit" and not pi.settings.computer_enabled
     assert "Release the wheel brake" in drawn(xp)
     pi.save()
     saved = json.loads((tmp_path / "Output" / "xp-gliding" / "config.json").read_text(encoding="utf-8"))
@@ -6549,3 +6557,70 @@ def test_an_instrument_chosen_in_an_adventure_is_the_pilots(santiago, monkeypatc
     from xp_gliding.adapter.config import choose_instrument
     choose_instrument(pi.settings, "computer")
     assert pi.settings.as_dict()["computer_enabled"] and not pi.settings.as_dict()["hud_enabled"]
+
+
+def test_after_a_step_of_the_wind_the_hud_keeps_the_thermal_and_the_ones_before(plugin):
+    """X-Plane gives its wind in steps: each took the average of the last thermals and the one being
+    climbed (Gemini's audit before 3.0). A glider moved elsewhere still starts over."""
+    pi, xp, data = plugin
+    hud, pos = pi.hud, "sim/flightmodel/position/"
+    data["acf_path"] = "Aircraft/Laminar Research/Schleicher ASK 21/ASK21.acf"
+    pi.load_aircraft()
+    hud_samples(pi, xp, data, count=1)
+
+    def fly(seconds, climb_ms, turn_dps):
+        for _ in range(round(seconds * 10)):
+            data[pos + "elevation"] += 0.1 * climb_ms
+            data[pos + "psi"] = (data[pos + "psi"] + 0.1 * turn_dps) % 360.0
+            data[pos + "phi"] = 35.0 if turn_dps else 0.0
+            hud_samples(pi, xp, data, count=1)
+
+    fly(60.0, 2.0, 18.0)
+    fly(30.0, -0.9, 0.0)
+    thermal = hud.thermal
+    assert thermal.recent_n == 1
+    recent = thermal.recent_ms
+    fly(40.0, 2.0, 18.0)
+    average, jumps = thermal.average_ms, hud.vario.jumps
+    assert thermal.valid and average == pytest.approx(2.0, abs=0.3)
+    data["sim/weather/aircraft/wind_now_x_msc"] += 5.0
+    fly(5.0, 2.0, 18.0)
+    assert hud.vario.jumps == jumps and thermal.recent_n == 1 and thermal.recent_ms == pytest.approx(recent)
+    assert thermal.valid and thermal.average_ms == pytest.approx(average, abs=0.3)
+    data[pos + "elevation"] += 800.0
+    hud_samples(pi, xp, data, count=1)
+    assert hud.vario.jumps == jumps + 1 and thermal.recent_n == 0
+
+
+def test_a_cloud_is_filled_by_the_skys_clock_with_the_time_sped_up(plugin):
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    clouds = pi.clouds
+    clouds._next_plan = float("inf")  # ours: not for a long while
+    due = clouds.planner.next_change
+    assert math.isfinite(due)
+    now = pi.state
+    clouds.update(pi.injector.field, pi.injector.frame, now, now.msl_m, pi.sky_zi_m, 0.0, pi.injector.drift)
+    assert clouds._next_plan == float("inf")
+    now.sky_t_s = due + 0.1
+    clouds.update(pi.injector.field, pi.injector.frame, now, now.msl_m, pi.sky_zi_m, 0.0, pi.injector.drift)
+    assert clouds._next_plan != float("inf") and clouds.planner.next_change > due
+
+
+def test_with_no_instance_the_clouds_go_off_and_the_plugin_goes_on(plugin, capsys):
+    pi, xp, data = plugin
+    xp.createInstance = lambda obj, refs: None
+    for _ in range(50):
+        clouds_tick(pi, data)
+    assert pi.clouds.failed and not pi.failed and not pi.clouds.drawn
+    assert capsys.readouterr().out.count("gave no instance for the clouds") == 1
+
+
+def test_a_frame_without_numbers_feeds_no_cloud(plugin):
+    pi, xp, data = plugin
+    fill_sky(pi, data)
+    rested = []
+    pi.clouds.rest, pi.lens.rest = (lambda: rested.append("clouds")), (lambda: rested.append("lens"))
+    data["sim/flightmodel/position/latitude"] = math.nan
+    frame(pi, data)
+    assert rested == ["clouds", "lens"]

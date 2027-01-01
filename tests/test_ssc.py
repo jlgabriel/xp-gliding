@@ -945,3 +945,111 @@ def test_closed_while_it_reads_it_stops_and_leaves_nothing(page, tmp_path):
     pi.briefing.close()
     assert not windows(xp) and not pi.briefing.importer.busy and pi.briefing.importer.item is None
     assert list((tmp_path / "Output" / "xp-gliding" / "adventures").iterdir()) == []
+
+
+# --- found by the audit before 3.0 ---------------------------------------------------------------------------
+
+
+def test_a_line_that_cannot_be_crossed_is_accepted_for_one_task(tmp_path, xplane):
+    plan = made_up.plan().replace("|6000x", "|700x")
+    it, downloads, _ = importer(tmp_path, xplane)
+    pack(downloads / "a.zip", plan=plan, others={"b.pln": plan})
+    it.look()
+    finish(it)
+    it.pick(0)
+    finish(it)
+    for answer in (("pln", "../../out.pln"), ("line", "yes")):
+        it.answer(*answer)
+        finish(it)
+    assert it.ready
+    it.answer("pln", "b.pln")
+    finish(it)
+    assert not it.ready and [(q["key"], q["chosen"]) for q in it.item.questions][-1] == ("line", None)
+
+
+def test_a_task_half_round_the_world_is_refused_before_its_ground_is_read(tmp_path, xplane, monkeypatch):
+    monkeypatch.setattr("xp_gliding.ssc.flight.LONGEST_KM", 5.0)
+    with pytest.raises(package.PackageError, match="km long"):
+        read(pack(tmp_path / "a.zip"), xplane)
+
+
+def test_a_weather_that_says_nothing_of_clouds_has_them_and_says_so(tmp_path, xplane):
+    text = made_up.wpr()
+    text = text[:text.index("<CloudLayer>")] + text[text.index("<WindLayer>"):]
+    item = read(pack(tmp_path / "a.zip", weathers={"day.wpr": text}), xplane)
+    assert item.ready and not item.adventure.sky.get("blue_day") and any("says nothing of clouds" in note for note in item.notes)
+
+
+def test_a_runway_across_180_degrees_is_found():
+    field = places.Airfield("X", "X", 0.0)
+    row = b"100 30 1 0 0 0 0 0 09 -18.0 179.995 0 0 0 0 0 0 27 -18.0 -179.995 0 0"
+    assert places._add_runway(field, row, -18.0, 179.999)
+    assert field.km < 1.0 and math.degrees(field.ends[0].heading) == pytest.approx(90.0)
+    assert field.ends[0].length_m == pytest.approx(1057.0, rel=0.01)
+
+
+@pytest.mark.parametrize("asked, name", [("Rwy 9", "09"), ("rwy 27l", "27L"), ("RWY 27L", "27L"), ("Parking 9", ""), ("Parking 45", ""), ("45", ""), ("", "")])
+def test_the_runway_asked_for_is_read_and_a_parking_is_none(asked, name):
+    field = runways(("09", 90.0, 900.0))
+    field.ends[1].name = "27L"
+    end, found, said = places.choose_runway(field, asked, (0.0, 0.0))
+    assert (found and end.name == name) if name else (not found and "names no runway" in said)
+
+
+def test_a_field_with_its_first_runway_too_far_is_found_by_the_next(tmp_path, xplane):
+    apt = xplane / "Global Scenery" / "Global Airports" / "Earth nav data" / "apt.dat"
+    far = RUNWAY.replace("47.0", "47.5")
+    assert far != RUNWAY
+    apt.write_text("I\n1200 Version\n\n1 1312 0 0 LSZX Field\n" + far + RUNWAY + "99\n")
+    lat = next(float(row.split()[9]) for row in RUNWAY.splitlines() if row.startswith("100 "))
+    lon = next(float(row.split()[10]) for row in RUNWAY.splitlines() if row.startswith("100 "))
+    field, _, _ = run(places.find_airfield(str(xplane), "LSZX", lat - 0.06, lon))
+    assert field is not None and field.code == "LSZX" and len(field.ends) == 4
+
+
+def test_one_entry_that_cannot_be_read_hides_no_other(tmp_path, xplane, monkeypatch):
+    import os
+    it, downloads, _ = importer(tmp_path, xplane)
+    pack(downloads / "a.zip")
+    pack(downloads / "b.zip")
+    scandir = os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self.entry, self.name, self.path = entry, entry.name, entry.path
+
+        def is_file(self):
+            return True
+
+        def stat(self):
+            if self.name == "a.zip":
+                raise PermissionError
+            return self.entry.stat()
+
+    class Entries:
+        def __init__(self, path):
+            self.found = scandir(path)
+
+        def __enter__(self):
+            return map(Entry, self.found)
+
+        def __exit__(self, *_):
+            self.found.close()
+    monkeypatch.setattr("xp_gliding.adapter.importer.os.scandir", Entries)
+    it.look()
+    finish(it)
+    assert [f["name"] for f in it.files] == ["b.zip"]
+
+
+def test_the_downloads_folder_of_linux_in_another_language(tmp_path, monkeypatch):
+    from xp_gliding.adapter import importer as module
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    monkeypatch.setattr(module.os.path, "expanduser", lambda path: str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "conf"))
+    usual = str(pathlib.Path(tmp_path, "Downloads"))
+    assert module.downloads() == usual
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf" / "user-dirs.dirs").write_text('# made by xdg\nXDG_DOWNLOAD_DIR="$HOME/Descargas"\n', encoding="utf-8")
+    assert module.downloads() == usual  # not there
+    (tmp_path / "Descargas").mkdir()
+    assert pathlib.Path(module.downloads()) == tmp_path / "Descargas"

@@ -720,3 +720,40 @@ def test_a_finish_named_finish_is_told_as_words():
     for _ in range(3):
         f.at(home, 648.0, 2.0, ground=True, speed=0.0)
     assert f.attempt.lines[-1] == "Landed at the finish."
+
+
+@pytest.mark.parametrize("key, value", [("wave_ms", "3.0"), ("wave_ms", True), ("seed", True), ("seed", 2.5), ("seed", 10 ** 400),
+                                        ("xpsky_level", 0.5), ("blue_day", "yes"), ("sky", 3)])
+def test_a_setting_of_another_kind_is_refused_before_the_flight(key, value):
+    data = json.loads((BISHOP / "flight.json").read_text(encoding="utf-8"))
+    data["sky"][key] = value
+    with pytest.raises(adv.AdventureError, match=f"sky.{key} cannot be"):
+        adv.Adventure(data)
+
+
+def test_a_setting_is_kept_in_its_own_kind():
+    data = json.loads((BISHOP / "flight.json").read_text(encoding="utf-8"))
+    data["sky"].update(wave_ms=3, seed=7.0, wave_terrain=1)
+    sky = adv.Adventure(data).sky
+    assert [(type(sky[key]), sky[key]) for key in ("wave_ms", "seed", "wave_terrain")] == [(float, 3.0), (int, 7), (bool, True)]
+
+
+def test_a_file_saved_with_a_mark_first_is_read(tmp_path):
+    (tmp_path / "flight.json").write_text((BISHOP / "flight.json").read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert adv.read_adventure(tmp_path).name.startswith("Bishop")
+
+
+def test_an_aircraft_ten_folders_under_aircraft_is_found(tmp_path):
+    folder = tmp_path.joinpath("Aircraft", *"abcdefghij")
+    folder.mkdir(parents=True)
+    (folder / "deep.acf").write_text("")
+    assert found_by_name(tmp_path, "deep.acf")[0] == "Aircraft/a/b/c/d/e/f/g/h/i/j/deep.acf"
+
+
+def test_the_plain_window_tells_the_hour_and_the_calm(monkeypatch):
+    monkeypatch.setitem(sys.modules, "xp", types.SimpleNamespace())
+    from xp_gliding.adapter import adventure_card
+    a = types.SimpleNamespace(hour=14.999, date=(1, 5), msl_m=0.0, wind_at=lambda msl: (0.0, 0.0))
+    assert adventure_card.clock(a) == "15:00" and adventure_card.wind(a) == "calm" and "15:00" in adventure_card.day(a)
+    a.hour = 23.999
+    assert adventure_card.clock(a) == "00:00"

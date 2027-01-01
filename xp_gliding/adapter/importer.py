@@ -13,6 +13,7 @@ Pure Python: no `xp`.
 """
 
 import os
+import re
 import sys
 import time
 import traceback
@@ -36,7 +37,17 @@ def downloads():
                 return os.path.expandvars(winreg.QueryValueEx(key, "{374DE290-123F-4565-9164-39C4925E467B}")[0])
         except (OSError, ImportError):
             pass
-    return os.path.join(os.path.expanduser("~"), "Downloads")
+    home = os.path.expanduser("~")
+    try:  # Linux names it in the pilot's language, and says where it is
+        with open(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "user-dirs.dirs"), encoding="utf-8") as f:
+            said = re.search(r'^\s*XDG_DOWNLOAD_DIR="(.+)"\s*$', f.read(), re.M)
+        if said:
+            folder = re.sub(r"\\(.)", r"\1", said[1]).replace("$HOME", home)
+            if os.path.isdir(folder):
+                return folder
+    except (OSError, ValueError):
+        pass
+    return os.path.join(home, "Downloads")
 
 
 class Importer:
@@ -125,9 +136,16 @@ class Importer:
         for label, folder in self.folders:
             try:
                 with os.scandir(folder) as entries:
-                    here = [(e.stat().st_mtime, e.name, e.path) for e in entries if e.name.lower().endswith(ENDINGS) and e.is_file()]
+                    there = [e for e in entries if e.name.lower().endswith(ENDINGS)]
             except OSError:
                 continue
+            here = []
+            for entry in there:
+                try:
+                    if entry.is_file():
+                        here.append((entry.stat().st_mtime, entry.name, entry.path))
+                except OSError:  # a link to nowhere, or one that cannot be read: the others are there
+                    pass
             for when, name, path in sorted(here, reverse=True)[:MOST_FILES]:
                 yield
                 if name.lower().endswith(".dphx") or has_task(path):
