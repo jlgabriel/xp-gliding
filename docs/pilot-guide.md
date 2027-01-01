@@ -1,6 +1,6 @@
 # Pilot guide
 
-How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 2.13. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
+How to install XP-Gliding, make a first flight and read its sky, or fly under X-Plane's own clouds. This guide is for version 3.0. Its known limits are listed at the end. For a first flight in mountain wave, see the [wave tutorial](wave-tutorial.md).
 
 ![A Laminar ASK 21 banked in a climbing turn over Santiago, Chile, with cumulus over the foothills of the Andes beyond. The HUD on the left reads +1.5 m/s](images/climbing-among-cumulus.jpg)
 
@@ -12,7 +12,7 @@ How to install XP-Gliding, make a first flight and read its sky, or fly under X-
 
 ## Installing
 
-1. Download `xp-gliding-2.13.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
+1. Download `xp-gliding-3.0.zip` from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and unzip it.
 2. Close X-Plane.
 3. From the unzipped folder, copy `PI_xp_gliding.py`, the whole `xp_gliding` folder and the `xp-gliding-cloud-styles` folder into `X-Plane 12/Resources/plugins/PythonPlugins/`. They must sit side by side there. The last one is for cloud styles of your own, and the plugin makes it if it is missing. `README.txt` and `LICENSE` do not need to be copied.
 4. Start X-Plane. *Plugins → XP-Gliding* appears in the menu.
@@ -22,6 +22,8 @@ The plugin comes ready to fly: no file to edit, and nothing to set in X-Plane's 
 **Updating:** delete the old `xp_gliding` folder first, then copy the new one, so that no old file is left behind. Your settings are kept, and so are your cloud styles in the `xp-gliding-cloud-styles` folder beside it: leave that one as it is, or copy the new one over it.
 
 **Removing:** delete `PI_xp_gliding.py` and the `xp_gliding` folder. Your cloud styles are in `xp-gliding-cloud-styles`, beside them, and your settings in `X-Plane 12/Output/xp-gliding/config.json`; both can be deleted too.
+
+**If the settings file has a mistake in it,** after editing it by hand for instance, XP-Gliding starts with its defaults and keeps your file beside it, as `config.json.bad`.
 
 ## A first flight
 
@@ -259,7 +261,7 @@ The computer can be used without the mouse. These X-Plane commands come with no 
 
 Everything is in *Plugins → XP-Gliding*. What you use in flight is at the top; the rest is in a submenu for each subject: *Kind of flight*, *Day*, *Thermals*, *Mountain wave*, *Clouds*, *Instruments*, *Aerotow* and *Winch*. What you choose is saved for the next session, and each switch is also a command you can bind to a key or a joystick button in X-Plane's keyboard or joystick settings.
 
-![The XP-Gliding menu with its default settings in a normal flight: Enabled, Oxygen for the pilot, Training markers, Look at the clouds from above and Put me near a cloud at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, Streets in wind, Sunny slopes (blue days only), Wing feel, Marker ring size, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
+![The XP-Gliding menu with its default settings in a normal flight: Enabled, Oxygen for the pilot, Training markers, Look at the clouds from above, Put me near a cloud and Soaring Adventures... at the top, then the submenus from Kind of flight to Winch, with Thermals open: Thermals, Sky, Strength of the day, Depth of the thermal layer, Seed of the sky, Daily cycle, Good and bad areas, Thermals follow the wind, Streets in wind, Sunny slopes (blue days only), Wing feel, Marker ring size, and after a line four switches off by default. At the bottom Treat this aircraft as a glider, Read X-Plane's weather, the two lines on X-Plane's weather and the status line](images/menu.png)
 
 **At the top**
 
@@ -359,7 +361,7 @@ Smooth lift in bands in the lee of a ridge, with the wind across it, flown strai
 
 Markers appear for up to 20 thermals within 3 km with at least 1.5 m/s at the core. The colour shows the lift at the core at your height: pale below 2 m/s, yellow from 2, orange from 3, and red from 4.
 
-Choosing another sky, seed, depth or cloud style in flight replaces the clouds at once, and new ones fill in.
+Another cloud style chosen in flight replaces the clouds at once, and new ones fill in. Another sky, seed or depth takes a moment to be made: until it is ready you fly in the old one, its clouds with it, and then both change together.
 
 The menu's last line, greyed out, says what the plugin is doing: how many thermals are within reach and the depth of the day in use (with *Daily cycle* on, the depth now and the afternoon's), or why there are none. The two greyed lines above it say what was read from X-Plane's weather, in X-Plane's sky or after *Read X-Plane's weather*.
 
@@ -369,17 +371,21 @@ In X-Plane's sky, *Day*, *Sky*, *Strength of the day* and *Depth of the thermal 
 
 Nine prepared flights, each with everything set: the glider, the place, the hour, the wind and the plugin's sky. *Plugins → XP-Gliding → Soaring Adventures...* opens their window. Click one for its card, with its map, the ground along the flight and tips; looking at them changes nothing. *Fly Adventure* ends the flight you are in and loads the adventure's. *Fly again* starts it over.
 
+![The Soaring Adventures window in X-Plane, under the title What do you want to fly today?: nine cards in three rows, each with a picture, its name, its place, its kind of lift, its task or air start and how long it takes, from Santiago: First Triangle to Omarama: The Next Band. At the top right, Featured, My Adventures and Import](images/soaring-adventures.jpg)
+
+From the first to fly to the hardest:
+
 | Adventure | Where | Lift | Glider, and how it begins |
 | --- | --- | --- | --- |
-| *Bishop: First Wave* | Sierra Nevada, California | Mountain wave | ASK 21, in the air |
 | *Santiago: First Triangle* | Tobalaba, Chile, 29.5 km | Thermals | ASK 21, aerotow |
-| *Bitterwasser: The Long Way Home* | Namibia, 120 km | Thermals, in streets | ASG29 NG, in the air |
-| *Vitacura: The Blue Foothills* | Santiago, Chile, 55 km | Thermals from the slopes in the sun, no clouds | ASK 21, aerotow |
-| *Saint-Auban: Three Equal Sides* | France, 91 km | Thermals | ASK 21, aerotow |
-| *Minden: The Return Ticket* | Nevada, 103 km | Thermals | ASG29 NG, aerotow |
-| *Omarama: The Next Band* | New Zealand, 59 km | Mountain wave | ASG29 NG, in the air |
+| *Bishop: First Wave* | Sierra Nevada, California | Mountain wave | ASK 21, in the air |
 | *Bariloche: The Lens over the Lake* | Nahuel Huapi, Argentina | Mountain wave, with its cloud | ASK 21, in the air |
 | *Bariloche: When the Lens Is Gone* | Nahuel Huapi, Argentina | The same wave, without it | ASK 21, in the air |
+| *Vitacura: The Blue Foothills* | Santiago, Chile, 55 km | Thermals from the slopes in the sun, no clouds | ASK 21, aerotow |
+| *Saint-Auban: Three Equal Sides* | France, 91 km | Thermals | ASK 21, aerotow |
+| *Bitterwasser: The Long Way Home* | Namibia, 120 km | Thermals, in streets | ASG29 NG, in the air |
+| *Minden: The Return Ticket* | Nevada, 103 km | Thermals | ASG29 NG, aerotow |
+| *Omarama: The Next Band* | New Zealand, 59 km | Mountain wave | ASG29 NG, in the air |
 
 ### What they need
 
@@ -500,6 +506,7 @@ If *Plugins → XP-Gliding* is not in the menu at all, XPPython3 did not load th
 - **The rope's pull is X-Plane's.** The plugin flies the tug and draws the rope, but the rope and its pull on the glider are X-Plane's, and the rope is drawn from where X-Plane pulls. A tug whose aircraft file sets no tow hook pulls from its middle, and the rope comes out of its belly: Laminar's PA-18 and Cessna 172 set one at the tail, the Cirrus SR22 does not. In a replay X-Plane's own straight line shows instead, and X-Plane flies the tug.
 - **A winch cable released before the glider moves is not seen.** On a winch X-Plane gives no sign of a release while the cable's end stays at the hook, so released with the wheel brake still on, you hear "take up slack" and "all out!" when you let the brake off, until the glider has rolled a few decimetres. Put the brake on and start a new flight instead.
 - **The tow and winch speeds come from X-Plane's stall speed for the glider,** the number its author gave it. For the ASK 21 it is 43 kt (80 km/h), above the real glider's 65 km/h, and the factors are set for it. A glider whose stall speed is given lower or higher gets slower or faster tows and launches, within the limits above.
+- **Most of the Soaring Adventures have not been flown whole by hand.** All nine have been begun in X-Plane, and the tows flown to their release. The tasks were flown whole in a simulation of a glider in the plugin's sky, so how long and how hard each one is, as its card says, is an estimate.
 - **The mountain wave is new.** Its strength is the pilot's choice, not the theory's: linear theory's own amplitude is not reliable over real mountains. Out of the box it stands only at Bishop, over one ridge set by hand. From X-Plane's weather and over any terrain it has been flown by hand at Bishop and across the Andes at 33° S: other ranges and weathers are little tried, and there are no rotors. The lenticular cloud is a sign drawn for the band, not weather: it says nothing about humidity, and it marks only the bands near you (up to four), all at one height.
 - **Two pilots at the same place and time do not see the same sky.**
 

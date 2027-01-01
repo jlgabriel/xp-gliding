@@ -6,7 +6,7 @@ It is an independent take on thermals, offered as another option for soaring in 
 
 ![A Laminar ASK 21 seen from below, circling under the cumulus that marks its thermal, with more cumulus over the hills of Santiago, Chile. The soaring HUD on the left reads +1.4 m/s](docs/images/circling-under-its-cloud.jpg)
 
-> **Version 2.13.** Its limits are stated in the guide. Download it from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and follow the [pilot guide](docs/pilot-guide.md) to install it: it needs X-Plane 12 and [XPPython3](https://xppython3.readthedocs.io/), and recent versions of both for the Soaring Adventures and the two computers.
+> **Version 3.0.** Its limits are stated in the guide. Download it from the [releases page](https://github.com/jlgabriel/xp-gliding/releases) and follow the [pilot guide](docs/pilot-guide.md) to install it: it needs X-Plane 12 and [XPPython3](https://xppython3.readthedocs.io/), and recent versions of both for the Soaring Adventures and the two computers.
 
 ## What it does today
 
@@ -29,6 +29,8 @@ It is an independent take on thermals, offered as another option for soaring in 
 - **Put me near a cloud:** from the menu, the glider starts flying towards a cloud, with no tow.
 - **Mountain wave:** smooth lift in bands in the lee of a ridge, flown straight, at the strength chosen in the menu, with oxygen for the pilot at its heights. Out of the box over the Sierra Nevada at Bishop; to turn on in the menu, the air from X-Plane's weather, the bands from the ground itself wherever you fly, and a lenticular cloud standing over each band near you. A [tutorial](docs/wave-tutorial.md) takes you through a first wave flight.
 - **Optional training markers** showing where the thermals are, and the wave's bands.
+
+![The Soaring Adventures window in X-Plane, under the title What do you want to fly today?: nine cards in three rows, each with a picture, its name, its place, its kind of lift, its task or air start and how long it takes, from Santiago: First Triangle to Omarama: The Next Band. At the top right, Featured, My Adventures and Import](docs/images/soaring-adventures.jpg)
 
 ![The Flight Computer's window in the top left corner of X-Plane, its map showing the circles just flown, while the ASK 21 climbs at +1.5 m/s in a banked turn over Santiago, Chile, with cumulus over the foothills beyond, on the first leg of a task](docs/images/flight-computer.jpg)
 
