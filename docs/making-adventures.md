@@ -53,7 +53,7 @@ The Sim Soaring Club's tasks come as a package, a `.zip` or `.dphx` file with th
 
 It stays in *My Adventures*, and the package is not needed again. The package itself is never changed or moved.
 
-You can choose the glider, the ASK 21 or the ASG29 B21 NG if you have both, and correct the field's clock from UTC if the one estimated is wrong; the card says where it was taken from if it was not the field itself. Where the package leaves something open, the card asks: which weather, if the one it names is not there or has nothing to read; which to follow, if its sheet and its weather say different things. With no weather it can be flown on a standard day of the plugin's, and the card says so. If you then choose another task or weather, what you answered about the one before is asked again.
+You can choose the glider, the ASK 21 or the ASG29 B21 NG if you have both, and correct the field's clock from UTC if the one estimated is wrong; the card says where it was taken from if it was not the field itself. Where the package leaves something open, the card asks: which weather, if the one it names is not there or has nothing to read; which to follow, if its sheet and its weather say different things. With no weather it can be flown on a standard day of the plugin's, and the card says so; so it is with the club's Dynamic Weather (`.DWPR`), which the plugin does not read. If you then choose another task or weather, what you answered about the one before is asked again.
 
 What is not taken as it is:
 

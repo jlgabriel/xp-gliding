@@ -202,7 +202,7 @@ The zones are those the file gives (`ObsZone` lines). A point the file gives no 
 
 #### PLN soaring tasks
 
-MSFS's soaring task tools save a task as a flight plan (`.pln`) in a common form, which they call "B21/NB21-compatible": the SSC Task Generator, WeSimGlide's Task Builder and B21 Task Planner among them. A Sim Soaring Club task comes as a zip with its flight plan, its weather (`.wpr`) and pictures. Put the `.pln` in the tasks folder; the weather is not read. Each PLN holds one task, listed under the file's name with the plan's title. The plugin reads it as those tools do:
+MSFS's soaring task tools save a task as a flight plan (`.pln`) in a common form, which they call "B21/NB21-compatible": the SSC Task Generator, WeSimGlide's Task Builder and B21 Task Planner among them. To fly the route alone, put the `.pln` in the tasks folder: your weather stays as it is. To fly a Sim Soaring Club task with its author's weather, keep its package whole and [import it as an adventure](#more-flights). Each PLN holds one task, listed under the file's name with the plan's title. The plugin reads it as those tools do:
 
 - the plan begins at the departure airfield and ends at the destination; these are the task's takeoff and landing, not task points. The start is the first waypoint whose name begins with `*` and the finish the second; without them, the second waypoint and the one before last. Waypoints between the departure and the start, or between the finish and the destination, are left out;
 - the name carries the rest, in feet above sea level and metres: `*Start+725|5000x5000` is a start at 725 ft elevation, at most 5000 ft, 5000 m across. `+` is the elevation, `|` the most height allowed in the zone, `/` the least, and `x` the zone's diameter, so the radius is half of it;
@@ -380,6 +380,8 @@ In X-Plane's sky, *Day*, *Sky*, *Strength of the day* and *Depth of the thermal 
 
 Nine prepared flights, each with everything set: the glider, the place, the hour, the wind and the plugin's sky. *Plugins → XP-Gliding → Soaring Adventures...* opens their window. Click one for its card, with its map, the ground along the flight and tips; looking at them changes nothing. *Fly Adventure* ends the flight you are in and loads the adventure's. *Fly again* starts it over.
 
+These nine, under *Featured*, are where to begin. For the next one, [bring in a Sim Soaring Club task with its weather](#more-flights), which is then kept in *My Adventures*.
+
 ![The Soaring Adventures window in X-Plane, under the title What do you want to fly today?: nine cards in three rows, each with a picture, its name, its place, its kind of lift, its task or air start and how long it takes, from Santiago: First Triangle to Omarama: The Next Band. At the top right, Featured, My Adventures and Import](images/soaring-adventures.jpg)
 
 From the first to fly to the hardest:
@@ -416,7 +418,35 @@ Your own settings, instrument and task come back with your next flight, except o
 
 ### More flights
 
-*Import* makes an adventure of a Sim Soaring Club package you have downloaded, and shows it before you fly it. Leave the package as it comes, a `.zip` or a `.dphx`: one already unzipped is not seen. It stays in *My Adventures*: see [From a Sim Soaring Club task](making-adventures.md#from-a-sim-soaring-club-task). You can also write flights of your own: see [Making a Soaring Adventure](making-adventures.md).
+The [Sim Soaring Club](https://simsoaring.club/) has hundreds of tasks to explore, made for Microsoft Flight Simulator. Browse them on the [WeSimGlide map](https://wesimglide.org/index.html?tab=map) or in the club's group flight channels, and look at the distance and the kind of lift before you choose.
+
+**Which file to download**
+
+| What you want to fly | What to download | Where to open it |
+| --- | --- | --- |
+| The task with its author's weather, adapted for X-Plane | The whole package. On WeSimGlide: the DPHX file, or all the files as a ZIP | *Soaring Adventures... → Import* |
+| The route alone, in weather you choose yourself | The flight plan (`.pln`) | Put it in `Output/xp-gliding/tasks/` and open *TASK* in the Flight Computer: see [PLN soaring tasks](#pln-soaring-tasks) |
+
+**Tasks with Dynamic Weather.** Tasks marked *DW* on WeSimGlide, most of the newest ones, have a weather that changes during the flight, in a `.DWPR` file. The plugin does not read it. Their route can be imported all the same, and the card then offers a standard day of the plugin's: thermals and cumulus with no wind, so no lift along the ridges. For the author's weather, choose a task without that mark: its package has a `.wpr` file.
+
+#### Your first import
+
+1. Leave the package in your Downloads folder, as it comes: a `.zip` or a `.dphx`. One already unzipped is not seen. You can also put it in `Output/xp-gliding/import/` in your X-Plane folder.
+2. Choose *Plugins → XP-Gliding → Soaring Adventures...*, open *Import* and click the package. Its card takes some seconds to appear.
+3. Look at the airfield, the hour and the route. *Weather details* shows what the package says beside what is flown. If the card asks something, such as which weather to use, answer it to go on.
+4. *Save for later* keeps the adventure and leaves the flight you are in as it is. *Import & Fly* ends that flight and loads the new one. Either way it stays in *My Adventures*, and the package is not needed again.
+
+**Reading the weather.** On a ridge task look first at the wind's direction, as the lift is on the side it blows against; on a thermal task, at the cloud base and the thermals. Beside each thing the card says where it comes from: *Read* in the package, *Interpreted* from it, *Estimated*, a *Default* of the plugin's or your own *Pilot choice*. Thermals given as *T8-12* are taken as cores of 8 to 12 kt; the variometer shows less as you circle. [From a Sim Soaring Club task](making-adventures.md#from-a-sim-soaring-club-task) explains how the wind, the clouds and the airfield are adapted.
+
+**A new route each day.** The [SSC Task Generator](https://task-generator.simsoaring.club/) has a *Daily Challenge*, the same for every pilot. It saves a flight plan alone, with no weather in it: load it in [TASK](#pln-soaring-tasks), and set the weather, the date and the hour it suggests yourself.
+
+**If something is missing**
+
+- **No *Import*:** it needs X-Plane 12.4.4 and XPPython3 4.8.0 or later. The plain window, which opens where the page with maps is not available, does not have it.
+- **The package is not in the list:** see that it is in one of the folders the page names and still packed, as some browsers unzip what they download. Then click *Look again*.
+- **"There is no weather in the package":** it has no `.wpr` file, as with Dynamic Weather. Choose the standard day, or fly the route from *TASK* in weather of your own.
+
+You can also write flights of your own: see [Making a Soaring Adventure](making-adventures.md).
 
 ## Launching
 
